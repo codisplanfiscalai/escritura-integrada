@@ -182,7 +182,7 @@ def main():
             (root/'profile/sync.request').touch()
             until(lambda: status()['counts']['delivered']==2, 'Não retomou os XMLs com a interface fechada', seconds=100)
             assert len(receiver.documents)==2 and len(receiver.attempts)>=3
-            with sqlite3.connect(root/'profile/fila.db') as evidence:
+            with closing(sqlite3.connect(root/'profile/fila.db')) as evidence:
                 assert evidence.execute('SELECT count(DISTINCT receipt) FROM queue').fetchone()[0]==2
             assert all((source/name).read_bytes()==body for name,body in originals.items())
             if screenshot:
@@ -197,7 +197,7 @@ def main():
                     subprocess.run(['xdotool','type',credentials["password"]],check=True)
                     subprocess.run(['xdotool','key','Return'],check=True)
                     def authenticated():
-                        with sqlite3.connect(root/'profile/fila.db') as proof:
+                        with closing(sqlite3.connect(root/'profile/fila.db')) as proof:
                             return proof.execute("SELECT 1 FROM local_logins WHERE login='operador'").fetchone()
                     until(authenticated,'Login na janela instalada não foi aceito')
                     time.sleep(1)
