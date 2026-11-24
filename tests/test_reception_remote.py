@@ -394,7 +394,7 @@ class TransportTests(unittest.TestCase):
         conn=Connection(Reply(b'pending'))
         with patch('app.reception_transport.HTTPSConnection',return_value=conn),patch('app.reception_transport.time.monotonic',side_effect=[0,31]),self.assertRaises(DomainError) as error:
             MtlsTransport().send(self.plan(),self.identity())
-        self.assertEqual('reception_transport_uncertain',error.exception.code)
+        self.assertEqual('reception_timeout',error.exception.code)
         self.assertTrue(conn.closed)
 
     def test_real_local_tls_requires_client_certificate_and_returns_bytes(self):
