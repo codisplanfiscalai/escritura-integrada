@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { reactive, ref, onMounted } from 'vue'
+import logo from '../../src-tauri/icons/128x128.png'
 import { invoke, initialized, session } from '../services/agent'
+const inputLogin = ref<HTMLInputElement | null>(null)
+onMounted(() => inputLogin.value?.focus())
 const form = reactive({ login: '', senha: '' }),
   repeat = ref(''),
   busy = ref(false),
@@ -38,7 +41,7 @@ async function submit() {
   <div class="login-page">
     <div class="login-box">
       <div class="login-brand">
-        <div class="login-logo fallback-logo">ES</div>
+        <img class="login-logo" :src="logo" alt="Escritura Sync" />
       </div>
       <div class="badge">Escritura Sync</div>
       <h1>
@@ -55,6 +58,7 @@ async function submit() {
         <div class="field">
           <label for="sync-login">Usuário</label>
           <input
+            ref="inputLogin"
             id="sync-login"
             autofocus
             required

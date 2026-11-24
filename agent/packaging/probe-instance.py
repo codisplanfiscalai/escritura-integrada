@@ -196,7 +196,11 @@ def main():
                     subprocess.run(['xdotool','key','Tab'],check=True)
                     subprocess.run(['xdotool','type',credentials["password"]],check=True)
                     subprocess.run(['xdotool','key','Return'],check=True)
-                    time.sleep(2)
+                    def authenticated():
+                        with sqlite3.connect(root/'profile/fila.db') as proof:
+                            return proof.execute("SELECT 1 FROM local_logins WHERE login='operador'").fetchone()
+                    until(authenticated,'Login na janela instalada não foi aceito')
+                    time.sleep(1)
                     capture(screenshot)
                 if sys.platform == 'linux':
                     # Navegação pela busca do template na janela WebKit instalada.

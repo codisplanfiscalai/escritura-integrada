@@ -15,6 +15,7 @@ use std::{
 
 pub const SCHEMA:&str="
 CREATE TABLE IF NOT EXISTS local_users(login TEXT PRIMARY KEY COLLATE NOCASE,salt BLOB NOT NULL,verifier BLOB NOT NULL,admin INTEGER NOT NULL,active INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS local_logins(login TEXT PRIMARY KEY COLLATE NOCASE,at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS login_attempts(id INTEGER PRIMARY KEY,failures INTEGER NOT NULL,until_ts INTEGER NOT NULL);
 INSERT OR IGNORE INTO login_attempts VALUES(1,0,0);
 CREATE TABLE IF NOT EXISTS sync_options(id INTEGER PRIMARY KEY,company_name TEXT DEFAULT '',installation TEXT DEFAULT '',analytics INTEGER DEFAULT 0,expires INTEGER DEFAULT 0,checked INTEGER DEFAULT 0,api INTEGER DEFAULT 0,webhook INTEGER DEFAULT 0,port INTEGER DEFAULT 61001,interval INTEGER DEFAULT 10,extensions TEXT DEFAULT 'xml',listener TEXT DEFAULT '');
@@ -183,6 +184,10 @@ pub fn authenticate(db: &mut Connection, login: &str, pass: &str) -> Result<User
         anyhow::bail!("Usuário ou senha inválidos");
     }
     tx.execute("UPDATE login_attempts SET failures=0,until_ts=0", [])?;
+    tx.execute(
+        "INSERT INTO local_logins VALUES(?,?) ON CONFLICT(login) DO UPDATE SET at=excluded.at",
+        params![login, now()],
+    )?;
     tx.commit()?;
     let user = row.unwrap().0;
     *session()
@@ -206,8 +211,8 @@ pub fn change_password(db: &mut Connection, old: &str, new: &str) -> Result<()> 
 }
 pub fn users(db: &Connection) -> Result<Vec<Value>> {
     guard(true)?;
-    let mut q = db.prepare("SELECT login,admin,active FROM local_users ORDER BY login")?;
-    let rows=q.query_map([],|r|Ok(json!({"login":r.get::<_,String>(0)?,"admin":r.get::<_,bool>(1)?,"active":r.get::<_,bool>(2)?})))?.collect::<rusqlite::Result<_>>()?;
+    let mut q = db.prepare("SELECT u.login,u.admin,u.active,l.at FROM local_users u LEFT JOIN local_logins l ON l.login=u.login ORDER BY u.login")?;
+    let rows=q.query_map([],|r|Ok(json!({"login":r.get::<_,String>(0)?,"admin":r.get::<_,bool>(1)?,"active":r.get::<_,bool>(2)?,"last_login":r.get::<_,Option<i64>>(3)?})))?.collect::<rusqlite::Result<_>>()?;
     Ok(rows)
 }
 pub fn enable_user(db: &Connection, login: &str, enabled: bool) -> Result<()> {

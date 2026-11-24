@@ -46,6 +46,7 @@ fn protected_setup_document_math_and_out_of_order_event() {
     add(&xml.replace("12345678000195", "99999999000199"));
     let result = documents::summary(&db, "2026-11").unwrap();
     assert_eq!(result["excluded"], 1);
+    assert_eq!(result["difference"]["cbs"], "-1230");
     assert_eq!(result["metrics"][1]["count"], 1);
     assert_eq!(result["metrics"][1]["cbs"], "1230");
     assert_eq!(result["metrics"][1]["ibs"], "27");

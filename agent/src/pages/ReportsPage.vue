@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import DocumentPreview from '../components/DocumentPreview.vue'
 import BasePage from '../components/base/BasePage.vue'
 import BaseSectionCard from '../components/base/BaseSectionCard.vue'
 import { date, invoke, cnpj, snapshot } from '../services/agent'
@@ -37,6 +38,7 @@ const report = ref<{ rows: Row[] }>({ rows: [] }),
   analysisData = ref<{
     rows: Doc[]
     metrics: Metric[]
+    difference: { cbs: string | null; ibs: string | null }
     excluded: number
   } | null>(null)
 const detail = ref<{
@@ -59,9 +61,10 @@ const slice = computed(() =>
 let version = 0
 function money(cents: string | null) {
   if (cents === null) return 'Sem valor declarado'
-  const value = BigInt(cents)
+  const signed = BigInt(cents),
+    value = signed < 0n ? -signed : signed
   return (
-    'R$ ' +
+    (signed < 0n ? '−R$ ' : 'R$ ') +
     (value / 100n).toLocaleString('pt-BR') +
     ',' +
     (value % 100n).toString().padStart(2, '0')
@@ -197,7 +200,26 @@ watch(search, () => (page.value = 1))
           ></BaseSectionCard
         >
       </div>
-      <BaseSectionCard title="Documentos da competência"
+      <BaseSectionCard title="Diferença documental · saídas menos entradas">
+        <dl class="sync-kv">
+          <dt>CBS</dt>
+          <dd>
+            {{
+              analysisData.difference.cbs === null
+                ? 'Dados insuficientes'
+                : money(analysisData.difference.cbs)
+            }}
+          </dd>
+          <dt>IBS</dt>
+          <dd>
+            {{
+              analysisData.difference.ibs === null
+                ? 'Dados insuficientes'
+                : money(analysisData.difference.ibs)
+            }}
+          </dd>
+        </dl> </BaseSectionCard
+      ><BaseSectionCard title="Documentos da competência"
         ><label>Pesquisar por número ou chave<input v-model="search" /></label>
         <p v-if="analysisData.excluded">
           {{ analysisData.excluded }} documento(s) excluído(s) dos totais.
@@ -245,23 +267,8 @@ watch(search, () => (page.value = 1))
         </button></BaseSectionCard
       >
       <BaseSectionCard v-if="detail" title="Visualização do documento"
-        ><article
-          class="sync-print-doc"
-          tabindex="0"
-          @keydown.esc="detail = null"
-        >
-          <header>
-            <h2>{{ detail.document.model }} · {{ detail.document.number }}</h2>
-            <span
-              >{{ detail.document.period }} ·
-              {{ cnpj(detail.document.issuer) }}</span
-            >
-          </header>
-          <details open>
-            <summary>Conteúdo XML</summary>
-            <pre>{{ detail.xml }}</pre>
-          </details>
-        </article>
+        ><DocumentPreview :xml="detail.xml" />
+
         <button class="secondary" @click="detail = null">
           Fechar
         </button></BaseSectionCard

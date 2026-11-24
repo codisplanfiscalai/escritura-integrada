@@ -42,6 +42,7 @@ jobs:
             agent/target/release/deps
             agent/target/release/build
             agent/target/release/.fingerprint
+          restore-keys: sync-native-${{ runner.os }}-${{ runner.arch }}-
           key: sync-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('agent/src-tauri/Cargo.lock') }}
       - run: npm ci
       - run: python -m pip install pillow

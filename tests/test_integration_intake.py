@@ -191,15 +191,15 @@ class IntakeTests(unittest.TestCase):
         key = re.search(b"<chNFe>([0-9]+)", xml)[1].decode()
         event = f'<procEventoNFe versao="1.00" xmlns="http://www.portalfiscal.inf.br/nfe"><retEvento><infEvento><tpAmb>1</tpAmb><tpEvento>110111</tpEvento><cStat>135</cStat><chNFe>{key}</chNFe><nProt>123</nProt><dhRegEvento>2026-11-10T00:00:00Z</dhRegEvento></infEvento></retEvento></procEventoNFe>'.encode()
 
-        def ingest(raw):
+        def ingest(raw, source_env=BETA, origin="ERP"):
             with self.core.db.transaction() as c:
                 result = intake.receive(
-                    c, cid, "fixture", self.a["tax_id"], BETA, "ERP", "x.xml", raw
+                    c, cid, "fixture", self.a["tax_id"], source_env, origin, "x.xml", raw
                 )
             intake.process(self.core.db)
             return result["protocol"]
 
-        ev = ingest(event)
+        ev = ingest(event, "documental", "Agente")
         with self.core.db.read() as c:
             self.assertEqual(
                 intake.status(c, cid, ev)["files"][0]["state"], "aguardando_xml"

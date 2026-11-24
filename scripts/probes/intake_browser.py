@@ -10,7 +10,7 @@ from playwright.sync_api import expect, sync_playwright
 from tests.test_integration_intake import PostgresIntakeTests
 
 
-def capture(app, cookies, output):
+def capture(app, cookies, output, company_name):
     output.mkdir(parents=True, exist_ok=True)
     with socket.socket() as listener:
         listener.bind(('127.0.0.1', 0))
@@ -50,6 +50,19 @@ def capture(app, cookies, output):
                 page.get_by_role('button', name='Documentos e Fisco', exact=True).click()
                 expect(page.get_by_role('heading', name='Destaque nos XMLs')).to_be_visible()
                 page.screenshot(path=output/'Apuracao_Assistida_no_Escritura.png', animations='disabled')
+                companies=navigation.get_by_role('button',name='Empresas',exact=True,include_hidden=True)
+                group=companies.locator('xpath=ancestor::details')
+                if group.count() and group.get_attribute('open') is None:
+                    group.locator('summary').click()
+                companies.click()
+                page.get_by_role('button',name='Editar empresa '+company_name,exact=True).click()
+                page.get_by_role('tab',name='Sincronizador',exact=True).click()
+                page.get_by_label('Nome da instalação').fill('Coleta da matriz')
+                page.get_by_label('Liberar apuração documental e visualização de XML no cliente').check()
+                page.get_by_role('button',name='Emitir token').click()
+                page.get_by_role('button',name='Ocultar token').click()
+                expect(page.get_by_text('Coleta da matriz',exact=True)).to_be_visible()
+                page.screenshot(path=output/'Escritura_Cadastro_Sincronizador.png', animations='disabled')
                 browser.close()
                 assert not errors, errors
         finally:
@@ -64,7 +77,7 @@ def main():
     case.setUp()
     try:
         case.test_mixed_receipt_scope_and_replay()
-        capture(case.app, case.client.cookies, Path('artifacts/recepcao'))
+        capture(case.app, case.client.cookies, Path('artifacts/recepcao'),case.a['name'])
     finally:
         case.tearDown()
         case.doCleanups()

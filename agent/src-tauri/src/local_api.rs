@@ -225,11 +225,19 @@ async fn handle(request: Request<Incoming>) -> Result<Reply> {
     if source(&tx, &hash, channel)?.is_none() {
         return Ok(fail(401, "Origem revogada"));
     }
-    if tx.query_row(
-        "SELECT COALESCE(SUM(length(raw)),0) FROM queue WHERE receipt IS NULL",
-        [],
-        |r| r.get::<_, i64>(0),
-    )? > 512 * 1024 * 1024
+    let known: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM queue WHERE sha=?)",
+        [format!("{:x}", Sha256::digest(&raw))],
+        |r| r.get(0),
+    )?;
+    let limit = 512_i64 * 1024 * 1024;
+    if !known
+        && tx.query_row(
+            "SELECT COALESCE(SUM(length(raw)),0) FROM queue WHERE receipt IS NULL",
+            [],
+            |r| r.get::<_, i64>(0),
+        )? + raw.len() as i64
+            > limit
     {
         return Ok(fail(
             507,

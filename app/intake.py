@@ -118,10 +118,13 @@ def classify(conn, batch, raw):
             and root.tag == "{http://www.portalfiscal.inf.br/nfe}procEventoNFe"
         ):
             key = root.findtext("{*}retEvento/{*}infEvento/{*}chNFe", "")
-            known = conn.execute(
-                "SELECT 1 FROM intake_files f JOIN intake_batches b ON b.protocol=f.protocol WHERE b.company_id=? AND b.env=? AND b.establishment=? AND f.doc=? AND f.state='disponivel'",
-                (cid, batch["env"], batch["establishment"], key),
-            ).fetchone()
+            candidates = conn.execute(
+                """SELECT b.env,f.raw FROM intake_files f JOIN intake_batches b ON b.protocol=f.protocol
+                   WHERE b.company_id=? AND b.env IN (?,'documental') AND b.establishment=? AND f.doc=?
+                     AND f.state='disponivel' AND f.layout IN ('nfeProc','cteProc','nf3eProc','nfcomProc')""",
+                (cid, document_env, batch["establishment"], key),
+            )
+            known = any(r["env"] == document_env or xml_environment(_xml_tree(bytes(r["raw"]))) == document_env for r in candidates)
             if len(key) == 44 and key[6:20] != batch["establishment"] and not known:
                 return (
                     layout,
@@ -153,12 +156,12 @@ def classify(conn, batch, raw):
         if row["role"] in ("emitido", "recebido"):
             evaluate(conn, cid, document_env, digest(raw), root, row["role"])
             pending = conn.execute(
-                """SELECT f.protocol,f.position,f.raw,b.origin,b.credential FROM intake_files f JOIN intake_batches b ON b.protocol=f.protocol
-                WHERE b.company_id=? AND b.env=? AND b.establishment=? AND f.doc=? AND f.state='aguardando_xml'""",
-                (cid, batch["env"], batch["establishment"], row["doc"]),
+                """SELECT f.protocol,f.position,f.raw,b.origin,b.credential,b.env FROM intake_files f JOIN intake_batches b ON b.protocol=f.protocol
+                WHERE b.company_id=? AND b.env IN (?,'documental') AND b.establishment=? AND f.doc=? AND f.state='aguardando_xml'""",
+                (cid, document_env, batch["establishment"], row["doc"]),
             ).fetchall()
             for event in pending:
-                if batch["env"] == "documental" and xml_environment(_xml_tree(bytes(event["raw"]))) != document_env:
+                if event["env"] == "documental" and xml_environment(_xml_tree(bytes(event["raw"]))) != document_env:
                     continue
                 try:
                     xml_file(

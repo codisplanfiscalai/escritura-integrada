@@ -303,6 +303,7 @@ pub fn summary(db: &Connection, period: &str) -> Result<Value> {
     let mut known = [[0u32; 2]; 2];
     let mut counts = [0u32; 2];
     let mut excluded = 0;
+    let mut unresolved = false;
     for (key, (sha, d, conflict)) in docs {
         let incoming = d.issuer != est;
         let idx = incoming as usize;
@@ -325,12 +326,20 @@ pub fn summary(db: &Connection, period: &str) -> Result<Value> {
             }
         } else {
             excluded += 1;
+            unresolved |= reason != "Cancelado";
         }
         rows.push(json!({"key":key,"sha":sha,"model":d.model,"number":d.number,"direction":if incoming{"Entrada"}else{"Saída"},"cbs":d.cbs.map(|v|v.to_string()),"ibs":d.ibs.map(|v|v.to_string()),"reason":reason}));
     }
     let metrics=(0..2).map(|i|json!({"direction":if i==0{"Saídas"}else{"Entradas"},"count":counts[i],"cbs":(known[i][0]>0).then(||totals[i][0].to_string()),"ibs":(known[i][1]>0).then(||totals[i][1].to_string()),"missing_cbs":counts[i]-known[i][0],"missing_ibs":counts[i]-known[i][1]})).collect::<Vec<_>>();
+    let difference = |t: usize| {
+        (!unresolved
+            && counts.iter().sum::<u32>() > 0
+            && known[0][t] == counts[0]
+            && known[1][t] == counts[1])
+            .then(|| (totals[0][t] - totals[1][t]).to_string())
+    };
     Ok(
-        json!({"rows":rows,"metrics":metrics,"excluded":excluded,"period":period,"establishment":est}),
+        json!({"rows":rows,"metrics":metrics,"difference":{"cbs":difference(0),"ibs":difference(1)},"excluded":excluded,"period":period,"establishment":est}),
     )
 }
 pub fn preview(db: &Connection, sha: &str) -> Result<Value> {

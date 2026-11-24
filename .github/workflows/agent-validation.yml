@@ -54,6 +54,20 @@ jobs:
           python -m pip install -c build/runtime-constraints.txt -r requirements-test.txt
           PYTHONPATH=.:tests python -m unittest discover -s tests -p test_sync_agent.py -v
           python scripts/probes/intake_agent_https.py
+      - name: Abrir cadastro da empresa e emitir token no Chromium
+        env:
+          ESCRITURA_POSTGRES_TEST_DSN: host=127.0.0.1 port=5432 dbname=aceite user=fixture password=Fixture-only-postgres-test
+          PYTHONPATH: .:tests
+          ESCRITURA_TEST_BROWSER: /usr/bin/google-chrome
+        run: |
+          npm --prefix frontend ci
+          npm --prefix frontend run build
+          python -m pip install playwright==1.62.0
+          python scripts/probes/intake_browser.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Cadastro-do-Sincronizador
+          path: artifacts/recepcao/Escritura_Cadastro_Sincronizador.png
       - name: Conferir os comandos e recursos do Tauri sem empacotar instaladores
         working-directory: agent
         run: |

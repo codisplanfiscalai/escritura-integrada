@@ -1,9 +1,16 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { user, invoke } from '../services/agent'
+import { user, invoke, date } from '../services/agent'
 import BasePage from '../components/base/BasePage.vue'
 import BaseSectionCard from '../components/base/BaseSectionCard.vue'
-const list = ref<{ login: string; admin: boolean; active: boolean }[]>([]),
+const list = ref<
+    {
+      login: string
+      admin: boolean
+      active: boolean
+      last_login: number | null
+    }[]
+  >([]),
   login = ref(''),
   pass = ref(''),
   old = ref(''),
@@ -94,6 +101,7 @@ onMounted(() => {
           <tr>
             <th>Usuário</th>
             <th>Perfil</th>
+            <th>Último acesso</th>
             <th>Acesso</th>
           </tr>
         </thead>
@@ -101,6 +109,7 @@ onMounted(() => {
           <tr v-for="u in list" :key="u.login">
             <td>{{ u.login }}</td>
             <td>{{ u.admin ? 'Administrador' : 'Consulta' }}</td>
+            <td>{{ date(u.last_login) }}</td>
             <td>
               <button
                 :disabled="busy || u.login === user.login"

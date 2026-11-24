@@ -10,6 +10,7 @@ import {
 import { useRoute } from 'vue-router'
 import BasePage from '../components/base/BasePage.vue'
 import BaseDataGrid from '../components/base/BaseDataGrid.vue'
+import DocumentPreview from '../components/DocumentPreview.vue'
 import AppModal from '../components/AppModal.vue'
 import {
   snapshot,
@@ -231,10 +232,8 @@ async function act() {
             Visualizar documento
           </button>
           <p v-if="xmlError">{{ xmlError }}</p>
-          <article v-if="xml" class="sync-print-doc">
-            <pre>{{ xml }}</pre>
-          </article></template
-        >
+          <DocumentPreview v-if="xml" :xml="xml"
+        /></template>
         <button v-if="user?.admin" class="primary" @click="act">
           {{
             selected.receipt
