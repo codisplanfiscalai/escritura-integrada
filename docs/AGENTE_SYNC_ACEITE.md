@@ -1,6 +1,6 @@
 # Aceite do sincronizador do Escritura
 
-A PR #93 reúne a aplicação 0.4.0 derivada do ZIP integral do template Tauri 1.2.0, o cadastro da instalação por empresa, a recepção por protocolo e a autorização da apuração local. A base `develop` desta revisão já contém as PRs #90 e #91. A recepção integrada complementa os módulos delas com os lotes e regras da revisão `fc16b93`. A instalação e os contratos operacionais estão no [manual do agente](../agent/README.md).
+A PR #93 reúne a aplicação 0.4.0 derivada do ZIP integral do template Tauri 1.2.0, o cadastro da instalação por empresa, a recepção por protocolo e a autorização da apuração local. A base `develop` desta revisão já contém as PRs #90, #91 e #94, incluindo a escrituração de serviços e o armazenamento PostgreSQL da Apuração Assistida. A recepção integrada complementa os módulos delas com os lotes e regras da revisão `fc16b93`. A instalação e os contratos operacionais estão no [manual do agente](../agent/README.md).
 
 | Cenário | Verificação executável |
 |---|---|

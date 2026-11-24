@@ -110,3 +110,47 @@ class SyncAgentTests(unittest.TestCase):
 )
 class PostgresSyncAgentTests(PostgresFixture, SyncAgentTests):
     pass
+
+@unittest.skipUnless(os.environ.get("ESCRITURA_POSTGRES_TEST_DSN"), "Exige PostgreSQL")
+class IntakeSchemaUpgradeTests(unittest.TestCase):
+    def test_preview_history_and_backup_keep_originals_and_protocols(self):
+        import tempfile
+        import uuid
+        from unittest.mock import patch
+        import psycopg
+        from psycopg import sql
+        from app import postgres_operational as pg, postgres_transfer as transfer
+        from app.postgres_intake_history import historical_plan
+
+        dsn = os.environ["ESCRITURA_POSTGRES_TEST_DSN"]
+        schema = "intake_legacy_" + uuid.uuid4().hex
+        settings = pg.PostgresSettings(dsn, schema=schema)
+        legacy = historical_plan(pg.migrations(), pg.DATA)
+        raw = pg.PostgresDatabase(settings)
+        with psycopg.connect(dsn, autocommit=True) as admin, tempfile.TemporaryDirectory() as folder:
+            admin.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+            try:
+                with raw.transaction() as conn:
+                    transfer.native_schema(conn, plan=legacy)
+                    conn.execute("""INSERT INTO companies(code,name,tax_id,regime,created_at,updated_at)
+                        VALUES('P93','Empresa fictícia','12345678000195','simples','2026-11-01','2026-11-01')""")
+                    conn.execute("""INSERT INTO rtc_receipts VALUES(1,'recibo-preservado',0)""")
+                    conn.execute("""INSERT INTO intake_batches
+                        (protocol,company_id,credential,establishment,env,origin,created,sha,raw,filename,state)
+                        VALUES('protocolo',1,'erp','12345678000195','documental','ERP','2026-11-01','hash',%s,'exemplo.xml','recebido')""",
+                                 (b'<exemplo/>',))
+                old_backup = Path(folder) / "historico.zip"
+                with patch.object(transfer, 'migrations', return_value=legacy), \
+                     patch.object(transfer, 'tables_at', return_value=pg.tables_at(6)):
+                    transfer.capture(raw, old_backup)
+                with self.assertRaises(pg.MigrationHistoryError):
+                    pg.OperationalDatabase(settings,folder,upgrade=False)
+                current = pg.OperationalDatabase(settings,folder)
+                with current.read() as conn:
+                    self.assertEqual(b'<exemplo/>',bytes(conn.execute("SELECT raw FROM intake_batches WHERE protocol='protocolo'").fetchone()[0]))
+                    self.assertEqual('recibo-preservado',conn.execute("SELECT receipt FROM rtc_receipts").fetchone()[0])
+                    self.assertEqual([m.name for m in pg.migrations()], [r['name'] for r in conn.execute('SELECT name FROM _escritura_migrations ORDER BY version')])
+                pg.OperationalDatabase(settings,folder,upgrade=False)
+                self.assertEqual('verified',transfer.restore_new(current,old_backup,verify_only=True)['status'])
+            finally:
+                admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))

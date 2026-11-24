@@ -157,7 +157,7 @@ class OperationalDatabase(PostgresDatabase):
                 return [dict(version=m.version, name=m.name, checksum=m.checksum) for m in plan[:len(history)]]
             completed = len(history)
             if not history or history != records(available):
-                if completed < 2 or history != records(historical_plan(available, DATA)):
+                if completed < 2 or len(available) < 6 or history != records(historical_plan(available, DATA)):
                     raise MigrationHistoryError('Histórico operacional incompatível; atualização recusada.')
                 if not upgrade:
                     raise MigrationHistoryError("Aplique as migrações da aplicação antes da conferência.")
