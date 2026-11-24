@@ -153,12 +153,31 @@ class InfrastructureTests(unittest.TestCase):
         for environment in ("production", "develop"):
             path = ROOT / "deploy" / environment / "compose.yaml"
             data = json.loads(path.read_text())
-            self.assertEqual(set(data["services"]), {"app", *OPTIONAL_NAMES})
+            self.assertEqual(set(data["services"]), {"app", "app-data-init", "minio-data-init", *OPTIONAL_NAMES})
             self.assertTrue(data["networks"]["internal"]["internal"])
             self.assertEqual(data["services"]["app"]["networks"], ["application", "internal"])
             count = 0
             for name, service in data["services"].items():
                 self.assertNotIn("build", service)
+                if name in {'app-data-init', 'minio-data-init'}:
+                    target = 'app' if name == 'app-data-init' else 'minio'
+                    extra = [] if target == 'app' else ['--minio']
+                    self.assertEqual(service['network_mode'], 'none')
+                    self.assertEqual(service['user'], '0:0')
+                    self.assertEqual(service['entrypoint'], ['python','-m','app.container_data', *extra])
+                    self.assertEqual(service['volumes'], data['services'][target]['volumes'][:1])
+                    self.assertEqual(service.get('profiles'), data['services'][target].get('profiles'))
+                    self.assertEqual(service['image'], data['services']['app']['image'])
+                    self.assertTrue(service['read_only'])
+                    self.assertEqual(service['cap_drop'], ['ALL'])
+                    self.assertEqual(set(service['cap_add']), {'CHOWN','DAC_OVERRIDE','FOWNER'})
+                    self.assertEqual(service['restart'], 'no')
+                    self.assertEqual(service['healthcheck'], {'disable':True})
+                    self.assertNotIn('ports', service)
+                    self.assertNotIn('environment', service)
+                    self.assertEqual(data['services'][target]['depends_on'][name]['condition'],
+                                     'service_completed_successfully')
+                    continue
                 self.assertNotIn("network_mode", service)
                 self.assertNotIn("privileged", service)
                 self.assertEqual(service["pull_policy"], "always" if name == "app" else "missing")
@@ -177,7 +196,7 @@ class InfrastructureTests(unittest.TestCase):
                         expected = "${ESCRITURA_APP_DATA_BIND:?Execute deploy_storage.py prepare-app antes de atualizar; init prepara instalacao nova}"
                     self.assertEqual(mount["source"], expected)
                     self.assertEqual(mount["target"], TARGETS[name])
-                    self.assertEqual(mount["bind"], {"create_host_path": False})
+                    self.assertEqual(mount["bind"], {"create_host_path": name in {'minio','mysql','redis'}})
                 count += len(service.get("ports", []))
                 if name != "app":
                     if name=='postgres':
@@ -222,7 +241,7 @@ class InfrastructureTests(unittest.TestCase):
         for environment in ("production", "develop"):
             text = (ROOT / "deploy" / environment / "compose.yaml").read_text()
             required = re.findall(r"\$\{([A-Z_]+):?\?", text)
-            self.assertEqual(required, ["ESCRITURA_IMAGE", "POSTGRES_PASSWORD", "POSTGRES_PASSWORD"])
+            self.assertEqual(set(required), {"ESCRITURA_IMAGE", "POSTGRES_PASSWORD"})
             for name in ("REDIS_PASSWORD", "MYSQL_PASSWORD", "MYSQL_ROOT_PASSWORD", "MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD"):
                 self.assertIn("${" + name + ":-}", text)
 
@@ -296,9 +315,9 @@ class InfrastructureTests(unittest.TestCase):
         data = published_fixture()
         override = release_compose(data)
         self.assertEqual(set(override), {"services"})
-        self.assertEqual(set(override["services"]), {"app", *OPTIONAL_NAMES})
+        self.assertEqual(set(override["services"]), {"app", "app-data-init", "minio-data-init", *OPTIONAL_NAMES})
         for name, service in override["services"].items():
-            self.assertEqual(service, {"image": data["images"][name]["reference"], "pull_policy": "missing"})
+            self.assertEqual(service, {"image": data["images"]['app' if name.endswith('-data-init') else name]["reference"], "pull_policy": "missing"})
             self.assertNotIn(":develop", service["image"])
             self.assertNotIn("@", service["image"])
         # Release file is explicit, never an auto-loaded compose.override.yaml.
@@ -394,7 +413,7 @@ class InfrastructureTests(unittest.TestCase):
                     self.assertIn(b'COFRE A1', archive.read(next(n for n in archive.namelist() if Path(n).name == 'LEIA-ME.txt')))
                     # Assert the shipped bytes, not just equality to a possibly stale template.
                     for service_name, service in bundled_compose["services"].items():
-                        self.assertEqual(service["pull_policy"], "always" if service_name == "app" else "missing")
+                        self.assertEqual(service["pull_policy"], "always" if service_name == "app" or service_name.endswith('-data-init') else "missing")
                     self.assertEqual(['compose.yaml'], sorted(Path(n).name for n in archive.namelist() if Path(n).suffix in {'.yaml','.yml'}))
                     env_text = archive.read(next(n for n in archive.namelist() if Path(n).name == '.env')).decode()
                     env_values = dict(line.split('=',1) for line in env_text.splitlines() if line and not line.startswith('#'))
@@ -411,7 +430,11 @@ class InfrastructureTests(unittest.TestCase):
                     self.assertNotIn("(DOCKER_STORAGE.md", deploy_doc)
                     readme_name = next(name for name in archive.namelist() if Path(name).name == "LEIA-ME.txt")
                     readme = archive.read(readme_name).decode()
-                    self.assertIn("python -m app.postgres_transfer initialize", readme)
+                    self.assertIn("docker compose up -d", readme)
+                    self.assertIn("ESCRITURA_MIGRATION_SOURCE=/data/escritura.sqlite3", readme)
+                    self.assertEqual(env_values["ESCRITURA_MIGRATION_SOURCE"], "")
+                    self.assertEqual(bundled_compose["services"]["app"]["environment"]["ESCRITURA_MIGRATION_SOURCE"],
+                                     "${ESCRITURA_MIGRATION_SOURCE:-}")
                     self.assertIn("ESCRITURA_IMAGE", readme)
                     self.assertNotIn("-f compose.", readme)
                     self.assertIn("--acknowledge-stopped-sqlite", readme)

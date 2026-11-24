@@ -21,7 +21,7 @@ def deployment_env(manifest, environment):
             "# Develop segue :develop online; para fixar release, use tags de images.json nas variáveis *_IMAGE.",
             "COMPOSE_PROJECT_NAME=escritura-" + environment,
             "# Mantenha o bind existente. Instalação nova: vazio usa volume persistente.",
-            "ESCRITURA_APP_DATA_BIND=", "ESCRITURA_POSTGRES_DATA_BIND=", "ESCRITURA_DATABASE_SCHEMA=public",
+            "ESCRITURA_APP_DATA_BIND=", "ESCRITURA_POSTGRES_DATA_BIND=", "ESCRITURA_DATABASE_SCHEMA=public", "ESCRITURA_MIGRATION_SOURCE=",
             "ESCRITURA_BIND=127.0.0.1", "ESCRITURA_PORT=" + port,
             "ESCRITURA_IMAGE=" + app_reference, "ESCRITURA_COOKIE_SECURE=0", "",
             "# PostgreSQL operacional obrigatório; demais serviços opcionais."]
@@ -30,16 +30,21 @@ def deployment_env(manifest, environment):
     rows += ["", "# POSTGRES_PASSWORD obrigatório; mínimo 16 caracteres por senha.",
              "REDIS_PASSWORD=", "POSTGRES_DB=escritura", "POSTGRES_USER=escritura", "POSTGRES_PASSWORD=",
              "MYSQL_DATABASE=escritura", "MYSQL_USER=escritura", "MYSQL_PASSWORD=", "MYSQL_ROOT_PASSWORD=",
+             "ESCRITURA_MINIO_ENDPOINT=", "ESCRITURA_MINIO_BUCKET=escritura-arquivos",
+             "ESCRITURA_MINIO_ACCESS_KEY=", "ESCRITURA_MINIO_SECRET_KEY=", "ESCRITURA_MINIO_CREATE_BUCKET=1",
              "MINIO_ROOT_USER=", "MINIO_ROOT_PASSWORD=", ""]
     return "\n".join(rows)
 
 
 def release_compose(manifest):
     """Override explícito: só imagens/pull policy, nunca dados ou configuração privada."""
-    return {"services": {
+    services = {
         name: {"image": manifest["images"][name]["reference"], "pull_policy": "missing"}
         for name in ("app", *OPTIONAL_NAMES)
-    }}
+    }
+    services['app-data-init'] = dict(services['app'])
+    services['minio-data-init'] = dict(services['app'])
+    return {"services": services}
 
 
 def readme(manifest, environment):

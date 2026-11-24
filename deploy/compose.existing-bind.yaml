@@ -10,7 +10,50 @@
             "create_host_path": false
           }
         }
-      ]
+      ],
+      "depends_on": {
+        "app-data-init": {
+          "condition": "service_completed_successfully"
+        }
+      }
+    },
+    "app-data-init": {
+      "image": "${ESCRITURA_IMAGE:?Use a imagem publicada ou o pacote de deploy da release}",
+      "pull_policy": "always",
+      "platform": "linux/amd64",
+      "user": "0:0",
+      "entrypoint": [
+        "python",
+        "-m",
+        "app.container_data"
+      ],
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "./data/app",
+          "target": "/data",
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ],
+      "network_mode": "none",
+      "read_only": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "cap_add": [
+        "CHOWN",
+        "DAC_OVERRIDE",
+        "FOWNER"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "restart": "no",
+      "healthcheck": {
+        "disable": true
+      }
     }
   }
 }

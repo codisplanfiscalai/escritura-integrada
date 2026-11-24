@@ -62,6 +62,7 @@ jobs:
           python tests/test_postgres_backend.py
           python tests/test_postgres_migration_stage.py
           python tests/test_postgres_operational.py
+          python tests/test_dockge_bootstrap.py
       - name: Provar bloqueio de retorno SQLite e recuperação nativa acima de 512 MiB
         env:
           PYTHONPATH: .
@@ -76,6 +77,7 @@ jobs:
     outputs:
       version: ${{ steps.plan.outputs.version }}
       source_sha: ${{ steps.plan.outputs.source_sha }}
+      desktop: ${{ steps.desktop.outputs.enabled }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -90,9 +92,98 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: python -m scripts.ci.release plan-pr
 
+      - name: Selecionar build nativo quando a política de entrega mudar
+        id: desktop
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- scripts/ci/delivery_policy.py; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  frontend:
+    name: Compilar interface da PR
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.source_sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m scripts.ci.versioning set "${{ needs.plan.outputs.version }}"
+      - run: python -m scripts.ci.dependencies
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: build/npm-cache-key.txt
+      - name: Compilar interface e avisos
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frontend-dist
+          path: frontend/dist/
+          retention-days: 7
+          overwrite: true
+          if-no-files-found: error
+
+  linux-tests:
+    name: Testes Python e JavaScript
+    needs: [plan, frontend]
+    uses: ./.github/workflows/linux-tests.yml
+    with:
+      source_sha: ${{ needs.plan.outputs.source_sha }}
+      version: ${{ needs.plan.outputs.version }}
+      provisional_version: true
+
   linux:
     name: Linux, testes e interface
-    needs: plan
+    needs: [plan, linux-tests, browser]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+      SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
+      TEST_RESULT: ${{ needs.linux-tests.result }}
+      BROWSER_RESULT: ${{ needs.browser.result }}
+    steps:
+      - name: Exigir todos os testes Linux e Chromium
+        run: test "$TEST_RESULT" = success && test "$BROWSER_RESULT" = success
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.source_sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: linux-shard-*
+          path: artifacts/shards
+          merge-multiple: true
+      - name: Conferir a origem e reunir os três relatórios
+        run: >-
+          python -m scripts.ci.checks --version "$RELEASE_VERSION" --source-sha "$SOURCE_SHA"
+          --shard-count 3 --collect artifacts/shards
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-report
+          path: artifacts/linux-checks.*
+          retention-days: 30
+          overwrite: true
+          if-no-files-found: error
+
+  browser:
+    name: Interface e cenários no Chromium
+    needs: [plan, frontend]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -110,27 +201,17 @@ jobs:
             requirements-test.txt
       - run: python -m scripts.ci.versioning set "${{ needs.plan.outputs.version }}"
       - run: python -m scripts.ci.dependencies
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: build/npm-cache-key.txt
       - name: Instalar runtime fixado e dependências de teste
         run: |
           python -m pip install --only-binary=:all: --require-hashes -r docker/runtime.lock
           python -m pip install -c build/runtime-constraints.txt -r requirements-test.txt
           python -m pip check
-      - name: Compilar interface e avisos de terceiros
-        working-directory: frontend
-        run: |
-          npm ci
-          npm run build
-      - name: Verificar o projeto completo
-        env:
-          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
-          SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
-        run: python -m scripts.ci.checks --version "$RELEASE_VERSION" --source-sha "$SOURCE_SHA"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: frontend-dist
+          path: frontend/dist
       - name: Preparar Chromium para os cenários reais
+        if: success() || failure()
         run: |
           python -m pip install playwright==1.62.0
           python -m playwright install --with-deps chromium
@@ -267,13 +348,69 @@ jobs:
             artifacts/browser-fiscal-library/
           retention-days: 14
           overwrite: true
+
+  desktop-preview:
+    name: Binários de teste · ${{ matrix.target }}
+    needs: [plan, frontend]
+    if: needs.plan.outputs.desktop == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            target: windows-x64
+          - runner: macos-15
+            target: macos-arm64
+          - runner: macos-15-intel
+            target: macos-x64
+    env:
+      RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+      ESCRITURA_SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.source_sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            docker/runtime.lock
+            requirements-test.txt
+            requirements-desktop.txt
+      - shell: bash
+        run: python -m scripts.ci.versioning set "$RELEASE_VERSION"
+      - run: python -m scripts.ci.dependencies
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: frontend-dist
+          path: frontend/dist
+      - name: Instalar runtime fixado e empacotador
+        run: |
+          python -m pip install --only-binary=:all: --require-hashes -r docker/runtime.lock
+          python -m pip install -c build/runtime-constraints.txt -r requirements-desktop.txt -r requirements-test.txt
+          python -m pip check
+      - name: Empacotar e testar Windows
+        if: runner.os == 'Windows'
+        run: |
+          python scripts/build_windows.py --skip-frontend --smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/build_installer_windows.py --smoke
+      - name: Empacotar e testar macOS
+        if: runner.os == 'macOS'
+        run: python scripts/build_macos.py --smoke
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: linux-report
-          path: artifacts/linux-checks.*
-          retention-days: 14
+          name: pr-${{ matrix.target }}-dist
+          path: artifacts/*
+          retention-days: 7
+          compression-level: 0
           overwrite: true
+          if-no-files-found: error
 
   docker:
     name: Imagens Linux amd64 e serviços opcionais

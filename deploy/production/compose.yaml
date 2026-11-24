@@ -16,11 +16,17 @@
         "FORWARDED_ALLOW_IPS": "${FORWARDED_ALLOW_IPS:-127.0.0.1}",
         "ESCRITURA_RECEPTION_VAULT_DIR": "/run/escritura/reception-vault",
         "ESCRITURA_DATABASE_BACKEND": "postgresql",
+        "ESCRITURA_MIGRATION_SOURCE": "${ESCRITURA_MIGRATION_SOURCE:-}",
+        "ESCRITURA_MINIO_ENDPOINT": "${ESCRITURA_MINIO_ENDPOINT:-}",
+        "ESCRITURA_MINIO_BUCKET": "${ESCRITURA_MINIO_BUCKET:-escritura-arquivos}",
+        "ESCRITURA_MINIO_ACCESS_KEY": "${ESCRITURA_MINIO_ACCESS_KEY:-}",
+        "ESCRITURA_MINIO_SECRET_KEY": "${ESCRITURA_MINIO_SECRET_KEY:-}",
         "ESCRITURA_DATABASE_SCHEMA": "${ESCRITURA_DATABASE_SCHEMA:-public}",
         "POSTGRES_HOST": "postgres",
         "POSTGRES_DB": "${POSTGRES_DB:-escritura}",
         "POSTGRES_USER": "${POSTGRES_USER:-escritura}",
-        "POSTGRES_PASSWORD": "${POSTGRES_PASSWORD:?Defina uma senha PostgreSQL no .env}"
+        "POSTGRES_PASSWORD": "${POSTGRES_PASSWORD:?Defina uma senha PostgreSQL no .env}",
+        "ESCRITURA_MINIO_CREATE_BUCKET": "${ESCRITURA_MINIO_CREATE_BUCKET:-1}"
       },
       "volumes": [
         "${ESCRITURA_APP_DATA_BIND:-app_data}:/data",
@@ -55,12 +61,19 @@
         ],
         "interval": "30s",
         "timeout": "5s",
-        "start_period": "30s",
+        "start_period": "5m",
         "retries": 3
       },
       "depends_on": {
         "postgres": {
           "condition": "service_healthy"
+        },
+        "app-data-init": {
+          "condition": "service_completed_successfully"
+        },
+        "minio": {
+          "condition": "service_healthy",
+          "required": false
         }
       }
     },
@@ -80,7 +93,7 @@
           "source": "./data/${COMPOSE_PROJECT_NAME:-escritura-production}/redis",
           "target": "/data",
           "bind": {
-            "create_host_path": false
+            "create_host_path": true
           }
         }
       ],
@@ -153,7 +166,7 @@
           "source": "./data/${COMPOSE_PROJECT_NAME:-escritura-production}/mysql",
           "target": "/var/lib/mysql",
           "bind": {
-            "create_host_path": false
+            "create_host_path": true
           }
         }
       ],
@@ -193,7 +206,7 @@
           "source": "./data/${COMPOSE_PROJECT_NAME:-escritura-production}/minio",
           "target": "/data",
           "bind": {
-            "create_host_path": false
+            "create_host_path": true
           }
         }
       ],
@@ -224,6 +237,84 @@
       ],
       "cap_drop": [
         "ALL"
+      ],
+      "depends_on": {
+        "minio-data-init": {
+          "condition": "service_completed_successfully"
+        }
+      }
+    },
+    "app-data-init": {
+      "image": "${ESCRITURA_IMAGE:?Use a imagem publicada ou o pacote de deploy da release}",
+      "pull_policy": "always",
+      "platform": "linux/amd64",
+      "user": "0:0",
+      "entrypoint": [
+        "python",
+        "-m",
+        "app.container_data"
+      ],
+      "volumes": [
+        "${ESCRITURA_APP_DATA_BIND:-app_data}:/data"
+      ],
+      "network_mode": "none",
+      "read_only": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "cap_add": [
+        "CHOWN",
+        "DAC_OVERRIDE",
+        "FOWNER"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "restart": "no",
+      "healthcheck": {
+        "disable": true
+      }
+    },
+    "minio-data-init": {
+      "image": "${ESCRITURA_IMAGE:?Use a imagem publicada ou o pacote de deploy da release}",
+      "pull_policy": "always",
+      "platform": "linux/amd64",
+      "user": "0:0",
+      "entrypoint": [
+        "python",
+        "-m",
+        "app.container_data",
+        "--minio"
+      ],
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "./data/${COMPOSE_PROJECT_NAME:-escritura-production}/minio",
+          "target": "/data",
+          "bind": {
+            "create_host_path": true
+          }
+        }
+      ],
+      "network_mode": "none",
+      "read_only": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "cap_add": [
+        "CHOWN",
+        "DAC_OVERRIDE",
+        "FOWNER"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "restart": "no",
+      "healthcheck": {
+        "disable": true
+      },
+      "profiles": [
+        "minio"
       ]
     }
   },

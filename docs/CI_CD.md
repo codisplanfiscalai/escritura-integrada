@@ -6,7 +6,7 @@ O repositório usa `main` para versões estáveis e `develop` para entregas de d
 
 | Arquivo | Disparo | Resultado | Permissões de escrita |
 |---|---|---|---|
-| `ci.yml` | PR para `main` ou `develop` | Testes, frontend/navegador e validação das seis imagens; empacotamento desktop reservado à release; sem publicação | Nenhuma permissão de escrita no repositório ou no GHCR |
+| `ci.yml` | PR para `main` ou `develop` | Testes, navegador e validação das seis imagens. Alterações na política de entrega também geram binários de teste para Windows e macOS. | Nenhuma permissão de escrita no repositório ou no GHCR |
 | `release.yml` | Push em `main`/`develop` ou execução manual | Commit de versão, gates e GHCR; bundles e release completos em main e develop; sincronização após main | `contents: write` nos jobs que alteram refs/releases; `packages: write` somente em publicação; `actions: write` somente para dispatch e limpeza de caches em job separado |
 | `cache-cleanup.yml` | Diariamente às 04:23 UTC na branch padrão; manual em `main`/`develop`; também ao terminar release confiável | Plano ou exclusão limitada de caches elegíveis, com relatório | `actions: write`; não exclui releases |
 
@@ -16,11 +16,11 @@ As actions externas estão fixadas por SHA, com a versão correspondente em come
 
 `scripts/ci/delivery_policy.py` define `DEVELOP_DESKTOP_ENABLED = True`. No push de `develop`, o plano usa `delivery_mode=full` e executa Windows x64 e macOS arm64/x64, além de Linux e Docker. Após a aprovação desses gates, publica os binários, os dois pacotes Compose, o bundle offline e as imagens GHCR. A pré-release GitHub usa o marcador `develop` e a mesma SemVer do aplicativo. A promoção do alias OCI exige a publicação conferida dessa execução.
 
-PRs continuam executando testes de código, navegador e imagens. O empacotamento nativo e a publicação ocorrem no workflow de release após a integração. Os testes locais usam respostas sintéticas das APIs e verificam a política, os gates e as recusas. Os binários resultantes dependem da execução aprovada nos runners Windows e macOS.
+Alterações na política de entrega também geram binários de teste na PR. Os artefatos `pr-windows-x64-dist`, `pr-macos-arm64-dist` e `pr-macos-x64-dist` usam a versão provisória `X.Y.Z-pr.N.RUN` do commit de integração. O workflow de release gera e publica a versão de distribuição após o merge.
 
 A modalidade `ghcr_only` continua coberta para uma pausa explícita futura em `develop`, controlada pela constante versionada. `main` exige a distribuição completa.
 
-Após a integração, a release constrói a interface uma vez para Linux, Windows e macOS. Docker inicia assim que a versão é reservada e reaproveita as bases GHCR por conteúdo. A suíte completa roda em Linux. Windows executa seus testes específicos e verifica o executável e o instalador. macOS verifica A1, instalação e interface nas duas arquiteturas. A publicação estável aguarda todos esses resultados.
+Na PR e na release, três runners Linux testam grupos distintos de módulos Python. Chromium usa a mesma interface compilada e roda em paralelo. O gate Linux confere versão, SHA e inventário dos grupos antes de consolidar o relatório. Windows verifica o executável e o instalador. macOS verifica instalação e interface nas duas arquiteturas. A release também executa os testes nativos de A1 e publica somente após a aprovação dos gates.
 
 ## Política SemVer
 
