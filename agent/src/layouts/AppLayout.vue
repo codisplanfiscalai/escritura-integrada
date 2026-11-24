@@ -747,7 +747,7 @@ onBeforeUnmount(() => {
             <small>{{ groupState[section.key] ? '−' : '+' }}</small>
           </button>
           <div v-show="groupState[section.key]" class="menu-links submenu-links professional-menu-links" :class="`submenu-${sidebarConfig.submenuVisualMode}`">
-            <RouterLink v-for="item in section.items" :key="item.route" :to="item.route" :title="item.title">
+            <RouterLink v-for="item in section.items" :key="item.route" :to="item.route" :title="item.title" active-class="menu-ancestor" exact-active-class="router-link-active">
               <span class="menu-link-icon" aria-hidden="true"><IconSymbol :name="iconNameForRoute(item.route)" :size="15" /></span>
               <span class="menu-link-label">{{ item.title }}</span>
             </RouterLink>
