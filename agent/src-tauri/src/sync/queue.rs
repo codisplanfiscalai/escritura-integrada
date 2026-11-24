@@ -13,15 +13,7 @@ use std::{
 
 pub const LIMIT: u64 = 8 * 1024 * 1024;
 pub fn directory() -> Result<PathBuf> {
-    let root = if let Some(profile) = std::env::var_os("ESCRITURA_SYNC_DATA_DIR") {
-        let path = PathBuf::from(profile);
-        ensure!(path.is_absolute(), "O perfil local exige caminho absoluto");
-        path
-    } else {
-        dirs::data_local_dir()
-            .context("Pasta do usuário indisponível")?
-            .join("EscrituraSync")
-    };
+    let root = crate::storage_contract::sync_data_dir()?;
     fs::create_dir_all(&root)?;
     #[cfg(unix)]
     {

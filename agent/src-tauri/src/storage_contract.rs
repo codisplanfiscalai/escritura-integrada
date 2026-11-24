@@ -39,3 +39,17 @@ pub fn known_legacy_database_candidates(base_dir: &Path) -> Vec<PathBuf> {
     }
     candidates
 }
+
+#[path = "sync/legacy_accounts.rs"]
+pub(crate) mod legacy_accounts;
+
+pub(crate) fn sync_data_dir() -> anyhow::Result<PathBuf> {
+    let path = match std::env::var_os("ESCRITURA_SYNC_DATA_DIR") {
+        Some(value) => PathBuf::from(value),
+        None => dirs::data_local_dir()
+            .ok_or_else(|| anyhow::anyhow!("Pasta do usuário indisponível"))?
+            .join(CURRENT_LOCAL_DATA_DIR),
+    };
+    anyhow::ensure!(path.is_absolute(), "O perfil local exige caminho absoluto");
+    Ok(path)
+}
