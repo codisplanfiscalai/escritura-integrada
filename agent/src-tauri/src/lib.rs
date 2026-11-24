@@ -96,6 +96,9 @@ pub fn run() {
     let _ = crate::runtime_config::init_env_file(None);
 
     let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder =
+        builder.append_invoke_initialization_script(include_str!("sync/recover-webview.js"));
 
     builder
         .on_window_event(|window, event| {
