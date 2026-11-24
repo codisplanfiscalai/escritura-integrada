@@ -1,5 +1,9 @@
 name: Validação do agente Tauri
 on:
+  workflow_dispatch:
+  push:
+    branches: ['entregas/recepcao-aceite/**']
+    paths: ['agent/**', '.github/workflows/agent-*.yml']
   pull_request:
     paths: ['agent/**', '.github/workflows/agent-*.yml']
 concurrency:
