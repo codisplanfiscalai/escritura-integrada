@@ -1,24 +1,24 @@
 # Integração, versões e distribuição
 
-O repositório usa `main` para versões estáveis e `develop` para entregas de desenvolvimento. `main` conserva validações e distribuição completas. Temporariamente, `develop` entrega somente GHCR, conforme a política versionada descrita abaixo. A aplicação, os pacotes nativos quando habilitados e a imagem principal recebem a mesma SemVer. A existência destes arquivos de automação, por si só, não comprova que uma execução remota terminou: os resultados são registrados nos jobs, nos relatórios e no manifest de cada release.
+O repositório usa `main` para versões estáveis e `develop` para entregas de desenvolvimento. `main` conserva validações e distribuição completas. `develop` publica os binários, os pacotes de deploy e a pré-release, além das imagens GHCR. A aplicação, os pacotes nativos e a imagem principal recebem a mesma SemVer. A existência destes arquivos de automação, por si só, não comprova que uma execução remota terminou: os resultados são registrados nos jobs, nos relatórios e no manifest de cada release.
 
 ## Workflows e permissões
 
 | Arquivo | Disparo | Resultado | Permissões de escrita |
 |---|---|---|---|
 | `ci.yml` | PR para `main` ou `develop` | Testes, frontend/navegador e validação das seis imagens; empacotamento desktop reservado à release; sem publicação | Nenhuma permissão de escrita no repositório ou no GHCR |
-| `release.yml` | Push em `main`/`develop` ou execução manual | Commit de versão, gates e GHCR; bundles/release completos em main ou com desktop retomado; sincronização após main | `contents: write` nos jobs que alteram refs/releases; `packages: write` somente em publicação; `actions: write` somente para dispatch e limpeza de caches em job separado |
+| `release.yml` | Push em `main`/`develop` ou execução manual | Commit de versão, gates e GHCR; bundles e release completos em main e develop; sincronização após main | `contents: write` nos jobs que alteram refs/releases; `packages: write` somente em publicação; `actions: write` somente para dispatch e limpeza de caches em job separado |
 | `cache-cleanup.yml` | Diariamente às 04:23 UTC na branch padrão; manual em `main`/`develop`; também ao terminar release confiável | Plano ou exclusão limitada de caches elegíveis, com relatório | `actions: write`; não exclui releases |
 
 As actions externas estão fixadas por SHA, com a versão correspondente em comentário. Os runners são `ubuntu-24.04` e `windows-2022`; a construção usa Python 3.12 e Node.js 24. PRs usam `pull_request`, sem credenciais de publicação. Não há `pull_request_target` executando código do autor com token de escrita.
 
-## Pausa temporária de desktop em develop
+## Distribuição completa em develop
 
-`scripts/ci/delivery_policy.py` mantém `DEVELOP_DESKTOP_ENABLED = False`. PRs para qualquer base executam os testes de código, navegador e imagens sem empacotar o aplicativo desktop. Docker e Linux validam em paralelo o mesmo commit de integração e a mesma SemVer de teste.
+`scripts/ci/delivery_policy.py` define `DEVELOP_DESKTOP_ENABLED = True`. No push de `develop`, o plano usa `delivery_mode=full` e executa Windows x64 e macOS arm64/x64, além de Linux e Docker. Após a aprovação desses gates, publica os binários, os dois pacotes Compose, o bundle offline e as imagens GHCR. A pré-release GitHub usa o marcador `develop` e a mesma SemVer do aplicativo. A promoção do alias OCI exige a publicação conferida dessa execução.
 
-No push de `develop`, o plano grava `delivery_mode=ghcr_only`. A publicação exige Linux e Docker aprovados e os jobs nativos explicitamente `skipped`; falha/cancelamento nativo nunca equivale a sucesso. Não baixa/distribui ZIP, EXE ou PKG, não monta bundles offline e não cria/atualiza a pré-release GitHub. Publica as seis imagens por versão/digest, mantém seus smokes e promove somente o alias OCI `develop`. O recibo `escritura-ghcr-publication/1` identifica versão, SHA, run/tentativa e hash integral do manifesto de imagens. A promoção revalida contexto confiável, gates da mesma execução, head atual, leitura pública/digest/config da imagem e preservação de main/latest. Releases e assets históricos existentes não são removidos por essa pausa; nenhuma nova versão nativa é disponibilizada.
+PRs continuam executando testes de código, navegador e imagens. O empacotamento nativo e a publicação ocorrem no workflow de release após a integração. Os testes locais usam respostas sintéticas das APIs e verificam a política, os gates e as recusas. Os binários resultantes dependem da execução aprovada nos runners Windows e macOS.
 
-`main` sempre usa `delivery_mode=full`: exige Windows x64 instalado, macOS arm64/x64 instalado/atualizado, Linux e Docker, inventário/hashes, carga offline e publicação estável; a pausa não autoriza pular nenhum desses gates. Retomar develop exige mudar a constante para `True` em PR revisada e validar o fluxo completo. Não há flag de execução manual que contorne essa política.
+A modalidade `ghcr_only` continua coberta para uma pausa explícita futura em `develop`, controlada pela constante versionada. `main` exige a distribuição completa.
 
 Após a integração, a release constrói a interface uma vez para Linux, Windows e macOS. Docker inicia assim que a versão é reservada e reaproveita as bases GHCR por conteúdo. A suíte completa roda em Linux. Windows executa seus testes específicos e verifica o executável e o instalador. macOS verifica A1, instalação e interface nas duas arquiteturas. A publicação estável aguarda todos esses resultados.
 
