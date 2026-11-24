@@ -112,6 +112,22 @@ def access_token(c, secret, transport):
     return secret['access_token']
 
 
+def s3_headers(method, uri, host, region, secret, payload_hash, extra):
+    date = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    headers = {'host': host, 'x-amz-date': date, 'x-amz-content-sha256': payload_hash, **extra}
+    if secret.get('session_token'): headers['x-amz-security-token'] = secret['session_token']
+    names = ';'.join(sorted(headers))
+    canonical = '\n'.join([method, uri, '', ''.join(k + ':' + headers[k] + '\n' for k in sorted(headers)), names, payload_hash])
+    scope = date[:8] + '/' + region + '/s3/aws4_request'
+    string = '\n'.join(['AWS4-HMAC-SHA256', date, scope, hashlib.sha256(canonical.encode()).hexdigest()])
+    signing = ('AWS4' + secret['secret_access_key']).encode()
+    for part in [date[:8], region, 's3', 'aws4_request']:
+        signing = hmac.new(signing, part.encode(), hashlib.sha256).digest()
+    signature = hmac.new(signing, string.encode(), hashlib.sha256).hexdigest()
+    headers['Authorization'] = 'AWS4-HMAC-SHA256 Credential=' + secret['access_key_id'] + '/' + scope + ', SignedHeaders=' + names + ', Signature=' + signature
+    return headers
+
+
 def upload(config, path, name, transport=request):
     c = validate(config)
     secret = credentials(c['credential_ref'])
@@ -185,19 +201,8 @@ def upload(config, path, name, transport=request):
     digest = sha256(path)
     checksum = base64.b64encode(bytes.fromhex(digest)).decode()
     def signed(method, extra, body=b''):
-        date = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
         payload_hash = digest if method == 'PUT' else hashlib.sha256(b'').hexdigest()
-        headers = {'host': urlsplit(endpoint).netloc, 'x-amz-date': date, 'x-amz-content-sha256': payload_hash, **extra}
-        if secret.get('session_token'): headers['x-amz-security-token'] = secret['session_token']
-        names = ';'.join(sorted(headers))
-        canonical = '\n'.join([method, uri, '', ''.join(k + ':' + headers[k] + '\n' for k in sorted(headers)), names, payload_hash])
-        scope = date[:8] + '/' + c['region'] + '/s3/aws4_request'
-        string = '\n'.join(['AWS4-HMAC-SHA256', date, scope, hashlib.sha256(canonical.encode()).hexdigest()])
-        signing = ('AWS4' + secret['secret_access_key']).encode()
-        for part in [date[:8], c['region'], 's3', 'aws4_request']:
-            signing = hmac.new(signing, part.encode(), hashlib.sha256).digest()
-        signature = hmac.new(signing, string.encode(), hashlib.sha256).hexdigest()
-        headers['Authorization'] = 'AWS4-HMAC-SHA256 Credential=' + secret['access_key_id'] + '/' + scope + ', SignedHeaders=' + names + ', Signature=' + signature
+        headers = s3_headers(method, uri, urlsplit(endpoint).netloc, c['region'], secret, payload_hash, extra)
         return transport(method, endpoint + uri, headers, body)
     extra = {'x-amz-checksum-sha256': checksum, 'if-none-match': '*'}
     if c['provider'] == 'minio': extra['x-amz-checksum-algorithm'] = 'SHA256'

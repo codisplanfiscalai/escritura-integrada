@@ -226,3 +226,15 @@ A CI executa `tests/test_postgres_operational.py` com servidor real e schemas
 sintéticos descartáveis, além dos ensaios preparatórios e da suíte agregada.
 Consulte os resultados do SHA da PR: ausência de resultado, falha ou skip não é
 homologação. Sem merge, deploy ou migração de dados reais nesta tarefa.
+
+## Arquivos por empresa no MinIO
+
+Na stack que usará armazenamento de objetos, habilite o perfil `minio` em `COMPOSE_PROFILES`. Preserve os perfis já ativos e o diretório persistente de MinIO configurado no Compose. No serviço app, configure `ESCRITURA_MINIO_ENDPOINT=http://minio:9000` para a rede interna, `ESCRITURA_MINIO_BUCKET=escritura-arquivos`, `ESCRITURA_MINIO_ACCESS_KEY` e `ESCRITURA_MINIO_SECRET_KEY`. Para um serviço externo use HTTPS. Use um bucket exclusivo por instalação e uma credencial com acesso a seus objetos. O par `MINIO_ROOT_USER` e `MINIO_ROOT_PASSWORD` configura o servidor, e pode ser diferente da credencial do app.
+
+Com os escritores parados, confira primeiro os dados no schema PostgreSQL recuperado. Com PostgreSQL e MinIO saudáveis, sincronize os arquivos desse schema antes de ativá-lo. Defina a variável de shell `SCHEMA_RECUPERADO` com o nome exato devolvido pelo restore.
+
+```sh
+docker compose run --rm --no-deps -e ESCRITURA_DATABASE_SCHEMA="${SCHEMA_RECUPERADO:?informe o schema restaurado}" app python -m app.object_store --create-bucket
+```
+
+Em bucket já provisionado, omita `--create-bucket`. O resultado informa a quantidade e os bytes relidos do MinIO. O envio pode ser retomado. Cada objeto tem chave `companies/<empresa>/<ano>/<categoria>/<sha256>`. Um objeto presente com hash divergente interrompe a operação. Com o endpoint habilitado, o serviço de arquivos grava e lê objetos do MinIO. Os blobs permanecem no PostgreSQL para o backup integral e a reconstrução de objetos ausentes. O cofre A1 e o controle local de backups têm armazenamento próprio.

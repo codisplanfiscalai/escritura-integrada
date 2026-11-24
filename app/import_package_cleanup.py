@@ -178,6 +178,7 @@ def confirm(db, conn, cid, payload, actor):
     if result['blocked_ids']:
         raise DomainError('A seleção contém pacotes protegidos. Selecione apenas os elegíveis.', 409, 'protected_import_package')
     from .file_store import file_path
+    from .object_store import MinioFiles, configured
     for iid in result['eligible_ids']:
         row = select_one(conn, 'imports', cid, iid)
         if result['mode'] == 'hide_history':
@@ -185,6 +186,8 @@ def confirm(db, conn, cid, payload, actor):
             audit(conn, cid, actor, 'hide-import-history', 'import', iid, {'original_preserved': True, 'movements_preserved': True})
             continue
         for f in file_rows(conn, row):
+            if configured(db):
+                MinioFiles().remove(f)
             path = file_path(db, f)
             # A rollback leaves canonical SQLite bytes intact and regenerable.
             try: path.unlink(missing_ok=True)

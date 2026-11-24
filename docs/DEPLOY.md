@@ -4,18 +4,18 @@
 
 ## O que esta distribuição executa
 
-O aplicativo é uma única imagem: API Python, interface Vue compilada e SQLite persistente. O navegador acessa a mesma porta da API e dos arquivos da interface. A base Python e os serviços adicionais têm imagens próprias no namespace `ghcr.io/codisplanfiscalai`, vinculadas a este repositório pelos metadados OCI.
+O aplicativo é uma única imagem: API Python e interface Vue compilada, com persistência no serviço PostgreSQL. O navegador acessa a mesma porta da API e dos arquivos da interface. A base Python e os serviços adicionais têm imagens próprias no namespace `ghcr.io/codisplanfiscalai`, vinculadas a este repositório pelos metadados OCI.
 
 | Imagem | Conteúdo | Uso nesta versão |
 |---|---|---|
 | `escritura-integrada` | Aplicação + interface compilada | Obrigatório |
 | `escritura-integrada-base` | Python + dependências runtime travadas | Base incorporada à aplicação; incluída no bundle offline |
 | `escritura-integrada-redis` | Redis upstream + validação de credenciais | Perfil `redis`, opcional e interno |
-| `escritura-integrada-postgres` | PostgreSQL upstream + validação de credenciais | Perfil `postgres`, opcional e interno |
+| `escritura-integrada-postgres` | PostgreSQL upstream + validação de credenciais | Banco operacional obrigatório e interno |
 | `escritura-integrada-mysql` | MySQL upstream + validação de credenciais | Perfil `mysql`, opcional e interno |
 | `escritura-integrada-minio` | MinIO compilado do fonte oficial fixado | Perfil `minio`, opcional e interno |
 
-**Redis, PostgreSQL, MySQL e MinIO ainda não são consumidos pelo backend.** Ativar um perfil não migra dados, não troca SQLite e não cria armazenamento de anexos ou filas no aplicativo. Essas integrações exigem desenvolvimento, migração e validação próprios. O runtime atual usa um processo/worker Uvicorn e um diretório SQLite por ambiente; não escale réplicas nem compartilhe o mesmo arquivo SQLite entre hosts.
+O serviço de arquivos usa o MinIO quando configurado no ambiente do app. O LEIA-ME.txt do pacote descreve a migração para PostgreSQL e a conferência dos objetos no bucket.
 
 As imagens e o bundle desta entrega são `linux/amd64`. Windows usa Docker Desktop com containers Linux quando a opção escolhida for Docker; o aplicativo gráfico Windows tem distribuição separada. ARM64 não é anunciado como validado.
 

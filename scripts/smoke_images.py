@@ -176,6 +176,17 @@ def smoke(manifest):
             wait_healthy(name, timeout=300 if service == "mysql" else 180)
             assert_no_public_ports(name)
             results["checks"].append(service + ": credencial obrigatória, health e nenhuma porta publicada")
+        file_env = {"ESCRITURA_MINIO_ENDPOINT": "http://" + prefix + "-minio:9000",
+                    "ESCRITURA_MINIO_ACCESS_KEY": credentials["minio"]["MINIO_ROOT_USER"],
+                    "ESCRITURA_MINIO_SECRET_KEY": credentials["minio"]["MINIO_ROOT_PASSWORD"],
+                    "ESCRITURA_MINIO_BUCKET": "arquivos-ci"}
+        flags = [flag for key in file_env for flag in ("--env", key)]
+        for options in (["--create-bucket"], []):
+            result = run(["docker", "exec", *flags, prefix + "-app", "python", "-m", "app.object_store", *options],
+                         capture=True, env={**os.environ, **file_env})
+            if json.loads(result.stdout)["verified_objects"] < 1:
+                raise RuntimeError("O auditor de teste deveria produzir arquivos para conferir no MinIO.")
+        results["checks"].append("Arquivos sintéticos PostgreSQL enviados, relidos e reconciliados no MinIO após retomada")
         results["status"] = "passed"
         results["finished_at"] = datetime.now(timezone.utc).isoformat()
         return results
