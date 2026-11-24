@@ -227,11 +227,31 @@ sintéticos descartáveis, além dos ensaios preparatórios e da suíte agregada
 Consulte os resultados do SHA da PR: ausência de resultado, falha ou skip não é
 homologação. Sem merge, deploy ou migração de dados reais nesta tarefa.
 
+## Preparação automática dos diretórios do app
+
+O Compose inicia `app-data-init` antes de liberar o serviço `app`. O preparador
+usa a mesma imagem e o mesmo volume `/data`, cria `backup-control`, `work` e
+`restores` quando ausentes e ajusta o proprietário para `10001:10001`.
+Diretórios privados usam `0700`; arquivos da fila de backups usam `0600`.
+Os bytes e o histórico existente são preservados. Links e arquivos especiais
+na fila são recusados, e o preparador não percorre o restante do acervo do app.
+
+O preparador é um contêiner temporário sem rede, porta, senha PostgreSQL ou
+acesso aos volumes do cofre A1, PostgreSQL e MinIO. A API continua executando
+como `10001:10001`. Se a preparação falhar, o Compose bloqueia a subida do app
+e mostra o erro em `docker compose logs app-data-init`.
+
+Para receber essa automação, atualize tanto a imagem quanto o `compose.yaml`
+da release e preserve os valores do `.env` e o volume existente. Na próxima
+execução de `docker compose up -d`, a preparação ocorre automaticamente.
+
 ## Arquivos por empresa no MinIO
 
-Na stack que usará armazenamento de objetos, habilite o perfil `minio` em `COMPOSE_PROFILES`. Preserve os perfis já ativos e o diretório persistente de MinIO configurado no Compose. No serviço app, configure `ESCRITURA_MINIO_ENDPOINT=http://minio:9000` para a rede interna, `ESCRITURA_MINIO_BUCKET=escritura-arquivos`, `ESCRITURA_MINIO_ACCESS_KEY` e `ESCRITURA_MINIO_SECRET_KEY`. Para um serviço externo use HTTPS. Use um bucket exclusivo por instalação e uma credencial com acesso a seus objetos. O par `MINIO_ROOT_USER` e `MINIO_ROOT_PASSWORD` configura o servidor, e pode ser diferente da credencial do app.
+Na stack que usará armazenamento de objetos, habilite o perfil `minio` em `COMPOSE_PROFILES`. Preserve os perfis já ativos e o diretório persistente de MinIO configurado no Compose. No serviço app, configure `ESCRITURA_MINIO_ENDPOINT=http://minio:9000` para a rede interna, `ESCRITURA_MINIO_BUCKET=escritura-arquivos`, `ESCRITURA_MINIO_ACCESS_KEY` e `ESCRITURA_MINIO_SECRET_KEY`. Para um serviço externo use HTTPS. Use um bucket exclusivo por instalação e uma credencial com acesso a seus objetos. O par `MINIO_ROOT_USER` e `MINIO_ROOT_PASSWORD` configura o servidor, e pode ser diferente da credencial do app. Para um bucket provisionado externamente, `ESCRITURA_MINIO_CREATE_BUCKET=0` evita a tentativa de criação; a credencial do app deve poder consultar o bucket e operar seus objetos.
 
-Com os escritores parados, confira primeiro os dados no schema PostgreSQL recuperado. Com PostgreSQL e MinIO saudáveis, sincronize os arquivos desse schema antes de ativá-lo. Defina a variável de shell `SCHEMA_RECUPERADO` com o nome exato devolvido pelo restore.
+`docker compose up -d` cria e prepara o diretório do MinIO, espera a saúde dos serviços e cria o bucket se necessário. Antes de liberar a API, o app verifica os arquivos ativos do schema PostgreSQL selecionado. Se já houver um dump restaurado, indique o nome devolvido pelo restore em `ESCRITURA_DATABASE_SCHEMA` no `.env`. O log do app mostra a quantidade e o total de bytes verificados. Reinícios normais verificam a disponibilidade do bucket sem repetir a cópia. Uma verificação interrompida é retomada na próxima subida; um objeto divergente impede a abertura da API.
+
+Para uma conferência adicional sem ativar outro schema, defina `SCHEMA_RECUPERADO` e use o comando administrativo:
 
 ```sh
 docker compose run --rm --no-deps -e ESCRITURA_DATABASE_SCHEMA="${SCHEMA_RECUPERADO:?informe o schema restaurado}" app python -m app.object_store --create-bucket

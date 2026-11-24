@@ -82,6 +82,43 @@ def assert_no_public_ports(name):
         raise RuntimeError("Serviço opcional publicou porta no host: " + name)
 
 
+def smoke_fresh_minio(images):
+    project = 'escritura-first-' + uuid.uuid4().hex[:10]
+    with tempfile.TemporaryDirectory(prefix=project+'-') as directory:
+        root = Path(directory)
+        template = ROOT / 'deploy/develop/compose.yaml'
+        config = json.loads(template.read_text())
+        config['services']['app']['ports'] = ['127.0.0.1::8000/tcp']
+        (root/'compose.yaml').write_text(json.dumps(config))
+        env = {**os.environ, 'COMPOSE_PROFILES':'minio', 'ESCRITURA_APP_DATA_BIND':'./data/app',
+               'ESCRITURA_POSTGRES_DATA_BIND':'', 'ESCRITURA_DATABASE_SCHEMA':'public',
+               'ESCRITURA_MIGRATION_SOURCE':'',
+               'ESCRITURA_IMAGE':images['app']['reference'], 'POSTGRES_IMAGE':images['postgres']['reference'],
+               'POSTGRES_USER':'escritura','POSTGRES_DB':'escritura','POSTGRES_PASSWORD':secrets.token_hex(24),
+               'MINIO_IMAGE':images['minio']['reference'],'MINIO_ROOT_USER':'smoke-admin',
+               'MINIO_ROOT_PASSWORD':secrets.token_hex(24),'ESCRITURA_MINIO_ENDPOINT':'http://minio:9000',
+               'ESCRITURA_MINIO_BUCKET':'arquivos-fresh-ci','ESCRITURA_MINIO_CREATE_BUCKET':'1'}
+        env.update(ESCRITURA_MINIO_ACCESS_KEY=env['MINIO_ROOT_USER'], ESCRITURA_MINIO_SECRET_KEY=env['MINIO_ROOT_PASSWORD'])
+        compose = ['docker','compose','--project-directory',root,'-p',project,'-f',root/'compose.yaml']
+        try:
+            run([*compose,'up','-d','--pull','never'],env=env)
+            app = run([*compose,'ps','-q','app'],capture=True,env=env).stdout.strip()
+            wait_healthy(app)
+            run([*compose,'exec','-T','app','python','-c',
+                 "from app.object_store import MinioFiles; from pathlib import Path; "
+                 "assert Path('/data/backup-control').is_dir(); assert MinioFiles().request('HEAD')[0] == 200"],env=env)
+            bind = root/'data'/project/'minio'
+            info = bind.stat()
+            if (info.st_uid,info.st_gid,info.st_mode & 0o777) != (10001,10001,0o700):
+                raise RuntimeError('O bind novo do MinIO não recebeu o dono e modo esperados.')
+        finally:
+            run([*compose,'down','--volumes','--remove-orphans'],env=env,check=False)
+            if (root/'data').exists():
+                run(['docker','run','--rm','--pull','never','--network','none','--user','0:0',
+                     '--mount',f'type=bind,src={root},dst=/fixture','--entrypoint','python',images['app']['reference'],
+                     '-c', 'import shutil; shutil.rmtree("/fixture/data")'])
+
+
 def smoke(manifest):
     images = manifest["images"]
     prefix = "escritura-smoke-" + uuid.uuid4().hex[:10]
@@ -95,6 +132,10 @@ def smoke(manifest):
     run(["docker", "network", "create", "--internal", network])
     run(["docker", "network", "create", application_network])
     try:
+        from smoke_container_data import smoke as smoke_container_data
+        results['checks'].extend(smoke_container_data(images['app']['reference']))
+        smoke_fresh_minio(images)
+        results['checks'].append('Compose novo: diretório do MinIO, bucket privado e API prontos numa única subida')
         run(["docker", "run", "--rm", "--pull", "never", "--network", "none", images["base"]["reference"], "python", "-m", "pip", "check"])
         results["checks"].append("base: dependências Python consistentes")
         pg_name=prefix+'-operational-postgres'
@@ -180,13 +221,23 @@ def smoke(manifest):
                     "ESCRITURA_MINIO_ACCESS_KEY": credentials["minio"]["MINIO_ROOT_USER"],
                     "ESCRITURA_MINIO_SECRET_KEY": credentials["minio"]["MINIO_ROOT_PASSWORD"],
                     "ESCRITURA_MINIO_BUCKET": "arquivos-ci"}
-        flags = [flag for key in file_env for flag in ("--env", key)]
-        for options in (["--create-bucket"], []):
-            result = run(["docker", "exec", *flags, prefix + "-app", "python", "-m", "app.object_store", *options],
-                         capture=True, env={**os.environ, **file_env})
-            if json.loads(result.stdout)["verified_objects"] < 1:
-                raise RuntimeError("O auditor de teste deveria produzir arquivos para conferir no MinIO.")
-        results["checks"].append("Arquivos sintéticos PostgreSQL enviados, relidos e reconciliados no MinIO após retomada")
+        app_with_minio = prefix + '-app-minio'
+        flags = [flag for key in file_env for flag in ('--env',key)]
+        run(['docker','stop',prefix+'-app'])
+        names.append(app_with_minio)
+        run(['docker','run','-d','--pull','never','--name',app_with_minio,'--network',network,
+             '--mount','type=volume,src='+volume+',dst=/data',*app_flags,*flags,
+             images['app']['reference']],env={**pg_env,**file_env})
+        wait_healthy(app_with_minio)
+        result = run(['docker','logs',app_with_minio],capture=True)
+        if not re.search(r'MinIO: [1-9]\d* objetos verificados, [1-9]\d* bytes\.', result.stdout):
+            raise RuntimeError('O app não sincronizou automaticamente o acervo sintetizado anteriormente.')
+        run(['docker','restart',app_with_minio])
+        wait_healthy(app_with_minio)
+        result = run(['docker','logs',app_with_minio],capture=True)
+        if result.stdout.count('objetos verificados,') != 1:
+            raise RuntimeError('O restart repetiu a reconciliação do acervo já conferido.')
+        results['checks'].append('Acervo PostgreSQL existente enviado e relido no MinIO antes da API; restart reaproveita conferência')
         results["status"] = "passed"
         results["finished_at"] = datetime.now(timezone.utc).isoformat()
         return results

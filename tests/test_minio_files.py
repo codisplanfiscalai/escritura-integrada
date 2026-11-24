@@ -1,10 +1,13 @@
 import hashlib
+from contextlib import closing
 import os
+import sqlite3
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from app.core import DomainError
-from app.object_store import MinioFiles
+from app.object_store import MinioFiles, prepare_startup
 
 
 class MinioFilesTests(unittest.TestCase):
@@ -30,3 +33,44 @@ class MinioFilesTests(unittest.TestCase):
                 with self.assertRaises(DomainError):
                     self.store.read_or_copy(self.row)
                 request.assert_called_once()
+
+    def test_first_sync_restarts_and_recreated_bucket(self):
+        conn = self.enterContext(closing(sqlite3.connect(':memory:')))
+        conn.execute('CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)')
+        db = SimpleNamespace(settings=SimpleNamespace(schema='restored'), transaction=lambda: conn)
+        report = {'verified_objects':1,'bytes':7}
+        with patch('app.object_store.sync', return_value=report) as sync, \
+                patch.object(self.store,'request',side_effect=[(404,b''),(200,b''),(200,b''),(404,b''),(200,b'')]):
+            self.assertEqual(report, prepare_startup(db,self.store))
+            self.assertIsNone(prepare_startup(db,self.store))
+            sync.assert_called_once_with(db,self.store)
+            self.assertEqual(report, prepare_startup(db,self.store))
+            self.assertEqual(2, sync.call_count)
+        db.settings.schema = 'another_restored_schema'
+        with patch('app.object_store.sync', return_value=report) as sync, \
+                patch.object(self.store,'request',return_value=(200,b'')):
+            self.assertEqual(report, prepare_startup(db,self.store))
+            sync.assert_called_once_with(db,self.store)
+
+    def test_interrupted_reconciliation_retries_and_never_marks_ready(self):
+        conn = self.enterContext(closing(sqlite3.connect(':memory:')))
+        conn.execute('CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)')
+        db = SimpleNamespace(settings=SimpleNamespace(schema='restored'), transaction=lambda: conn)
+        failure = DomainError('Arquivo divergente',409,'file_integrity')
+        report = {'verified_objects':1,'bytes':7}
+        with patch('app.object_store.sync', side_effect=[report,failure,report]) as sync, \
+                patch.object(self.store,'request',side_effect=[(200,b''),(404,b''),(200,b''),(503,b''),(200,b'')]), \
+                patch('time.sleep') as pause:
+            self.assertEqual(report, prepare_startup(db,self.store))
+            with self.assertRaisesRegex(DomainError,'divergente'):
+                prepare_startup(db,self.store)
+            self.assertIsNone(conn.execute('SELECT key FROM meta').fetchone())
+            self.assertEqual(report, prepare_startup(db,self.store,pause=pause))
+            pause.assert_called_once_with(2)
+            self.assertEqual(3, sync.call_count)
+
+    def test_preprovisioned_bucket_never_attempts_creation(self):
+        with patch.object(self.store,'request',return_value=(404,b'')) as request:
+            with self.assertRaises(DomainError):
+                self.store.prepare_bucket(create=False)
+            request.assert_called_once_with('HEAD')

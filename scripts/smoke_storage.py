@@ -56,6 +56,12 @@ def legacy_sqlite_layout(config):
     app.pop('depends_on',None)
     app['volumes'][0]={'type':'bind','source':'${ESCRITURA_APP_DATA_BIND:?Selecione o bind legado}',
                        'target':'/data','bind':{'create_host_path':False}}
+    # Historical layouts predate automatic preparation and must keep that contract.
+    config['services'].pop('app-data-init', None)
+    config['services'].pop('minio-data-init', None)
+    config['services']['minio'].pop('depends_on', None)
+    for name in ('redis', 'mysql', 'minio'):
+        config['services'][name]['volumes'][0]['bind']['create_host_path'] = False
     pg=config['services']['postgres'];pg['profiles']=['postgres']
     pg['environment']['POSTGRES_PASSWORD']='${POSTGRES_PASSWORD:-}'
     pg['volumes']=[{'type':'bind','source':'./data/${COMPOSE_PROJECT_NAME}/postgres',
@@ -98,7 +104,8 @@ def smoke_storage(manifest):
         # runtime overlay. The legacy fixture is kept only to exercise rollback.
         for layout in (new, legacy):
             for service, pin in release_compose(manifest)['services'].items():
-                layout['services'][service].update(pin)
+                if service in layout['services']:
+                    layout['services'][service].update(pin)
         (root / "compose.yaml").write_text(json.dumps(new))
         (root / "compose.named.yaml").write_text(json.dumps(legacy))
         plan = root / "storage-plan.json"
