@@ -15,9 +15,10 @@ jobs:
         image: ghcr.io/codisplanfiscalai/escritura-integrada-postgres:17.11-bookworm-479e959b5363ce7a
         env:
           POSTGRES_DB: aceite
-          POSTGRES_PASSWORD: fixture-local
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: Fixture-only-postgres-test
         ports: ['5432:5432']
-        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 15
+        options: --health-cmd "pg_isready -U fixture -d aceite" --health-interval 5s --health-timeout 5s --health-retries 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -54,7 +55,7 @@ jobs:
           persist-credentials: false
       - name: Parear e entregar à API real por HTTPS com PostgreSQL de teste
         env:
-          ESCRITURA_POSTGRES_TEST_DSN: host=127.0.0.1 port=5432 dbname=aceite user=postgres password=fixture-local
+          ESCRITURA_POSTGRES_TEST_DSN: host=127.0.0.1 port=5432 dbname=aceite user=fixture password=Fixture-only-postgres-test
           PYTHONPATH: .
         run: |
           if [ -d receptor ]; then
