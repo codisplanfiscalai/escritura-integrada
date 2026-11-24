@@ -30,7 +30,7 @@ def main():
             origin = f'http://tauri.localhost:{port}'
             native = browser.new_context()
             page = native.new_page()
-            page.goto(origin + '/offline.html')
+            page.goto(origin + '/offline.html?instalacao=anterior')
             page.evaluate("""async () => {
                 localStorage.setItem('preferencia-aceite', 'preservada');
                 await navigator.serviceWorker.register('/sw.js');
