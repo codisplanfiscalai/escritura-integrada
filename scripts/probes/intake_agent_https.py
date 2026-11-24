@@ -20,7 +20,7 @@ def wait(fn):
 
 def main():
     root = Path.cwd()
-    exe = root / "agent/target/debug/escritura-sync"
+    exe = Path(os.environ.get("CARGO_TARGET_DIR", root / "agent/target")) / "debug/escritura-sync"
     with tempfile.TemporaryDirectory() as work:
         w = Path(work)
         d = w / "data"
@@ -147,7 +147,7 @@ def main():
             token=t,
             dirs=[str(inputs)],
         )
-        user = {"login": "teste", "password": "Senha-local-de-teste"}
+        user = {"login": "teste", "password": "Senha-local-de-teste-93!"}
         subprocess.run(
             [exe, "--create-admin"],
             input=json.dumps(user).encode(),

@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import splashLogo from '../../src-tauri/icons/128x128.png';
+import splashLogo from "../assets/branding/splash-logo.png";
 import { ref } from "vue";
 import { appBranding } from "../config/appBranding";
+import { logAppError } from "../services/logger";
 
 const logoFailed = ref(false);
 
 function handleLogoError() {
   logoFailed.value = true;
+  logAppError("assets", "Falha ao carregar splash-logo.png; fallback visual aplicado.", { asset: "src/assets/branding/splash-logo.png" });
 }
 
 withDefaults(

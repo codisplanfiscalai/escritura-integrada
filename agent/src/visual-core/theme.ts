@@ -243,12 +243,12 @@ export const defaultVisualPreferences: UserVisualPreferences = {
 
 export function getVisualPreferenceKey(userKey?: string | number | null) {
   const normalized = String(userKey || "anonymous").replace(/[^a-zA-Z0-9_.-]/g, "_");
-  return `escritura-sync:user-visual-preferences:${normalized}`;
+  return `template-app:user-visual-preferences:${normalized}`;
 }
 
 export function getCustomVisualThemesKey(userKey?: string | number | null) {
   const normalized = String(userKey || "anonymous").replace(/[^a-zA-Z0-9_.-]/g, "_");
-  return `escritura-sync:user-custom-visual-themes:${normalized}`;
+  return `template-app:user-custom-visual-themes:${normalized}`;
 }
 
 export function loadCustomVisualThemes(userKey?: string | number | null): UserCustomVisualTheme[] {

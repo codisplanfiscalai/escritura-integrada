@@ -9,7 +9,7 @@ withDefaults(defineProps<{
   iconSize?: number;
 }>(), {
   subtitle: "",
-  eyebrow: "Escritura Sync",
+  eyebrow: "Template App",
   icon: "file",
   iconSize: 20,
 });

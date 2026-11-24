@@ -186,10 +186,11 @@ def main():
                 assert evidence.execute('SELECT count(DISTINCT receipt) FROM queue').fetchone()[0]==2
             assert all((source/name).read_bytes()==body for name,body in originals.items())
             if screenshot:
-                credentials={"login":"operador","password":"Senha-ficticia-de-aceite"}
+                credentials={"login":"operador","password":"Senha-ficticia-de-aceite-93!"}
                 subprocess.run([exe,'--create-admin'],input=json.dumps(credentials).encode(),env=env,check=True)
                 final_panel=start()
                 until(lambda: panel().get('pid')==final_panel.pid and panel().get('ui_ready'), 'Painel de evidência indisponível')
+                time.sleep(1.5)
                 capture(screenshot.with_name('login.png'))
                 if sys.platform == 'linux':
                     subprocess.run(['xdotool','type','operador'],check=True)
@@ -197,20 +198,22 @@ def main():
                     subprocess.run(['xdotool','type',credentials["password"]],check=True)
                     subprocess.run(['xdotool','key','Return'],check=True)
                     def authenticated():
-                        with closing(sqlite3.connect(root/'profile/fila.db')) as proof:
-                            return proof.execute("SELECT 1 FROM local_logins WHERE login='operador'").fetchone()
+                        with closing(sqlite3.connect(root/'profile/escritura-sync.db')) as proof:
+                            return proof.execute("SELECT 1 FROM usuarios WHERE login='operador' AND ultimo_login_em IS NOT NULL").fetchone()
                     until(authenticated,'Login na janela instalada não foi aceito')
                     time.sleep(1)
                     capture(screenshot)
                 if sys.platform == 'linux':
                     # Navegação pela busca do template na janela WebKit instalada.
-                    subprocess.run(['xdotool','key','ctrl+k'],check=True)
-                    time.sleep(.25)
-                    subprocess.run(['xdotool','type','Fila'],check=True)
-                    time.sleep(.25)
-                    subprocess.run(['xdotool','key','Return'],check=True)
-                    time.sleep(.7)
-                    capture(screenshot.with_name('fila.png'))
+                    for label, target in [('Fila e hist','fila'), ('Perfis de usu','perfis'), ('/sistema','parametros')]:
+                        subprocess.run(['xdotool','key','ctrl+k'],check=True)
+                        time.sleep(.25)
+                        subprocess.run(['xdotool','key','ctrl+a'],check=True)
+                        subprocess.run(['xdotool','type',label],check=True)
+                        time.sleep(.3)
+                        subprocess.run(['xdotool','key','Return'],check=True)
+                        time.sleep(.8)
+                        capture(screenshot.with_name(target+'.png'))
                 run('--close-panel').check_returncode();final_panel.wait(timeout=15)
             print('Instalação nativa: corrida em perfil novo, segunda abertura durante POST, serviço, queda da janela e do worker, dois XMLs entregues uma vez após perda de recibo.')
         finally:

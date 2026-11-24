@@ -1,14 +1,20 @@
-# Escritura Sync 0.3.0
+# Escritura Sync 0.4.0
 
 O sincronizador usa o template Tauri desktop 1.2.0 fornecido pela Codisplan. A interface Vue administra um monitor Rust que mantém a fila local e entrega documentos ao Escritura por HTTPS.
+
+O projeto usa os componentes, os cadastros, o roteador, o dashboard personalizável, a autenticação e os serviços nativos do ZIP. Empresas, usuários, perfis, parâmetros, logs, integrações, Scalar, WebSocket, impressão, temas, guias e recursos opcionais continuam no mesmo aplicativo. A pasta `src/modules/sincronizador` acrescenta a operação fiscal ao menu. O menu **Sincronização** também mostra os indicadores do monitor. A documentação completa do projeto-base está em [TEMPLATE_1.2.0.md](docs/TEMPLATE_1.2.0.md).
+
+Os botões **Consultar CNPJ** e **Consultar IE** usam o cadastro local autorizado, alimentado pelo vínculo com a empresa do Escritura e pelos dados complementares do cadastro. Uma inscrição estadual ausente fica pendente.
+
+Na atualização da 0.3.0, o agente importa os usuários legados e reaproveita a fila, as origens, os tokens, os documentos e os protocolos existentes. Após autenticar, a senha legada passa ao formato do núcleo. O banco SQLite local do agente é independente do PostgreSQL do servidor.
 
 ## Primeira instalação
 
 1. No Escritura, abra **Cadastros → Empresas → editar empresa → Sincronizador**. Identifique a instalação, selecione matriz ou estabelecimento e escolha se o cliente pode consultar a apuração documental. Clique em **Emitir token**. Copie o token e a URL indicada nessa aba.
-2. Instale o EXE no Windows, copie o aplicativo do DMG para Aplicativos no macOS ou instale o DEB no Linux. Abra **Escritura Sync**, crie o administrador local e confirme sua senha. Nas próximas aberturas, a tela inicial exige usuário e senha. Fechar para a bandeja bloqueia a sessão.
+2. Instale o EXE no Windows, copie o aplicativo do DMG para Aplicativos no macOS ou instale o DEB no Linux. Abra **Escritura Sync**, abra Primeiro acesso e defina a senha do usuário master que aparece na tela (por padrão, admin). Nas próximas aberturas, a tela inicial exige usuário e senha. Fechar para a bandeja bloqueia a sessão.
 3. No assistente de configuração, informe a **URL da API do Escritura** e o **token da instalação**. Confira a empresa e o CNPJ retornados pelo servidor. Selecione pastas locais ou de rede ou avance sem pastas para usar o receptor local. Salve a configuração. A aba da empresa permite renovar o token na mesma instalação, preservando os recibos, e revogar o acesso.
-4. Em **Inicialização e serviço**, escolha a inicialização ao entrar no computador ou a execução como serviço. Ajuste o intervalo e as extensões das pastas. Use `xml,txt,zip` para esses três formatos ou `*` para todos. **Pastas monitoradas** permite habilitar subpastas. Use a conta da instalação para que o serviço acesse a mesma fila e as pastas de rede.
-5. Em **Usuários e segurança**, crie usuários de consulta ou administradores locais. O menu do usuário permite bloquear a interface. O monitor continua processando a fila com a sessão bloqueada.
+4. Em **Ferramentas → Inicialização do agente**, escolha a inicialização ao entrar no computador ou a execução como serviço. Ajuste o intervalo e as extensões das pastas. Use `xml,txt,zip` para esses três formatos ou `*` para todos. **Pastas monitoradas** permite habilitar subpastas. Use a conta da instalação para que o serviço acesse a mesma fila e as pastas de rede.
+5. Em **Sistema → Perfis de usuários**, escolha as permissões. Em **Usuários**, atribua o perfil e vincule os estabelecimentos. O menu do usuário permite encerrar a sessão. O monitor continua processando a fila com a sessão bloqueada.
 
 | Plataforma | Serviço do sistema |
 |---|---|
@@ -20,7 +26,7 @@ O painel e o consumidor da fila têm travas independentes por perfil. Abrir o pa
 
 ## Recepção por API ou webhook no cliente
 
-Em **API e webhook**, habilite o canal, selecione a porta e emita um token para cada aplicação de origem. O receptor escuta em `127.0.0.1`, por padrão na porta 61001. Os tokens da API local, dos webhooks e do Escritura têm finalidades distintas. A API do Escritura continua acessível aos ERPs que enviam diretamente ao servidor.
+Em **Ferramentas → Origens de documentos**, habilite o canal, selecione a porta e emita um token para cada aplicação de origem. O receptor escuta em `127.0.0.1`, por padrão na porta 61001. Os tokens da API local, dos webhooks e do Escritura têm finalidades distintas. A API do Escritura continua acessível aos ERPs que enviam diretamente ao servidor.
 
 | Operação local | Contrato |
 |---|---|
@@ -48,7 +54,7 @@ O monitor renova a autorização a cada dois minutos quando há conexão. A cons
 
 ## Atualização e armazenamento
 
-A versão 0.3.0 conserva o identificador do instalador e o perfil `EscrituraSync`. Para atualizar a partir das versões 0.1 ou 0.2, encerre o painel e o serviço antes de substituir o executável. Preserve o diretório de dados da conta. No primeiro acesso crie o administrador local. A fila e os protocolos anteriores permanecem nesse diretório. Atualize o receptor do Escritura para a versão desta PR antes de conectar o novo agente.
+A versão 0.4.0 conserva o identificador do instalador e o perfil `EscrituraSync`. Para atualizar a partir das versões 0.1 ou 0.2, encerre o painel e o serviço antes de substituir o executável. Preserve o diretório de dados da conta. No primeiro acesso crie o administrador local. A fila e os protocolos anteriores permanecem nesse diretório. Atualize o receptor do Escritura para a versão desta PR antes de conectar o novo agente.
 
 Em **Atualizações**, cadastre a chave pública do distribuidor conferindo a impressão digital por um canal independente. Selecione o executável e o manifesto assinados. O supervisor testa a nova versão e recupera a anterior se a inicialização falhar. A chave privada permanece com o distribuidor. O utilitário `packaging/sign-update.py` gera manifestos e assina os executáveis.
 

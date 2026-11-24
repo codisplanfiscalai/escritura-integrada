@@ -17,7 +17,7 @@ def main():
     dest.mkdir()
     for source in [packages[0], root / "packaging" / scripts[platform], root / "README.md"]:
         shutil.copy2(source, dest / source.name)
-    for name in ("login","painel","fila"):
+    for name in ("login","painel","fila","perfis","parametros"):
         screenshot = root / "evidence" / f"{name}.png"
         if screenshot.is_file():
             shutil.copy2(screenshot, dest / f"Escritura_Sync_{name.capitalize()}.png")
