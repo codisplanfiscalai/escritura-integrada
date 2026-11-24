@@ -25,3 +25,13 @@ el('settings').onsubmit=async event=>{
 refresh(true);setInterval(()=>refresh(),5000);
 
 el('update').onclick=async()=>{try{el('message').textContent=await invoke('install_update')}catch(e){el('message').textContent=String(e)}};
+
+el('enroll').onclick = async () => {
+ const fingerprint = el('fingerprint').value.trim();
+ if (!/^[0-9a-f]{64}$/i.test(fingerprint)) {
+  el('message').textContent = 'Informe os 64 caracteres da impressão digital do distribuidor.';
+  return;
+ }
+ try { el('message').textContent = await invoke('enroll_update_key', {fingerprint}); }
+ catch (error) { el('message').textContent = String(error); }
+};

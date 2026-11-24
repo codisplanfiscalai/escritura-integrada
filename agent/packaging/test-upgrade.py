@@ -26,11 +26,21 @@ def main():
         env = dict(
             os.environ,
             XDG_DATA_HOME=directory,
-            ESCRITURA_AGENT_UPDATE_PUBLIC_KEY=b64(key.public_key().public_bytes_raw()),
+            ESCRITURA_AGENT_UPDATE_PUBLIC_KEY="",
         )
         subprocess.run(["cargo", "build", "--locked"], cwd=root, env=env, check=True)
         exe = root / "target/debug/escritura-sync"
         subprocess.run([exe, "--health"], env=env, check=True)
+        public = key.public_key().public_bytes_raw()
+        keyfile = folder / "distribuidor.pub"
+        keyfile.write_text(b64(public))
+        fingerprint = hashlib.sha256(public).hexdigest()
+        enroll = [exe, "--trust-update-key", keyfile]
+        assert subprocess.run(enroll + ["0" * 64], env=env).returncode != 0
+        subprocess.run(enroll + [fingerprint], env=env, check=True)
+        other = Ed25519PrivateKey.generate().public_key().public_bytes_raw()
+        keyfile.write_text(b64(other))
+        assert subprocess.run(enroll + [hashlib.sha256(other).hexdigest()], env=env).returncode != 0
         raw = b"<teste/>"
         sha = hashlib.sha256(raw).hexdigest()
         cnpj = "12345678000195"

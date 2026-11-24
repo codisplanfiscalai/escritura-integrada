@@ -12,10 +12,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: windows-2022, target: nsis, label: Windows-x64}
-          - {os: macos-15, target: dmg, label: macOS-arm64}
-          - {os: macos-15-intel, target: dmg, label: macOS-x64}
-          - {os: ubuntu-24.04, target: deb, label: Linux-amd64}
+          - {os: windows-2022, target: nsis, ext: exe, label: Windows-x64}
+          - {os: macos-15, target: dmg, ext: dmg, label: macOS-arm64}
+          - {os: macos-15-intel, target: dmg, ext: dmg, label: macOS-x64}
+          - {os: ubuntu-24.04, target: deb, ext: deb, label: Linux-amd64}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     env:
@@ -34,14 +34,14 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get install -y ./target/release/bundle/deb/*.deb
-          escritura-sync --health
+          python packaging/probe-installed.py escritura-sync
       - if: runner.os == 'macOS'
         run: |
           MOUNT=$(mktemp -d)
           hdiutil attach target/release/bundle/dmg/*.dmg -mountpoint "$MOUNT" -nobrowse
           ditto "$MOUNT/Escritura Sync.app" "/Applications/Escritura Sync.app"
           hdiutil detach "$MOUNT"
-          "/Applications/Escritura Sync.app/Contents/MacOS/escritura-sync" --health
+          python3 packaging/probe-installed.py "/Applications/Escritura Sync.app/Contents/MacOS/escritura-sync"
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -49,12 +49,12 @@ jobs:
           $target = "$env:RUNNER_TEMP\EscrituraSync"
           $p = Start-Process $installer -ArgumentList '/S',"/D=$target" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Instalação falhou" }
-          $p = Start-Process "$target\escritura-sync.exe" -ArgumentList '--health' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "Verificação falhou" }
+          python packaging/probe-installed.py "$target\escritura-sync.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Verificação falhou" }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: Escritura-Sync-${{ matrix.label }}
           path: |
-            agent/target/release/bundle/${{ matrix.target }}/*
+            agent/target/release/bundle/${{ matrix.target }}/*.${{ matrix.ext }}
             agent/packaging/
           if-no-files-found: error
