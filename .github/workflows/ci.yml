@@ -373,6 +373,7 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.source_sha }}
           persist-credentials: false
+          fetch-depth: 0 # Os smokes empacotados exercitam a migração a partir de uma versão anterior.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
