@@ -6,6 +6,7 @@ import WorkspaceContext from './components/WorkspaceContext.vue';
 import {OVERVIEW_TAB_ID,removeWorkspaceTab} from './lib/workspace-tabs.js';
 import Icon from './components/Icon.vue';import BaseModal from './components/BaseModal.vue';import EmptyState from './components/EmptyState.vue';
 import AssessmentsView from './views/AssessmentsView.vue';import ProsoftView from './views/ProsoftView.vue';import UsersView from './views/UsersView.vue';
+import AssistedView from './views/AssistedView.vue';
 import StorageView from './views/StorageView.vue';
 import BackupsView from './views/BackupsView.vue';
 import DockerUpdatesView from './views/DockerUpdatesView.vue';
@@ -39,6 +40,7 @@ const menus=[
 {id:'catalogs',label:'Classificações fiscais',icon:'book',component:SettingsView,module:'fiscal',routine:'fiscal.masters',props:{initialSection:'catalogs'}},
 {id:'cfop',label:'CFOP e associações',icon:'book',component:CfopView,module:'fiscal',routine:'fiscal.masters'},
 {id:'settings',label:'Parametrizações fiscais',icon:'settings',component:SettingsView,module:'fiscal',routine:'fiscal.parameters',props:{initialSection:'rules'}},
+{id:'assisted',label:'Apuração assistida',icon:'reports',component:AssistedView,module:'fiscal',routine:'fiscal.assessments'},
 {id:'assessments',label:'Apurações e ajustes',icon:'reports',component:AssessmentsView,module:'fiscal',routine:'fiscal.assessments'},
 {id:'fiscal-reports',label:'Livros e relatórios fiscais',icon:'reports',component:ReportsView,module:'fiscal',routine:'fiscal.reports',props:{area:'fiscal'}},
 {id:'periods',label:'Competências fiscais',icon:'periods',component:PeriodsView,module:'fiscal',routine:'fiscal.periods',props:{module:'fiscal'}},
