@@ -313,19 +313,16 @@ async fn openapi(State(state): State<InternalApiState>) -> Json<Value> {
     ))
 }
 
-async fn scalar_docs(State(_state): State<InternalApiState>, uri: Uri) -> impl IntoResponse {
-    eprintln!("Scalar acessado");
-    let token = uri.query().and_then(|query| {
-        query.split('&').find_map(|pair| {
-            let mut parts = pair.splitn(2, '=');
-            let key = parts.next().unwrap_or_default();
-            let value = parts.next().unwrap_or_default();
-            if matches!(key, "token" | "api_token" | "x-app-token") {
-                Some(value.to_string())
-            } else {
-                None
-            }
-        })
-    });
-    Html(docs::scalar_html(uri.path(), token.as_deref()))
+async fn scalar_docs(State(state): State<InternalApiState>, uri: Uri) -> impl IntoResponse {
+    let base = if uri.path().starts_with("/__internal_api/") {
+        "/__internal_api"
+    } else {
+        "/"
+    };
+    Html(docs::scalar_html(
+        &state.config.security.token_header,
+        state.config.security.require_token,
+        &state.config.docs.path,
+        base,
+    ))
 }

@@ -1820,9 +1820,22 @@ pub(crate) fn execute_command(
                 "bind_url": format!("http://{}:{}", state.host, state.port),
                 "docs_url": format!("http://127.0.0.1:{}/docs", state.port),
                 "token_required": state.config.security.require_token,
+                "token_configured": state.config.security.token.as_deref().is_some_and(|token| !token.is_empty()),
+                "docs_enabled": state.config.docs.enabled && state.config.expose_docs,
                 "auto_start": true,
                 "web_server": web_status
             }))
+        }
+        "internal_api_reference" => {
+            if !state.config.docs.enabled || !state.config.expose_docs {
+                return Err("Documentação desativada na configuração da empresa.".into());
+            }
+            Ok(Value::String(crate::internal_api::docs::scalar_html(
+                &state.config.security.token_header,
+                state.config.security.require_token,
+                &state.config.docs.path,
+                "/__internal_api",
+            )))
         }
         "internal_api_test" => {
             Ok(json!({"ok": true, "url": format!("http://127.0.0.1:{}/health", state.port)}))

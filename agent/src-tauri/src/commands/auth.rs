@@ -775,6 +775,7 @@ fn required_permission(command: &str) -> Option<&'static str> {
         "runtime_settings_load"
         | "runtime_env_example"
         | "internal_api_status"
+        | "internal_api_reference"
         | "internal_api_test"
         | "internal_api_test_port"
         | "web_proxy_status"

@@ -50,7 +50,7 @@ window.__TAURI_INTERNALS__ = {
      case 'integration_list': case 'integration_logs': return [];
      case 'user_list': case 'profile_list': case 'combo_list': return [];
      case 'internal_api_status': return {running:true,token_required:true,token_configured:true,url:'http://127.0.0.1:61001',docs_url:'http://127.0.0.1:61001/docs',settings:{}};
-     case 'internal_api_reference': return {openapi:'3.1.0',info:{title:'API de teste',version:'1.0'},paths:{}};
+     case 'internal_api_reference': return '<html><body>API de teste</body></html>';
      case 'local_report': return {rows:[],metrics:[],difference:{ibs:null,cbs:null},excluded:0};
      default: return {};
    }

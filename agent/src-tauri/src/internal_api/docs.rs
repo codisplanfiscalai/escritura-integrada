@@ -1,12 +1,12 @@
-pub fn scalar_html(docs_path: &str, token: Option<&str>) -> String {
-    let openapi_path = if docs_path.starts_with("/__internal_api") {
-        "/__internal_api/openapi.json"
-    } else {
-        "/openapi.json"
-    };
-    let openapi_url = token
-        .map(|value| format!("{}?token={}", openapi_path, value))
-        .unwrap_or_else(|| openapi_path.to_string());
+pub fn scalar_html(
+    token_header: &str,
+    require_token: bool,
+    docs_path: &str,
+    server_url: &str,
+) -> String {
+    let mut spec = openapi_json(token_header, require_token, docs_path);
+    spec["servers"] = serde_json::json!([{ "url": server_url }]);
+    let content = spec.to_string().replace('<', "\\u003c");
     format!(
         r#"<!doctype html>
 <html lang="pt-BR">
@@ -30,8 +30,9 @@ pub fn scalar_html(docs_path: &str, token: Option<&str>) -> String {
   </style>
 </head>
 <body>
-  <script id="api-reference" data-url="{openapi_url}" data-theme="default"></script>
+  <div id="app"></div>
   <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference"></script>
+  <script>Scalar.createApiReference('#app', {{content:{content}, theme:'default'}})</script>
 </body>
 </html>"#
     )
@@ -284,4 +285,17 @@ pub fn openapi_json(token_header: &str, require_token: bool, docs_path: &str) ->
         spec["paths"][receipt] = serde_json::json!({"get":{"summary":"Consultar protocolo desta origem","security":[{"OrigemFiscal":[]}],"parameters":[{"name":"sha","in":"path","required":true,"schema":{"type":"string"}}],"responses":{"200":{"description":"Protocolo local e último recibo do Escritura"},"404":{"description":"Recibo indisponível"}}}});
     }
     spec
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn protected_reference_embeds_the_schema_without_a_token_in_the_url() {
+        let page = super::scalar_html("X-Teste-<Empresa>", true, "/docs", "/__internal_api");
+        assert!(page.contains("Escritura Sync Internal API"));
+        assert!(page.contains(r#""url":"/__internal_api""#));
+        assert!(page.contains(r"X-Teste-\u003cEmpresa>"));
+        assert!(!page.contains("?token="));
+        assert!(!page.contains("X-Teste-<Empresa>"));
+    }
 }

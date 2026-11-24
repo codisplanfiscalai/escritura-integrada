@@ -53,16 +53,20 @@ pub fn internal_api_status(
 }
 
 #[tauri::command]
-pub fn internal_api_reference(state: State<'_, SharedState>) -> Result<Value, String> {
+pub fn internal_api_reference(state: State<'_, SharedState>) -> Result<String, String> {
     crate::identity::guard("config:view").map_err(|err| err.to_string())?;
     let settings = runtime_config::load_settings(state.inner())?.settings;
     if !settings.internal_api_docs_enabled {
         return Err("Documentação desativada na configuração da empresa.".into());
     }
-    Ok(crate::internal_api::docs::openapi_json(
+    let base = server::status()?
+        .url
+        .unwrap_or(settings.internal_api_base_url);
+    Ok(crate::internal_api::docs::scalar_html(
         &settings.internal_api_token_header,
         settings.internal_api_require_token,
         &settings.internal_api_docs_path,
+        &base,
     ))
 }
 

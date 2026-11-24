@@ -121,11 +121,8 @@ async function load() {
   try {
     embedded.value = undefined;
     status.value = await getInternalApiStatus();
-    if (isTauriRuntime() && tokenRequired.value && !settings.value.internal_api_docs_public_local) {
-      const spec = await invokeCommand<Record<string,unknown>>("internal_api_reference");
-      spec.servers = [{ url: baseUrl.value }];
-      const content = JSON.stringify(spec).replace(/</g, "\\u003c");
-      embedded.value = `<!doctype html><meta charset="utf-8"><div id="app"></div><script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference"><\/script><script>Scalar.createApiReference('#app',{content:${content}})<\/script>`;
+    if (tokenRequired.value && (isTauriRuntime() || isWebProxyRuntime())) {
+      embedded.value = await invokeCommand<string>("internal_api_reference");
     }
   } catch (err) { error.value = err instanceof Error ? err.message : "Falha ao carregar status da API interna."; }
   finally { loading.value = false; }
@@ -155,7 +152,8 @@ onMounted(load);
         <RouterLink class="secondary" to="/empresas?configurar=api">Abrir configuração da empresa</RouterLink>
       </div>
       <div v-else class="scalar-dedicated-shell light-only-panel">
-        <iframe :key="frameKey" class="scalar-frame dedicated" :srcdoc="embedded" :src="embedded ? undefined : scalarInternalUrl" title="Documentação Scalar da API interna"></iframe>
+        <iframe :key="frameKey" class="scalar-frame dedicated" :srcdoc="embedded" :src="embedded ? undefined : scalarInternalUrl"
+          :sandbox="embedded ? 'allow-scripts allow-forms allow-downloads allow-popups' : undefined" title="Documentação Scalar da API interna"></iframe>
       </div>
     </BaseSectionCard>
   </BasePage>
