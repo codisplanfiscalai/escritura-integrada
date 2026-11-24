@@ -40,7 +40,7 @@ jobs:
           python packaging/test-template.py
           python scripts/ci/validate-tauri-project.py --project . --mode static
           npm ci
-          npm run build
+          npm run build:web:tauri
       - name: Testar fila, instâncias e assinatura
         working-directory: agent
         run: |
