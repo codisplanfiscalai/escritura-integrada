@@ -180,6 +180,16 @@ def fiscal_posting_lines(document):
     SPED C190 is authoritative and never combined with C170 or C100 amounts.
     """
     doc = _unpack(document)
+    if doc.get('model') == 'NFSE' and not doc.get('book_cancellation'):
+        service = doc.get('service_bookkeeping', {})
+        values = service.get('values', {})
+        total = _money(doc.get('total', _d(doc.get('total_cents')) / 100))
+        line = _base(doc, {}, 'nfse_service_book')
+        line.update(document_total=values.get('accounting',total),
+                    service_base=values.get('base'),service_iss=values.get('iss'),
+                    service_withheld=values.get('iss_withheld'),
+                    treatment=service.get('profile',{}),pending=[] if service.get('profile') else ['SERVICE_PROFILE_REQUIRED'])
+        return [line]
     if doc.get('book_cancellation'):
         line = _base(doc, {}, 'validated_fiscal_book')
         line.update(document_total='0.00', ipi='0.00', ipi_informed=False,
@@ -200,9 +210,10 @@ def fiscal_posting_lines(document):
         for row in doc['analytics']:
             line = _base(doc, row, 'sped_c190')
             taxes = row.get('taxes', {})
+            # Missing/null/blank is unknown, not an explicitly declared zero.
             line.update(document_total=_money(row.get('operation_total', taxes.get('VL_OPR'))),
-                        ipi=_money(taxes.get('VL_IPI')), ipi_informed='VL_IPI' in taxes, book_base=_money(taxes['VL_BC_ICMS']) if 'VL_BC_ICMS' in taxes else None,
-                        book_icms=_money(taxes['VL_ICMS']) if 'VL_ICMS' in taxes else None,
+                        ipi=_money(taxes.get('VL_IPI')), ipi_informed='VL_IPI' in taxes, book_base=_money(taxes['VL_BC_ICMS']) if taxes.get('VL_BC_ICMS') not in (None, '') else None,
+                        book_icms=_money(taxes['VL_ICMS']) if taxes.get('VL_ICMS') not in (None, '') else None,
                         book_ipi=None,
                         declared_taxes=dict(taxes))
             line['pending'].append('OTHER_IPI_TREATMENT_REQUIRED')

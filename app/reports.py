@@ -3,14 +3,25 @@ import calendar
 from .core import DomainError, company_row, integer, iso_date, period, select_one
 
 class ReportsMixin:
-    def business_report(self,cid,kind,start,end,account_id=None,cost_center_id=None,query='',status='',direction=''):
+    def business_report(self,cid,kind,start,end,account_id=None,cost_center_id=None,query='',status='',direction='',bank_account='',activity='active',account_ids=None):
         start,end=iso_date(start),iso_date(end)
         if start>end:raise DomainError('Período inicial posterior ao final.')
+        if kind=='trial-balance':
+            if bank_account: raise DomainError('Filtro bancário incompatível com balancete.')
+            from .trial_balance_report import trial_balance
+            return trial_balance(self,cid,start,end,account_id,cost_center_id,activity,account_ids)
+        from .report_account_selection import selected_accounts,ACCOUNT_REPORTS
+        if account_ids and kind not in ACCOUNT_REPORTS:raise DomainError('Seleção contábil incompatível com este relatório.')
         query=str(query or '').casefold()
+        if kind=='bank-movements':
+            return self.bank_movement_report(cid,start,end,query,direction,bank_account,account_id,cost_center_id,status)
+        if bank_account:raise DomainError('Filtro de conta bancária disponível somente na movimentação bancária.')
         with self.db.read(snapshot=True) as conn:
             company=company_row(conn,cid)
+            selection,allowed_accounts=selected_accounts(conn,cid,account_id,account_ids) if kind in ACCOUNT_REPORTS else ([],None)
             clauses=['l.company_id=?'];params=[cid]
             for field,value,table in [('account_id',account_id,'accounts'),('cost_center_id',cost_center_id,'cost_centers')]:
+                if field=='account_id' and kind in ACCOUNT_REPORTS:continue
                 if value is not None:
                     record=select_one(conn,table,cid,value if table=='accounts' else integer(value,field))
                     value=record['id']
@@ -23,6 +34,9 @@ class ReportsMixin:
                 l.cost_center_id,c.code AS cost_center_code,c.name AS cost_center_name,l.debit_cents,l.credit_cents
                 FROM journal_lines l JOIN journals j ON j.id=l.journal_id JOIN effective_accounts a ON a.id=l.account_id
                 LEFT JOIN cost_centers c ON c.id=l.cost_center_id WHERE '''+where+' AND j.date BETWEEN ? AND ? ORDER BY j.date,j.id,l.position',(*params,start,end))]
+            if allowed_accounts is not None:
+                openings={k:v for k,v in openings.items() if k in allowed_accounts}
+                rows=[r for r in rows if r['account_id'] in allowed_accounts]
             totals={'debit_cents':sum(r['debit_cents'] for r in rows),'credit_cents':sum(r['credit_cents'] for r in rows)}
             note='Relatório interno, com base nos movimentos cadastrados. Débito positivo; crédito negativo nos saldos.'
             if kind in {'diary','ledger'}:
@@ -41,7 +55,7 @@ class ReportsMixin:
                 accounts=[dict(r) for r in conn.execute('SELECT * FROM effective_accounts WHERE company_id=? AND analytical=1 ORDER BY classifier',(cid,))]
                 rows=[]
                 for a in accounts:
-                    if account_id and a['id']!=account_id:continue
+                    if allowed_accounts is not None and a['id'] not in allowed_accounts:continue
                     m=movements.get(a['id'],{'debit_cents':0,'credit_cents':0,'journal_ids':set()})
                     opening=openings.get(a['id'],0);closing=opening+m['debit_cents']-m['credit_cents']
                     rows.append({'account_id':a['id'],'access_code':a['access_code'],'classifier':a['classifier'],'account_name':a['name'],
@@ -79,7 +93,7 @@ class ReportsMixin:
                     x=groups.setdefault(key,{k:r[k] for k in ['date','account_id','access_code','account_name','cost_center_name']}|{'debit_cents':0,'credit_cents':0,'journal_ids':[]})
                     x['debit_cents']+=r['debit_cents'];x['credit_cents']+=r['credit_cents']
                     if r['journal_id'] not in x['journal_ids']:x['journal_ids'].append(r['journal_id'])
-                rows=list(groups.values());note='Consolidação diária por conta e centro dentro da empresa selecionada. Não consolida pessoas jurídicas nem elimina operações intercompanhias.'
+                rows=list(groups.values());note='Relatório sintético diário somente leitura: agrupa lançamentos existentes por conta e centro, sem criar ou alterar lançamentos. Não consolida pessoas jurídicas nem elimina operações intercompanhias.'
             elif kind=='fiscal-book':
                 from .fiscal_series import normalize_series,settings
                 digits=settings(conn,cid)['digits']
@@ -110,12 +124,52 @@ class ReportsMixin:
             if kind in {'diary','ledger'}:totals={'debit_cents':sum(r['debit_cents'] for r in rows),'credit_cents':sum(r['credit_cents'] for r in rows)}
             ledger_groups=[]
             if kind=='ledger':
+                # Counterparts include every line of the journal, even when the
+                # report filters an account/center or hides rows through search.
+                counterparts={}
+                if rows:
+                    for line in conn.execute('''SELECT DISTINCT l.journal_id,l.account_id,a.access_code
+                        FROM journal_lines l JOIN journals j ON j.id=l.journal_id
+                        JOIN effective_accounts a ON a.id=l.account_id
+                        WHERE l.company_id=? AND j.date BETWEEN ? AND ?''',(cid,start,end)):
+                        counterparts.setdefault(line['journal_id'],[]).append((line['account_id'],line['access_code']))
+                by_account={}
                 for r in rows:
-                    others=[x['access_code'] for x in conn.execute('SELECT DISTINCT a.access_code FROM journal_lines l JOIN effective_accounts a ON a.id=l.account_id WHERE l.company_id=? AND l.journal_id=? AND l.account_id<>?',(cid,r['journal_id'],r['account_id']))]
-                    r['counterpart']=others[0] if len(others)==1 else 'Diversos' if others else ''
+                    others={code for aid,code in counterparts.get(r['journal_id'],[]) if aid!=r['account_id']}
+                    r['counterpart']=next(iter(others)) if len(others)==1 else 'Diversos' if others else ''
+                    by_account.setdefault(r['account_id'],[]).append(r)
                 for a in conn.execute('SELECT id,access_code,classifier,name FROM effective_accounts WHERE company_id=? AND analytical=1 ORDER BY classifier',(cid,)):
-                    if account_id and a['id']!=account_id:continue
-                    movements=[r for r in rows if r['account_id']==a['id']]
+                    if allowed_accounts is not None and a['id'] not in allowed_accounts:continue
+                    movements=by_account.get(a['id'],[])
                     if movements or openings.get(a['id']):ledger_groups.append({'account_id':a['id'],'access_code':a['access_code'],'classifier':a['classifier'],'account_name':a['name'],'opening_cents':openings.get(a['id'],0),'closing_cents':balances.get(a['id'],openings.get(a['id'],0)),'filtered':bool(query),'rows':movements})
                 if query:note+=' Pesquisa restringe os movimentos exibidos; os saldos incluem todos os movimentos da conta no período e centro selecionados.'
-            return {'ledger_groups':ledger_groups,'company_code':company['prosoft_code'] or company['code'],'company_tax_id':company['tax_id'],'kind':kind,'company_id':cid,'company_name':company['name'],'start':start,'end':end,'rows':rows,'totals':totals,'scope_note':note,'account_id':account_id,'cost_center_id':cost_center_id,'filters':{'account_id':account_id,'cost_center_id':cost_center_id,'query':query,'status':status,'direction':direction}}
+            return {'ledger_groups':ledger_groups,'company_code':company['prosoft_code'] or company['code'],'company_tax_id':company['tax_id'],'kind':kind,'company_id':cid,'company_name':company['name'],'start':start,'end':end,'rows':rows,'totals':totals,'scope_note':note,'account_id':account_id,'cost_center_id':cost_center_id,'filters':{'account_id':account_id,'account_ids':[a['id'] for a in selection],'account_selection':[str(a['access_code'])+' - '+a['name'] for a in selection],'cost_center_id':cost_center_id,'query':query,'status':status,'direction':direction}}
+
+    def bank_movement_report(self,cid,start,end,query='',direction='',bank_account='',account_id=None,cost_center_id=None,status=''):
+        """Imported bank movements, not an inferred bank balance or journal."""
+        from .permissions import effect
+        if account_id is not None or cost_center_id is not None or status:
+            raise DomainError('Movimentação bancária não aceita filtros contábeis ou de situação.')
+        if direction not in {'','incoming','outgoing'}:
+            raise DomainError('Selecione entradas, saídas ou ambas.')
+        with self.db.read(snapshot=True) as conn:
+            company=company_row(conn,cid)
+            effect(conn,cid,'financial.reconciliation','read')
+            clauses=['company_id=?','date BETWEEN ? AND ?'];params=[cid,start,end]
+            if bank_account:
+                clauses.append('bank_account=?');params.append(bank_account)
+            if direction:clauses.append('amount_cents>0' if direction=='incoming' else 'amount_cents<0')
+            rows=[dict(r) for r in conn.execute(
+                'SELECT id AS bank_id,date,bank_account,reference,description,amount_cents FROM bank_transactions WHERE '
+                +' AND '.join(clauses)+' ORDER BY bank_account,date,id',params)]
+            if query:rows=[r for r in rows if query in (' '.join(str(r[k]) for k in ['bank_account','reference','description'])).casefold()]
+            for r in rows:
+                r['incoming_cents']=max(r['amount_cents'],0)
+                r['outgoing_cents']=max(-r['amount_cents'],0)
+            totals={'transactions':len(rows),'incoming_cents':sum(r['incoming_cents'] for r in rows),
+                    'outgoing_cents':sum(r['outgoing_cents'] for r in rows),'net_movement_cents':sum(r['amount_cents'] for r in rows)}
+            return {'kind':'bank-movements','title':'Movimentação bancária','company_id':cid,
+                    'company_code':company['prosoft_code'] or company['code'],'company_name':company['name'],
+                    'company_tax_id':company['tax_id'],'start':start,'end':end,'rows':rows,'totals':totals,
+                    'filters':{'query':query,'direction':direction,'bank_account':bank_account},
+                    'scope_note':'Movimentos bancários importados nas datas e filtros selecionados. Entradas e saídas são do extrato, não débitos e créditos contábeis. Movimento líquido não é saldo bancário: saldos anterior e final não foram informados. Esta consulta não contabiliza nem concilia operações.'}

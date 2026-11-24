@@ -35,6 +35,8 @@ class FakeGitHub:
     def __init__(self, value):
         self.plan = value
         self.branch = 'main' if value['aliases'] == ['latest'] else 'develop'
+        self.main_version = "0.7.3"
+        self.main = "b" * 40
         self.head = SOURCE
         self.tag_head = SOURCE
         self.marker = {'version': value['version'], 'source_sha': SOURCE, 'run_id': 123}
@@ -43,7 +45,7 @@ class FakeGitHub:
         self.jobs = [{'name': name, 'status': 'completed', 'conclusion': 'success'} for name in aliases.GATES]
 
     def ref(self, name):
-        return {'sha': self.tag_head if name.startswith('tags/') else self.head}
+        return {'sha': self.main if name == 'heads/main' and self.branch == 'develop' else self.tag_head if name.startswith('tags/') else self.head}
 
     def commit_sha(self, reference):
         return reference['sha']
@@ -52,7 +54,7 @@ class FakeGitHub:
         return {'draft': self.draft, 'body': '<!-- escritura-ci:' + json.dumps(self.marker) + ' -->', 'html_url': 'https://github.com/example/release'}
 
     def file(self, path, sha):
-        return self.plan['version'] + '\n'
+        return (self.main_version if sha == self.main else self.plan['version']) + '\n'
 
     def request(self, method, path):
         return {'status': self.run_status, 'conclusion': self.run_result,
@@ -104,6 +106,12 @@ class ImageAliasTests(unittest.TestCase):
     def promote(self, public=None):
         return aliases.promote(self.plan, self.gh, self.registry, public or self.registry, self.output, pull=self.pull)
 
+    def test_manual_promotion_cannot_reopen_stable_cycle(self):
+        self.gh.main_version = '0.8.0'
+        with self.assertRaisesRegex(RuntimeError, 'Ciclo develop encerrado'):
+            self.promote()
+        self.assertEqual(self.registry.writes, [])
+
     def test_channels_are_strict_even_if_override_is_supplied(self):
         self.assertEqual(aliases.validate_plan(plan()), 'develop')
         self.assertEqual(aliases.validate_plan(plan(True)), 'main')
@@ -129,6 +137,35 @@ class ImageAliasTests(unittest.TestCase):
         self.assertEqual(self.pull_calls, [aliases.GHCR_PREFIX + '@' + DIGEST, aliases.GHCR_PREFIX + ':develop'])
         self.assertTrue(report['aliases']['develop']['public_pullable'])
         self.assertEqual(self.registry.values[self.plan['version']]['digest'], DIGEST)
+
+    def test_alias_read_propagates_without_repeating_put(self):
+        old = dict(MANIFEST, digest='sha256:' + 'd' * 64)
+        reads = iter([old, old, MANIFEST])
+        with patch.object(self.registry, 'manifest', side_effect=lambda *a, **k: next(reads)) as read:
+            checks = []
+            sleeps = []
+            aliases.verify_alias_visibility(self.registry, 'develop', DIGEST, lambda: checks.append(True), sleep=sleeps.append)
+        self.assertEqual(read.call_count, 3)
+        self.assertEqual(sleeps, [2, 4])
+        self.assertEqual(len(checks), 3)
+        self.assertEqual(self.registry.writes, [])
+
+    def test_alias_permanently_wrong_digest_fails_bounded(self):
+        self.registry.values['develop'] = dict(MANIFEST, digest='sha256:' + 'd' * 64)
+        sleeps = []
+        with self.assertRaisesRegex(RuntimeError, 'após propagação'):
+            aliases.verify_alias_visibility(self.registry, 'develop', DIGEST, lambda: None, sleep=sleeps.append)
+        self.assertEqual(sum(sleeps), 90)
+        self.assertEqual(self.registry.writes, [])
+
+    def test_alias_superseded_while_waiting_stops(self):
+        self.registry.values['develop'] = dict(MANIFEST, digest='sha256:' + 'd' * 64)
+        def wait(_):
+            self.gh.head = 'b' * 40
+        with self.assertRaisesRegex(RuntimeError, 'head'):
+            aliases.verify_alias_visibility(self.registry, 'develop', DIGEST,
+                lambda: aliases.check_head(self.gh, self.plan, 'develop'), sleep=wait)
+        self.assertEqual(self.registry.writes, [])
 
     def test_idempotent_alias_does_not_write(self):
         self.registry.values['develop'] = MANIFEST

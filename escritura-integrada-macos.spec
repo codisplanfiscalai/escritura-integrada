@@ -12,11 +12,13 @@ datas += [(str(root/'app/auditor_engine/data'), 'app/auditor_engine/data')]
 datas += [(str(root/'app/data'), 'app/data')]
 datas += collect_data_files('reportlab', includes=['fonts/*'])
 for package in ('BrazilFiscalReport','fpdf2','fonttools','python-barcode','phonenumbers','qrcode','lxml'):datas+=copy_metadata(package)
+if platform.machine() != 'x86_64':
+    for package in ('cryptography','cffi','pycparser'):datas+=copy_metadata(package)
 datas += collect_data_files('brazilfiscalreport')
 datas += collect_data_files('fpdf')
 a=Analysis([str(root/'app/desktop.py')],pathex=[str(root)],binaries=[],datas=datas,
-    hiddenimports=['app.api','uvicorn.logging','uvicorn.loops.asyncio','uvicorn.protocols.http.h11_impl',
-      'uvicorn.protocols.websockets.auto','uvicorn.lifespan.on','PySide6.QtSvg','PySide6.QtWebEngineCore','PySide6.QtWebEngineWidgets'],
+    hiddenimports=['app.api','Cryptodome.Cipher.AES','uvicorn.logging','uvicorn.loops.asyncio','uvicorn.protocols.http.h11_impl',
+      'uvicorn.protocols.websockets.auto','uvicorn.protocols.websockets.websockets_sansio_impl','uvicorn.lifespan.on','PySide6.QtSvg','PySide6.QtWebEngineCore','PySide6.QtWebEngineWidgets'],
     excludes=['PyQt5','PyQt6','PySide2','tkinter'],noarchive=False)
 pyz=PYZ(a.pure)
 exe=EXE(pyz,a.scripts,[],exclude_binaries=True,name='EscrituraIntegrada',console=False,strip=False,upx=False,

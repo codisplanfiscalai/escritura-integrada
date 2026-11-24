@@ -1,11 +1,12 @@
 """PDF e Excel gerados no servidor com os mesmos filtros/valores da consulta."""
 from decimal import Decimal
 from io import BytesIO
+from .report_tables import table_chunks
 import json
 from xml.sax.saxutils import escape
 from .core import DomainError,decimal_text
 
-LABELS={'partner_state':'UF do participante','partner_ie':'Inscrição estadual do participante','company_ie':'Inscrição estadual','date':'Data','document':'Documento','document_id':'Origem fiscal','journal_id':'Lançamento','title_id':'Título','item':'Item',
+LABELS={'bank_id':'Movimento de origem','bank_account':'Conta bancária','reference':'Referência','incoming_cents':'Entradas (R$)','outgoing_cents':'Saídas (R$)','net_movement_cents':'Movimento líquido (R$)','transactions':'Movimentos','partner_state':'UF do participante','partner_ie':'Inscrição estadual do participante','company_ie':'Inscrição estadual','date':'Data','document':'Documento','document_id':'Origem fiscal','journal_id':'Lançamento','title_id':'Título','item':'Item',
 'document_version':'Versão do documento','rule_version':'Versão da regra','rule_id':'Regra','item_indices':'Itens selecionados','ledger_id':'Apuração','assessment_id':'Memória','period':'Competência','tax':'Tributo','partner_name':'Participante','partner_tax_id':'CPF/CNPJ',
 'direction':'Operação','description':'Descrição','status':'Situação','model':'Modelo','series':'Série','cfop':'CFOP','ncm':'NCM','quantity':'Quantidade','unit':'Unidade',
 'total_cents':'Total (R$)','item_total_cents':'Total itens (R$)','documents':'Documentos','items':'Itens','occurrences':'Ocorrências',
@@ -26,7 +27,7 @@ def display(key,value):
     if isinstance(value,bool):return 'Sim' if value else 'Não'
     return VALUES.get(str(value),str(value))
 
-REPORT_TITLES={'diary':'Diário Geral','consolidated-diary':'Diário Consolidado',
+REPORT_TITLES={'bank-movements':'Movimentação bancária','diary':'Diário Geral','consolidated-diary':'Diário Consolidado',
     'ledger':'Razão','trial-balance':'Balancete','cost-centers':'Movimentos por centro de custo',
     'balance-sheet':'Balanço patrimonial','income-statement':'Demonstração do resultado',
     'fiscal-book':'Livro auxiliar fiscal','financial':'Títulos por vencimento',
@@ -34,6 +35,9 @@ REPORT_TITLES={'diary':'Diário Geral','consolidated-diary':'Diário Consolidado
 
 
 def export_report(result,kind):
+    if result['kind']=='trial-balance' and kind=='pdf':
+        from .trial_balance_pdf import trial_balance_pdf
+        return trial_balance_pdf(result)
     rows=result['rows'];keys=list(dict.fromkeys(k for r in rows for k in r))
     labels=dict(LABELS)
     if result.get('row_scope')=='analytical_posting_lines':
@@ -131,8 +135,9 @@ def export_report(result,kind):
         if not columns:continue
         if index:story+=[PageBreak(),para(title+' · continuação',styles['Heading2']),para(result['company_name'],body),Spacer(1,10)]
         content=[[para(labels.get(k,k)) for k in columns]]+[[para(display(k,r.get(k))) for k in columns] for r in rows]
-        table=LongTable(content,colWidths=[width/len(columns)]*len(columns),repeatRows=1,hAlign='LEFT',splitByRow=1,splitInRow=1)
-        table.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#dceee7')),('ROWBACKGROUNDS',(0,1),(-1,-1),[colors.white,colors.HexColor('#f5f7f8')]),('GRID',(0,0),(-1,-1),.25,colors.HexColor('#d5dfe2')),('VALIGN',(0,0),(-1,-1),'TOP'),('TOPPADDING',(0,0),(-1,-1),5),('BOTTOMPADDING',(0,0),(-1,-1),5)]));story.append(table)
+        for chunk in table_chunks(content):
+            table=LongTable(chunk,colWidths=[width/len(columns)]*len(columns),repeatRows=1,hAlign='LEFT',splitByRow=1,splitInRow=1)
+            table.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#dceee7')),('ROWBACKGROUNDS',(0,1),(-1,-1),[colors.white,colors.HexColor('#f5f7f8')]),('GRID',(0,0),(-1,-1),.25,colors.HexColor('#d5dfe2')),('VALIGN',(0,0),(-1,-1),'TOP'),('TOPPADDING',(0,0),(-1,-1),5),('BOTTOMPADDING',(0,0),(-1,-1),5)]));story.append(table)
     if not rows:story.append(para('Nenhum registro nos filtros selecionados.',body))
     def footer(canvas,document):
         canvas.setFont('EscrituraSans',8);canvas.drawString(30,15,'Escritura Integrada · relatório auxiliar');canvas.drawRightString(pagesize[0]-30,15,f'Página {document.page}')

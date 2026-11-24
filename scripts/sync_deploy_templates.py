@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Atualiza referências opcionais dos exemplos após mudança do catálogo/Dockerfiles."""
+"""Sincroniza a política online do app e as referências opcionais dos exemplos."""
 from __future__ import annotations
 
 import argparse
@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from image_tools import ROOT, OPTIONAL_NAMES, image_plan
+from deploy_storage import TARGETS
 
 
 def sync(root=ROOT, check=False):
@@ -17,6 +18,27 @@ def sync(root=ROOT, check=False):
         folder = root / "deploy" / environment
         path = folder / "compose.yaml"
         data = json.loads(path.read_text())
+        # ESCRITURA_IMAGE pode apontar para os aliases mutáveis develop/latest.
+        # Referências fixadas no .env e --pull never preservam o fluxo offline.
+        data["services"]["app"]["pull_policy"] = "always"
+        for name, target in TARGETS.items():
+            source = "./data/${COMPOSE_PROJECT_NAME:-escritura-" + environment + "}/" + name
+            if name == "app":
+                source = "${ESCRITURA_APP_DATA_BIND:?Execute deploy_storage.py prepare-app antes de atualizar; init prepara instalacao nova}"
+            data["services"][name]["volumes"] = [{
+                "type": "bind",
+                "source": source,
+                "target": target,
+                "bind": {"create_host_path": False},
+            }]
+        # Shared with the former A1 override: same project + source + target
+        # preserves an existing vault on upgrades, without rotating its key.
+        data["services"]["app"]["environment"]["ESCRITURA_RECEPTION_VAULT_DIR"] = "/run/escritura/reception-vault"
+        data["services"]["app"]["volumes"].append({
+            "type": "volume", "source": "reception_vault",
+            "target": "/run/escritura/reception-vault",
+        })
+        data["volumes"] = {"reception_vault": {}}
         for name in OPTIONAL_NAMES:
             data["services"][name]["image"] = "${" + name.upper() + "_IMAGE:-" + plan["images"][name]["reference"] + "}"
         wanted = json.dumps(data, ensure_ascii=False, indent=2) + "\n"

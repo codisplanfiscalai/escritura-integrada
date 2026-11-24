@@ -27,7 +27,7 @@ for package in ("PySide6", "PySide6_Essentials", "PySide6_Addons", "shiboken6"):
 datas += [(str(root/'app/auditor_engine/data'), 'app/auditor_engine/data')]
 datas += [(str(root/'app/data'), 'app/data')]
 datas += collect_data_files('reportlab', includes=['fonts/*'])
-for package in ('BrazilFiscalReport','fpdf2','fonttools','python-barcode','phonenumbers','qrcode','lxml'):datas+=copy_metadata(package)
+for package in ('BrazilFiscalReport','fpdf2','fonttools','python-barcode','phonenumbers','qrcode','lxml','cryptography','cffi','pycparser'):datas+=copy_metadata(package)
 datas += collect_data_files('brazilfiscalreport')
 datas += collect_data_files('fpdf')
 a = Analysis(
@@ -36,8 +36,8 @@ a = Analysis(
     binaries=[],
     datas=datas,
     hiddenimports=[
-        "app.api", "uvicorn.logging", "uvicorn.loops.asyncio",
-        "uvicorn.protocols.http.h11_impl", "uvicorn.protocols.websockets.auto",
+        "app.api", "Cryptodome.Cipher.AES", "uvicorn.logging", "uvicorn.loops.asyncio",
+        "uvicorn.protocols.http.h11_impl", "uvicorn.protocols.websockets.auto","uvicorn.protocols.websockets.websockets_sansio_impl",
         "uvicorn.lifespan.on", "PySide6.QtSvg", "PySide6.QtWebEngineCore",
         "PySide6.QtWebEngineWidgets",
     ],

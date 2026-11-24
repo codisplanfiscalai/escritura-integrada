@@ -33,14 +33,24 @@ def create_app(data_dir=None, demo=False):
     @asynccontextmanager
     async def lifespan(application):
         worker.recover()
+        if not demo:
+            application.state.backups.start()
         from .import_package_cleanup import scheduler
         cleanup_task = asyncio.create_task(scheduler(database))
+        integration_task = asyncio.create_task(application.state.integrations.run())
+        reception_task = None if demo else asyncio.create_task(application.state.reception_automation.run())
         try: yield
         finally:
+            if reception_task: reception_task.cancel()
             cleanup_task.cancel()
+            integration_task.cancel()
             import contextlib
+            if reception_task:
+                with contextlib.suppress(asyncio.CancelledError): await reception_task
             with contextlib.suppress(asyncio.CancelledError): await cleanup_task
+            with contextlib.suppress(asyncio.CancelledError): await integration_task
             await asyncio.to_thread(worker.close)
+            await asyncio.to_thread(application.state.backups.close)
     application = FastAPI(lifespan=lifespan, title="Escritura Integrada", version=__version__, docs_url=None, redoc_url=None)
     application.state.core = core
     application.state.db = database
@@ -54,16 +64,32 @@ def create_app(data_dir=None, demo=False):
     register_fiscal_library_routes(application, core, actor=lambda request: request.state.session['user']['username'])
     from .fiscal_api import register_fiscal_routes
     register_fiscal_routes(application, core, actor=lambda request: request.state.session['user']['username'])
+    from .document_preview import register as register_document_preview
+    register_document_preview(application, core)
+    from .plan_manager import register as register_plan_manager
+    register_plan_manager(application, core, actor=lambda request: request.state.session["user"]["username"])
+    from .fiscal_sales_accounting import register as register_sales_accounting
+    register_sales_accounting(application, core, actor=lambda request: request.state.session["user"]["username"])
+    from .accounting_settings import register as register_accounting_settings
+    register_accounting_settings(application, core, actor=lambda request: request.state.session["user"]["username"])
     from .account_plan_api import register_account_plan_routes
     register_account_plan_routes(application, core, actor=lambda request: request.state.session['user']['username'])
     from .fiscal_series_operations import register as register_fiscal_series
     register_fiscal_series(application,core,actor=lambda request:request.state.session["user"]["username"])
     from .bulk_api import register_bulk_routes
     register_bulk_routes(application, core, actor=lambda request: request.state.session['user']['username'])
+    from .shared_registration_api import register_routes as register_shared_routes
+    register_shared_routes(application, core, actor=lambda request: request.state.session['user']['username'])
     from .third_party_api import register_third_party_routes
     register_third_party_routes(application, core, actor=lambda request: request.state.session['user']['username'])
     from .lookups import LookupService
     application.state.lookups = LookupService(database)
+    from .docker_updates import register as register_docker_updates
+    register_docker_updates(application, core)
+    from .backups import register as register_backups
+    register_backups(application, core)
+    from .integrations import register as register_integrations
+    register_integrations(application, database)
     frontend = Path(__file__).resolve().parents[1] / "frontend" / "dist"
 
     @application.exception_handler(DomainError)
@@ -143,7 +169,7 @@ def create_app(data_dir=None, demo=False):
                     match = re.match(r"^/api/companies/(\d+)/", path)
                     # Company administration targets the opened registration, not movements.
                     # Permissions are still revalidated for that exact company in the transaction.
-                    if match and not re.fullmatch(r"/api/companies/\d+/operational-settings(?:/(?:templates|apply-template))?", path):
+                    if match and not re.fullmatch(r"/api/companies/\d+/(?:reception-settings|reception-credential|operational-settings(?:/(?:templates|apply-template))?|accounting-settings(?:/(?:plans/\d+/preview|previews/\d+/confirm|detach|plan-manager(?:/drafts(?:/[a-f0-9]{32}(?:/accounts(?:/[^/]+)?|/publish)?)?)?))?)", path):
                         cid = int(match.group(1))
                         if session["active_company_id"] != cid:
                             return JSONResponse({"detail": "A empresa ativa mudou. Reabra o lançamento no contexto correto.", "code": "stale_context"}, 409)
@@ -185,6 +211,9 @@ def create_app(data_dir=None, demo=False):
         if competence[:4] != request.state.session["period"][:4]:
             raise DomainError("A data de escrituração pertence a outro exercício. Selecione o ano correto e reabra a operação.", 409, "stale_context")
         return competence
+
+    from .reception_api import register as register_reception
+    register_reception(application,core,actor,check_period)
 
     def check_date(request, value, label="Data"):
         check_period(request, iso_date(value, label)[:7])
@@ -281,7 +310,7 @@ def create_app(data_dir=None, demo=False):
     def journals(cid: int, request: Request, period: str | None = None, year: int | None = None):
         if year:
             check_period(request,f'{year:04d}-01')
-            return [r for r in core.journals(cid) if r['period'][:4]==str(year)]
+            return core.journals(cid, year=year)
         return core.journals(cid, active_period(request, period))
 
     @application.post("/api/companies/{cid}/journals", status_code=201)
@@ -474,6 +503,13 @@ def create_app(data_dir=None, demo=False):
     def audit_entries(cid: int, limit: int = 100):
         return core.audit(cid, limit)
 
+    from .prosoft_balances import register_prosoft_balance_routes
+    register_prosoft_balance_routes(application, core, check_period)
+
+    from .sped_generator.api import register_sped_generator_routes
+    register_sped_generator_routes(application, core, check_period)
+    from .sped_generator.ecf_references import register_ecf_reference_routes
+    register_ecf_reference_routes(application)
     from .business_api import register_business_routes
     register_business_routes(application, core, database, actor, check_date, check_period)
     from .management_api import register_management_routes

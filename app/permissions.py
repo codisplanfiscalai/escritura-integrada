@@ -8,32 +8,36 @@ ACTIONS = {'read': 'Consultar', 'create': 'Incluir', 'edit': 'Editar', 'delete':
            'import': 'Importar', 'export': 'Exportar', 'print': 'Imprimir', 'book': 'Escriturar',
            'settle': 'Realizar baixas', 'reverse': 'Estornar', 'close': 'Fechar', 'reopen': 'Reabrir'}
 ROUTINES = {
+    'system.integrations': ('Integrações por empresa', 'read create delete'),
     'fiscal.documents': ('Escrituração e documentos', 'read create edit delete book reverse export print'),
     'fiscal.imports': ('Importações fiscais', 'read import export delete'),
-    'fiscal.masters': ('Cadastros fiscais', 'read create edit delete'),
-    'fiscal.parameters': ('Parametrizações fiscais', 'read create edit delete'),
+    'fiscal.shared_parties': ('Catálogo global de terceiros', 'read create edit delete'),
+    'fiscal.masters': ('Cadastros fiscais', 'read create edit delete export'),
+    'fiscal.parameters': ('Parametrizações fiscais', 'read create edit delete export'),
     'fiscal.assessments': ('Apurações e ajustes', 'read create edit reverse book export print'),
     'fiscal.reports': ('Livros e relatórios fiscais', 'read export print'),
     'accounting.journals': ('Lançamentos e saldos iniciais', 'read create edit delete book reverse export print'),
-    'accounting.accounts': ('Plano de contas', 'read create edit delete'),
-    'accounting.histories': ('Históricos e modelos contábeis', 'read create edit delete'),
-    'accounting.cost_centers': ('Centros de custo', 'read create edit delete'),
+    'accounting.accounts': ('Plano de contas', 'read create edit delete export'),
+    'accounting.histories': ('Históricos e modelos contábeis', 'read create edit delete export'),
+    'accounting.cost_centers': ('Centros de custo', 'read create edit delete export'),
     'accounting.reports': ('Livros e demonstrações', 'read export print'),
     'accounting.imports': ('Importações contábeis', 'read import export'),
     'financial.imports': ('Importação de títulos', 'read import export'),
     'auditor.analyses': ('Auditorias internas e avulsas', 'read create import edit delete export print'),
     'auditor.catalogs': ('Catálogos do Auditor', 'read create edit import book export'),
     'system.storage': ('Arquivos e integridade', 'read export'),
-    'accounting.prosoft': ('Integração Prosoft', 'read export'),
+    'fiscal.prosoft': ('Integração fiscal Prosoft', 'read edit export'),
+    'accounting.prosoft': ('Integração Prosoft', 'read edit export'),
     'financial.titles': ('Títulos a pagar e receber', 'read create edit reverse export print'),
-    'financial.settlements': ('Baixas financeiras', 'read settle reverse'),
+    'financial.settlements': ('Baixas financeiras', 'read settle reverse export'),
     'financial.reconciliation': ('Conciliação bancária e de participantes', 'read import edit reverse export print'),
     'financial.reports': ('Relatórios financeiros', 'read export print'),
-    'system.companies': ('Cadastro da empresa', 'read edit'),
+    'accounting.accountants': ('Cadastro de contadores', 'read create edit delete'),
+    'system.companies': ('Cadastro da empresa', 'read edit export'),
     'system.audit': ('Auditoria da empresa', 'read export'),
 }
 for _module in ('fiscal', 'accounting', 'financial', 'social'):
-    ROUTINES[_module + '.periods'] = ('Exercícios e competências', 'read create close reopen')
+    ROUTINES[_module + '.periods'] = ('Exercícios e competências', 'read create close reopen export')
 
 
 def catalog():
@@ -124,9 +128,12 @@ def route_policy(path, method, query, payload, session):
     """Toda rota de dados recebe rotina/ação explícitas; novas rotas falham fechadas."""
     write = method not in {'GET', 'HEAD', 'OPTIONS'}
     action = {'POST': 'create', 'PUT': 'edit', 'PATCH': 'edit', 'DELETE': 'delete'}.get(method, 'read')
+    if path == '/api/sped/obligations' and method == 'GET':
+        # Global metadata only; authentication remains enforced by middleware.
+        return None, None, False
     if path in {'/api/context', '/api/logout', '/api/permissions/me', '/api/permissions/catalog'}:
         return None, None, False
-    if re.match(r'^/api/(users|groups|access-audit|storage)(/|$)', path):
+    if re.match(r'^/api/(users|groups|access-audit|storage|docker-updates|backups)(/|$)', path):
         return None, None, True
     if path == '/api/companies':
         return None, None, write
@@ -134,10 +141,36 @@ def route_policy(path, method, query, payload, session):
         return 'lookup', 'read', False
     if path == '/api/templates':
         return 'fiscal.parameters', action, False
+    if path == '/api/sped/ecf-references' and method == 'GET':
+        # Global public-source metadata; session authentication still applies.
+        return None, None, False
     tail = re.sub(r'^/api/companies/\d+', '', path)
     if tail == '':
         return 'system.companies', action, False
     root = tail.strip('/').split('/')[0]
+    if root == 'integrations':
+        return 'system.integrations', action, False
+    if root in {'fiscal-sales-accounting', 'fiscal-purchases-accounting'}:
+        if root == 'fiscal-sales-accounting' and tail.endswith('/payments'):
+            return 'accounting.accounts', 'read', False
+        if tail.endswith('/settings'):
+            return 'accounting.accounts', 'edit' if write else 'read', False
+        return 'accounting.journals', 'create' if write and not tail.endswith('/preview') else 'read', False
+    if root == 'accounting-entry-defaults':
+        return 'accounting.journals', 'read', False
+    if root == 'accounting-settings' and '/plan-manager' in tail:
+        return 'accounting.accounts', 'read', write or '/drafts/' in tail
+    if root == 'accounting-settings':
+        if tail.endswith('/confirm'): return 'accounting.accounts', 'create', False
+        if tail.endswith('/detach'): return 'accounting.accounts', 'edit', False
+        return 'accounting.accounts', 'edit' if method == 'PUT' else 'read', False
+    if root in {'reception-settings','reception-credential','reception-automation'}:
+        return 'system.companies', 'edit' if write else 'read', False
+    if root == 'reception':
+        return 'fiscal.imports', 'export' if tail.endswith('/report') else 'import' if write else 'read', False
+    if root == 'service-bookkeeping-profile':
+        if tail.endswith('/report'): return 'fiscal.reports','export',False
+        return ('fiscal.parameters','edit',False) if write else ('fiscal.imports','read',False)
     if root == 'operational-settings':
         return ('system.companies', 'edit', True) if write else (None, 'read', False)
     if root == 'bulk-operations':
@@ -157,6 +190,12 @@ def route_policy(path, method, query, payload, session):
             return 'accounting.imports', 'export', False
         if write:return 'accounting.imports', 'import', False
         return 'accounting.accounts', 'read', False
+    if root == 'registrations':
+        kind = tail.strip('/').split('/')[1] if len(tail.strip('/').split('/')) > 1 else ''
+        routine = {'third-party':'fiscal.shared_parties','accountant':'accounting.accountants'}.get(kind,'invalid')
+        if tail.endswith(('/use','/links')):
+            return ('fiscal.masters','create',False) if kind=='third-party' else (routine,'edit',False)
+        return routine, action, write
     if root == 'third-parties':
         return 'fiscal.masters', ('read' if not write or tail.endswith('/reuse-preview') else 'edit'), False
     if root == 'master-movements':
@@ -171,6 +210,12 @@ def route_policy(path, method, query, payload, session):
         return 'fiscal.masters', 'create' if write else 'read', False
     if root == 'cfop-source-loads':
         return 'fiscal.masters', 'read' if tail.endswith('/preview') or not write else 'create', False
+    if root == 'sped-generator':
+        if tail == '/sped-generator/contributions-snapshot' and method == 'GET':
+            return 'fiscal.documents', 'export', False
+        if tail == '/sped-generator/accounting-snapshot' and method == 'GET':
+            return 'accounting.journals', 'export', False
+        return 'fiscal.documents', ('export' if method == 'POST' and tail.endswith(('/consolidation-export', '/bookkeeping-block-c')) else 'read' if not write else 'invalid'), False
     if root == 'fiscal-series':
         if tail.endswith('/settings'):return 'fiscal.parameters','edit' if write else 'read',False
         return 'fiscal.documents','read',False
@@ -178,8 +223,12 @@ def route_policy(path, method, query, payload, session):
         return 'fiscal.parameters', 'edit' if write else 'read', False
     if root == 'fiscal-import-mappings':
         return 'fiscal.parameters', action, False
+    if root == 'documents' and tail.endswith('/auxiliary'):
+        return 'fiscal.documents', 'export', False
     if root == 'documents' and tail.endswith('/account'):
         return 'accounting.journals', 'create', False
+    if tail == '/prosoft/observed-balances' and method == 'GET':
+        return 'accounting.prosoft', 'read', False
     if root == 'journal-participants': return 'accounting.journals', 'read', False
     mapping = {'accounts': 'accounting.accounts', 'cost-centers': 'accounting.cost_centers',
         'journals': 'accounting.journals', 'opening-balances': 'accounting.journals', 'documents': 'fiscal.documents',
@@ -188,7 +237,7 @@ def route_policy(path, method, query, payload, session):
         'catalogs': 'fiscal.masters', 'rules': 'fiscal.parameters', 'templates': 'fiscal.parameters',
         'imports': 'fiscal.imports', 'assessments': 'fiscal.assessments', 'tax-adjustments': 'fiscal.assessments',
         'tax-ledgers': 'fiscal.assessments', 'fiscal-reports': 'fiscal.reports',
-        'prosoft': 'accounting.prosoft', 'exports': 'accounting.prosoft', 'audit': 'system.audit'}
+        'prosoft': 'accounting.prosoft', 'prosoft-fiscal': 'fiscal.prosoft', 'exports': 'accounting.prosoft', 'audit': 'system.audit'}
     if root == 'import-packages': return 'fiscal.imports', 'delete' if write else 'read', False
     if root == 'module-imports':
         module = payload.get('module') or query.get('module') or session.get('module')
@@ -230,7 +279,8 @@ def route_policy(path, method, query, payload, session):
     if root == 'imports':
         routine = 'financial.reconciliation' if session.get('module') == 'financial' else 'fiscal.imports'
         if write: action = 'import'
-    if root == 'prosoft': action = 'export'
+    if root in {'prosoft','prosoft-fiscal'}:
+        action = ('edit' if write else 'read') if tail.endswith('/settings') else 'export'
     if tail.endswith(('/original', '/download')): action = 'export'
     if tail.endswith('/review'): action = 'edit'
     if tail.endswith(('/book', '/finalize')): action = 'book'
@@ -245,7 +295,7 @@ def import_access(conn,cid,parsed,action='read'):
     from .db import request_context
     ctx=request_context.get()
     if not ctx or not ctx.get('user_id'):return
-    if parsed.get('documents'):require(conn,ctx['user_id'],cid,'fiscal.imports',action)
+    if parsed.get('documents') or parsed.get('reception'):require(conn,ctx['user_id'],cid,'fiscal.imports',action)
     if parsed.get('transactions'):require(conn,ctx['user_id'],cid,'financial.reconciliation',action)
 
 def readable(conn,cid,routine):

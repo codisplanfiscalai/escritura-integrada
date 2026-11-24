@@ -6,6 +6,7 @@ campos/variantes, não a geometria da saída impressa. Nenhuma assinatura ou
 qualificação profissional é inventada por estes modelos.
 """
 from collections import OrderedDict
+from .report_tables import table_chunks
 from decimal import Decimal
 from io import BytesIO
 import json
@@ -25,6 +26,7 @@ LABELS = dict(LABELS, number='Lcto.', journal_ids='Lançamentos de origem',
               account_id_filter='Filtro de conta', cost_center_id_filter='Filtro de centro')
 # Frações de largura, em vez de colunas genéricas igualmente espaçadas.
 COLUMNS = {
+ 'bank-movements': [('date', .10), ('bank_account', .18), ('reference', .13), ('description', .35), ('incoming_cents', .12), ('outgoing_cents', .12)],
  'diary': [('date', .10), ('number', .06), ('document', .09), ('classifier', .11),
            ('account_name', .16), ('history', .20), ('debit_cents', .09), ('credit_cents', .09), ('cost_center_name', .10)],
  'consolidated-diary': [('date', .10), ('access_code', .08), ('account_name', .28),
@@ -53,6 +55,9 @@ def accounting_pdf(result, first_page=1, show_numbers=False):
     """
     validate_first_page(first_page)
     kind = result['kind']
+    if kind == 'trial-balance':
+        from .trial_balance_pdf import trial_balance_pdf
+        return trial_balance_pdf(result, first_page)
     if kind not in COLUMNS:
         raise DomainError('Modelo contábil indisponível para este relatório.')
     from reportlab.lib import colors
@@ -115,8 +120,8 @@ def accounting_pdf(result, first_page=1, show_numbers=False):
              p('Empresa: ' + str(result.get('company_code', '')) + ' | CNPJ: ' + str(result.get('company_tax_id', ''))),
              p('Período: ' + val('date', result['start']) + ' a ' + val('date', result['end'])),
              p(NOTICE), p(result.get('scope_note', '')),
-             p('Filtros: ' + ('; '.join({'account_id':'Conta','cost_center_id':'Centro de custo','query':'Pesquisa','direction':'Operação','status':'Situação'}.get(key,LABELS.get(key,key.replace('_',' ').capitalize()))+': '+str(display(key,value)) for key,value in filters.items() if value not in (None,'')) or 'Sem filtros adicionais.')),
-             p('Valores em reais. Saldos: D = devedor; C = credor. Resultado positivo = lucro; negativo = prejuízo.'), Spacer(1, 8)]
+             p('Filtros: ' + ('; '.join({'account_ids':'Contas (IDs)','account_selection':'Contas selecionadas','account_id':'Conta','cost_center_id':'Centro de custo','query':'Pesquisa','direction':'Operação','status':'Situação'}.get(key,LABELS.get(key,key.replace('_',' ').capitalize()))+': '+str(display(key,value)) for key,value in filters.items() if value not in (None,'')) or 'Sem filtros adicionais.')),
+             p('Valores em reais. Entradas e saídas bancárias; movimento líquido não representa saldo.' if kind=='bank-movements' else 'Valores em reais. Saldos: D = devedor; C = credor. Resultado positivo = lucro; negativo = prejuízo.'), Spacer(1, 8)]
     rows = result.get('rows', [])
     sections = OrderedDict()
     for index, row in enumerate(rows, 1):
@@ -142,7 +147,7 @@ def accounting_pdf(result, first_page=1, show_numbers=False):
         data = [[p('Reg.')] + [p(LABELS.get(key, key)) for key in keys]]
         for index, row in records:
             data.append([p(index)] + [p(val(key, row.get(key)), numeric if key.endswith('_cents') else normal) for key in keys])
-        story.append(table(data, widths))
+        story.extend(table(chunk, widths) for chunk in table_chunks(data))
     if not rows:
         story.append(p('Nenhum registro nos filtros selecionados.'))
     story.append(p('Totais do escopo consultado', heading))
@@ -162,7 +167,7 @@ def accounting_pdf(result, first_page=1, show_numbers=False):
         for index, fields in extras:
             for key, value in fields:
                 data.append([p(index), p(LABELS.get(key, key)), p(val(key, value))])
-        story.append(table(data, [width * .06, width * .25, width * .69]))
+        story.extend(table(chunk, [width * .06, width * .25, width * .69]) for chunk in table_chunks(data))
 
     def header_footer(canvas, document):
         page = first_page + document.page - 1

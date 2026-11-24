@@ -33,7 +33,8 @@ MAX_XML_DEPTH = 100
 MAX_ISSUES = 250
 
 IMPORTER_SCOPE = {
-    "xml": "NF-e/NFC-e 4.00 (55/65) e CT-e 4.00 (57); extração para conferência, sem validação XSD, assinatura, consulta SEFAZ ou motor fiscal.",
+    "xml": "NF-e/NFC-e 4.00 (55/65), CT-e 4.00 (57) e NFS-e Nacional (NFSe); extração para conferência, sem validação XSD, assinatura, consulta SEFAZ ou motor fiscal.",
+    "nfe_distribution": "Retorno NF-e retDistDFeInt 1.01, isolado ou SOAP 1.2: GZip/base64 limitado, XML modelo 55 ao leitor existente; resumos/eventos pendentes e originais preservados. Sem consulta remota ou avanço de NSU.",
     "sped": "EFD ICMS/IPI leiaute 020/2026: 0000, 0150, 0200, C100, C170, C190, C140 e C141. Outros registros ficam identificados como não processados. Não importa ECD, ECF ou EFD-Contribuições.",
     "csv_txt": "Cabeçalho canônico data;valor;historico;documento ou bank_columns explícito. Separador decimal e formato de data configuráveis. TXT posicional exige bank_layout=fixed e posições explícitas.",
     "ofx": "Extratos bancários/cartão OFX XML e SGML: STMTTRN, DTPOSTED, TRNAMT, FITID, CHECKNUM, NAME/MEMO. Investimentos, pendentes e correções não são tratados como novos movimentos.",
@@ -73,7 +74,11 @@ def _issue(result, code, message, source, severity="error"):
     aggregate_codes = {"DOCUMENT_REVIEW_REQUIRED", "HOMOLOGATION_DOCUMENT", "CFOP_CLASSIFICATION_REQUIRED"}
     # Billing details remain complete on each document; repeated financial
     # warnings must not consume the fiscal error budget for large batches.
-    if severity == "warning" and (code in aggregate_codes or code.startswith("FINANCIAL_BILLING_")):
+    # Informational C140/C141 comparisons must not exhaust the diagnostic
+    # budget and turn a large, otherwise valid fiscal batch into an error.
+    if (severity == "warning" and (code in aggregate_codes or code.startswith("FINANCIAL_BILLING_"))) or (
+        severity == "info" and code == "SPED_INSTALLMENT_TOTAL_MISMATCH"
+    ):
         existing = next((item for item in result["issues"] if item["code"] == code and item["severity"] == severity), None)
         if existing is not None:
             sources = existing.setdefault("sources", [existing["source"]])
@@ -81,7 +86,8 @@ def _issue(result, code, message, source, severity="error"):
             existing["count"] = len(sources)
             existing["message"] = f"{message} ({len(sources)} ocorrências; origens preservadas na prévia.)"
             return
-    if len(result["issues"]) < MAX_ISSUES:
+    diagnostic_count = sum(item["severity"] != "info" for item in result["issues"])
+    if severity == "info" or diagnostic_count < MAX_ISSUES:
         result["issues"].append({"severity": severity, "code": code, "message": message, "source": source})
     elif not any(x["code"] == "ISSUE_LIMIT" for x in result["issues"]):
         result["issues"].append({"severity": "error", "code": "ISSUE_LIMIT", "message": "Há mais ocorrências que o limite da prévia; divida o arquivo e corrija as inconsistências.", "source": source})
@@ -447,8 +453,30 @@ def _party(element):
     return party
 
 
-def _xml_document(filename, data, company, result, digest):
+def _xml_document(filename, data, company, result, digest, state=None):
     root = _xml_tree(data)
+    if root.tag == '{http://www.sped.fazenda.gov.br/nfse}NFSe':
+        from .nfse_import import read_document
+        return read_document(root,filename,company,result,digest)
+    from .reception import is_nfe_distribution, read_nfe_distribution
+    if is_nfe_distribution(root):
+        distribution = read_nfe_distribution(data, state)
+        metadata = {key: value for key, value in distribution.items() if key != 'entries'}
+        metadata['source'] = _source(filename)
+        metadata['entries'] = [{key: value for key, value in entry.items() if key != 'xml'} for entry in distribution['entries']]
+        result.setdefault('reception', []).append(metadata)
+        pending = [entry for entry in distribution['entries'] if entry['kind'] != 'full_xml']
+        if pending:
+            result['partial'] = True
+            _issue(result, 'RECEPTION_PENDING', f"{len(pending)} resumo(s), evento(s) ou leiaute(s) sem XML completo importável. Permanecem pendentes na recepção e no original; nenhuma manifestação ou alteração fiscal foi executada.", _source(filename), 'warning')
+        if distribution['status_code'] != '138':
+            _issue(result, 'RECEPTION_STATUS', 'Distribuição sem novos XMLs importáveis. Código ' + distribution['status_code'] + '; cursor não alterado. Consulte a recepção e respeite o intervalo indicado.', _source(filename), 'warning')
+        for entry in distribution['entries']:
+            if entry['kind'] == 'full_xml':
+                child_name = filename + '!/nsu-' + entry['nsu'] + '.xml'
+                result['sources'].append({'file': child_name, 'sha256': entry['sha256'], 'size': len(entry['xml']), 'format': 'xml', 'reception_nsu': entry['nsu']})
+                _xml_document(child_name, entry['xml'], company, result, entry['sha256'], state)
+        return 'nfe_distribution'
     kind = _local(root.tag)
     nfe = kind in ("NFe", "nfeProc")
     cte = kind in ("CTe", "cteProc")
@@ -726,6 +754,15 @@ def _sped(filename, data, company, result, digest):
         for invoice in doc["invoices"]:
             if len(invoice["installments"]) != invoice["declared_installment_count"]:
                 _issue(result, "SPED_INSTALLMENT_COUNT", "Quantidade de parcelas C141 diverge do C140.", invoice["source"])
+            installment_total = sum((Decimal(row["amount"]) for row in invoice["installments"]), Decimal("0"))
+            title_total = Decimal(invoice["amount"])
+            if installment_total != title_total:
+                source = {**invoice["source"], "title_number": invoice["number"],
+                          "title_total": invoice["amount"], "installment_total": format(installment_total, ".2f"),
+                          "difference": format(installment_total - title_total, ".2f")}
+                _issue(result, "SPED_INSTALLMENT_TOTAL_MISMATCH",
+                       "O valor do título C140 difere da soma das parcelas C141. Os valores originais são preservados; esta informação não impede a importação nem gera títulos financeiros.",
+                       source, "info")
         if doc["analytics"]:
             for field in ("VL_BC_ICMS", "VL_ICMS", "VL_BC_ICMS_ST", "VL_ICMS_ST", "VL_IPI"):
                 if field in doc["taxes"] and all(field in x["taxes"] for x in doc["analytics"]):
@@ -1066,7 +1103,7 @@ def _parse(filename, data, company, result, state, depth):
         elif suffix == ".qif":
             fmt = _qif(filename, data, company, result, digest)
         elif suffix == ".xml":
-            fmt = _xml_document(filename, data, company, result, digest)
+            fmt = _xml_document(filename, data, company, result, digest, state)
         elif suffix in (".txt", ".sped", ".csv", ".efd"):
             preview = _decode(data, _options(company))
             if preview.lstrip().startswith("|0000|"):

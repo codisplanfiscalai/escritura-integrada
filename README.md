@@ -4,6 +4,19 @@ Aplicação única de escrituração fiscal, contábil e financeira para o escri
 
 [Releases estáveis](https://github.com/codisplanfiscalai/escritura-integrada/releases/latest) · [Pré-release contínua](https://github.com/codisplanfiscalai/escritura-integrada/releases/tag/develop) · [Builds](https://github.com/codisplanfiscalai/escritura-integrada/actions) · [Documentação de deploy](docs/DEPLOY.md)
 
+## DF-e e NFS-e Nacional
+
+No módulo Fiscal, **DF-e** e **NFS-e Nacional** têm menus e views próprios para o acervo da empresa ativa, emitidas/recebidas, versões, XMLs, recibos e CSVs de documentos/recepções. A1 e ambientes ficam em **Cadastro → Empresas → Recepção fiscal**. Receber ou baixar não escritura; integração e revisão são etapas distintas em Importações fiscais.
+
+A consulta NF-e cobre distribuição do modelo 55 mediante A1 e solicitação explícita. A consulta ADN utiliza os endereços oficiais em produção e produção restrita, com cursor próprio por empresa e ambiente. CPF/A3, demais modelos e escrituração NFS-e não estão habilitados neste incremento. Não houve homologação fiscal externa. Consulte a [cobertura efetiva, versões, integridade e pendências](docs/RECEPCAO_ACERVO_VERSOES_20261117.md).
+
+O [plano de implementação ADN e relatórios gerenciais](docs/PLANO_ADN_NFSE_GERENCIAL.md) descreve os incrementos de coleta durável, eventos históricos, índice, relatórios e implantação. Ele distingue as correções atuais das capacidades ainda planejadas.
+
+A [automação de recepção](docs/RECEPCAO_AUTOMATICA.md) permite habilitar NF-e e NFS-e por empresa, com intervalos independentes e padrão de 24h, continuidade em segundo plano e retomada. NF-e emitida pelo próprio interessado exige os XMLs do emissor; não é fornecida pela distribuição nacional.
+
+A [escrituração em lote a partir da recepção](docs/ESCRITURACAO_RECEPCAO_SPED_APURACAO.md) reúne XMLs no fluxo de conferência existente e acrescenta o leitor de NFS-e Nacional, perfil de serviços por empresa e visualização auxiliar. O menu **SPED** organiza obrigações fiscais e contábeis; o documento registra a cobertura entregue e os geradores integrais ainda necessários.
+
+
 ## Instalar no Windows ou macOS
 
 Na [pré-release de desenvolvimento](https://github.com/codisplanfiscalai/escritura-integrada/releases/tag/develop), a linha 0.7 preserva os instaladores introduzidos na 0.6:
@@ -22,9 +35,15 @@ Use o pacote de deploy da release correspondente. Os ambientes ficam em diretór
 - `deploy/production/`: produção, com imagem de release estável.
 - `deploy/develop/`: homologação, com imagem da pré-release.
 
-O pacote gerado contém `compose.yaml` e `.env`; no repositório, `.env.example` documenta as opções. Os serviços são consumidos como **imagens GHCR**, sem build, montagem de código-fonte ou instalação de dependências na máquina de destino.
+O pacote gerado contém `compose.yaml` e `.env`; no repositório, `.env.example` documenta as opções. Os serviços são consumidos como **imagens GHCR**, sem build ou montagem das fontes da aplicação no destino. A ferramenta administrativa de preparação/migração requer Python 3.10+ no host; o aplicativo continua executando na imagem.
 
-No diretório do ambiente:
+Os dados ficam em `./data/<COMPOSE_PROJECT_NAME>/app`, `redis`, `postgres`, `mysql` e `minio`, junto à stack. **Stack existente com volumes nomeados:** não troque os mounts por pastas vazias; siga a [migração verificada de volumes para diretórios](docs/DOCKER_STORAGE.md) antes de aplicar o novo Compose.
+
+Se a stack já usa `./data/app:/data`, preserve esse caminho e o Compose instalado. O [override de compatibilidade](deploy/compose.existing-bind.yaml) é explícito e mantém essa pasta; não inicialize outra pasta nem recopie o volume de backup. Consulte a [rota para bind existente](docs/DOCKER_STORAGE.md#stack-já-usando-dataappdata).
+
+Antes de atualizar, execute `python3 deploy_storage.py prepare-app --project <projeto-atual> --helper-image <imagem-local-do-app>` no diretório do ZIP (no checkout, `scripts/deploy_storage.py`). Ele detecta o bind existente plano ou por projeto, valida acesso com o USER real e grava a escolha no `.env`, preservando credenciais. Campo vazio bloqueia o Compose; ele não consegue selecionar diretórios sozinho. Dois caminhos, banco ausente e permissões incorretas são recusados, sem criar/copiar dados. Veja o [fluxo de preparação](docs/DOCKER_STORAGE.md#resolver-o-bind-antes-de-atualizar). `init` prepara e registra o namespace somente para instalações novas. Após subir, confira health/API e dados na interface.
+
+Instalação nova: no diretório do ZIP, prepare as pastas com `python3 deploy_storage.py init --project <nome-exato-do-.env> --helper-image <imagem-local-do-app>`, após baixar/carregar a imagem. No checkout, o helper está em `scripts/deploy_storage.py`. O Compose recusa diretórios ausentes e a ferramenta recusa destinos existentes. Depois:
 
 ```bash
 docker compose pull
@@ -32,15 +51,19 @@ docker compose up -d
 docker compose ps
 ```
 
-**Apenas a porta da aplicação é publicada.** O endereço e a porta são configuráveis; o padrão de acesso é local. Os ambientes usam projetos e volumes separados. A interface, API e arquivos estáticos são atendidos na mesma origem.
+O app usa `pull_policy: always` nos templates online da raiz e dos dois ambientes: `up -d` consulta o registro mesmo com imagem em cache. `:develop` acompanha a pré-release e `:latest` a main estável; produção mantém uma tag versionada por padrão. Stacks existentes precisam incorporar essa política no Compose utilizado pelo Dockge/CLI. A atualização depende de executar pull/up, sem atualização contínua automática. Consulte [o procedimento de atualização](docs/DEPLOY.md#atualizar-canais-móveis-no-compose-e-dockge).
 
-O backend atual utiliza SQLite em volume local persistente. As imagens de Redis, PostgreSQL, MySQL e MinIO são disponibilizadas em perfis opcionais de infraestrutura, conectadas somente à rede interna. Ativar um perfil não altera o backend da aplicação nem transforma esses serviços em integrações já implementadas. Não são abertas portas de banco, Redis ou console MinIO.
+**Sistema → Atualização da aplicação** permite consultar e baixar uma versão quando o serviço administrativo é instalado e autorizado separadamente. A busca segue a configuração já existente, sem oferecer troca de canal ou alterar a versão em uso. “Download concluído” não significa atualização aplicada. A instalação fica desativada por padrão; veja [escopo, segurança e pendências](docs/DOCKER_UPDATER.md).
+
+**Apenas a porta da aplicação é publicada.** O endereço e a porta são configuráveis; o padrão de acesso é local. Os ambientes usam projetos e diretórios de dados separados. A interface, API e arquivos estáticos são atendidos na mesma origem.
+
+O backend atual utiliza SQLite em diretório local persistente (`./data/<projeto>/app`). As imagens de Redis, PostgreSQL, MySQL e MinIO são disponibilizadas em perfis opcionais de infraestrutura, conectadas somente à rede interna. Ativar um perfil não altera o backend da aplicação nem transforma esses serviços em integrações já implementadas. Não são abertas portas de banco, Redis ou console MinIO.
 
 O pacote de imagens `EscrituraIntegrada-<versão>-linux-amd64-images.tar.gz` permite carregar aplicação, base e recursos da infraestrutura sem baixar as imagens no servidor de destino:
 
 ```bash
 docker load -i EscrituraIntegrada-<versão>-linux-amd64-images.tar.gz
-docker compose up -d --pull never
+docker compose -f compose.yaml -f compose.release.yaml up -d --pull never
 ```
 
 A visibilidade de um pacote GHCR é independente da visibilidade do repositório. Se a imagem estiver privada, o pull exige autenticação com permissão de leitura. O pacote offline usa as imagens já carregadas. As regras de segredos, perfis, volumes, atualização e verificação estão em [DEPLOY.md](docs/DEPLOY.md).
@@ -89,7 +112,7 @@ Na linha 0.8 em desenvolvimento, Fiscal → **CFOP e associações** oferece a r
 | Relatórios | Diário, Diário Consolidado por dia, Razão, Balancete, centros de custo, Balanço/DRE por classificação, fiscal, títulos, caixa e participantes; 17 modelos específicos com evidências e limites, prévia PDF maximizável, CSV/Excel/PDF |
 | Parâmetros | CFOP, NCM, receitas, serviços, regras com vigência/versões e modelos reutilizáveis |
 | Pré-apuração | Bases revisadas, regras versionadas por tributo, ajustes, memória de cálculo e identificação de alterações posteriores |
-| Prosoft | Prévia e exportação CTBLCTOS LC1/LC2, com mapeamentos, validação de posições/tamanhos e confirmação |
+| Prosoft | Prévia/exportação contábil LC1/LC2 e CTA opcional; interface fiscal/contábil com escolha de tipos, mapeamentos versionados por empresa, trilha, totais e lote imutável |
 | Competências | Fechamento fiscal e contábil independentes, com reabertura motivada |
 | Acesso | Administrador, operador e consulta, com permissões por empresa |
 
@@ -102,13 +125,17 @@ As guias compartilham a empresa e preservam o exercício de cada módulo. **Fixa
 
 Em **Empresas → Operação**, configure restrições opcionais e modelos reutilizáveis. Todas começam desligadas. O reenvio do mesmo original recupera lotes limpos sem duplicar movimentos. Limpar lote nunca exclui lançamentos. [Opções, recuperação e proteções técnicas](docs/PARAMETROS_OPERACIONAIS.md).
 
+## API externa e eventos
+
+A API externa oferece projeções de leitura de 37 recursos e eventos de 35 recursos, com webhooks assinados, WebSocket com cursor/ACK, credenciais revogáveis e permissões por empresa e domínio. Gestão e recuperação de entregas via API interna. A cobertura continua parcial: comandos externos, relatórios e conteúdos completos ainda têm lacunas. Consulte [matriz de domínios e contratos](docs/INTEGRATION_DOMAINS_V1.md) e [configuração do transporte](docs/INTEGRATION_API_V1.md).
+
 ## Limites que permanecem explícitos
 
 - Regras tributárias da empresa começam vazias. A referência global de CFOP e suas alíquotas declaradas são informativas; importar um padrão cria rascunhos inativos. A simulação matemática não constitui apuração legal automática nem aprovação tributária.
 - SPED corresponde ao perfil parcial documentado de EFD ICMS/IPI; não abrange todas as obrigações. Compactados são limitados por tamanho, quantidade, profundidade e codecs; arquivos criptografados ou multipartes são rejeitados. RAR comprimido depende de libarchive/bsdtar no Docker ou tar compatível do Windows. Transmissão de obrigações não está implementada.
 - XML, bancos e leiautes reais exigem homologação. O código recuperado das referências não foi tratado como fonte original completa ou regra fiscal comprovada.
 - O Razão possui modelo baseado no PDF fornecido, com comparação numérica e visual parcial. Os outros 16 modelos específicos são auxiliares, baseados nos campos e sem homologação visual Prosoft. [Cobertura, operação e lacunas](docs/RELATORIOS_E_MODELOS.md). ECD/ECF, livros legais, encerramento anual e consolidação entre empresas não estão implementados. Balanço/DRE exigem classificação explícita do plano; não presumem o encerramento do resultado.
-- CTBLCTOS segue o PDF fornecido, limitado a LC1/LC2. Importação efetiva na Prosoft, versões da instalação de destino, leiaute fiscal e registros CTA/TRC/SLD permanecem sujeitos a implementação/homologação. Não há escrita na base Prosoft.
+- CTBLCTOS segue o PDF fornecido com LC1/LC2 e CTA opcional para contas movimentadas ausentes no destino. A nova API fiscal exporta parcialmente notas 55/65 já escrituradas em registros de entrada/saída de 2340/2611 posições; campos não cobertos ficam em branco com avisos. Plano 050 é o padrão de conferência, podendo ser escolhido outro plano e mapeamentos por empresa na chamada. A interface permite escolher entradas, saídas ou ambas e lançamentos com ou sem CTA, salvando mapeamentos separados por empresa/área. O [TRC PJ mínimo](docs/PROSOFT_TRC_PJ.md) é opcional para terceiros movimentados declarados ausentes; PF/livre, SLD e itens/faturas/demais registros fiscais permanecem pendentes. Não há homologação de importação no Prosoft nem escrita em sua base; não é geração de EFD oficial ou transmissão. [Contrato do exportador](docs/EXPORTACAO_PROSOFT_INCREMENTO.md) e [interface, inventário de layouts, testes e lacunas](docs/PROSOFT_INTERFACE_E_MAPEAMENTOS.md).
 - Perfis são por empresa, sem permissões por campo. A restauração por empresa/exercício isolado e os adaptadores PostgreSQL/MySQL/Redis/MinIO continuam pendentes. O backup e a restauração implementados abrangem o banco integral e seus originais.
 - Consultas dependem da cobertura e disponibilidade dos provedores. Ausência de IE não significa isenção. CNPJ alfanumérico é cadastrado manualmente; consulta externa numérica não certifica regime tributário.
 - O banco SQLite deve permanecer em disco local, com uma instância gravadora por instalação. Bases Windows e Docker diferentes não se sincronizam automaticamente.

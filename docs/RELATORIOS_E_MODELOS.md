@@ -2,7 +2,9 @@
 
 ## Operação
 
-Em Contábil ou Fiscal → Relatórios, selecione o relatório, o período e os filtros pertinentes. O campo **Modelo de impressão** oferece somente os modelos específicos disponíveis para aquele relatório. Alternativas genéricas substituídas não aparecem na seleção. Informe a folha inicial e gere a consulta antes de exportar ou abrir a prévia.
+Em Contábil ou Fiscal → Relatórios, selecione o relatório, o período e os filtros pertinentes. Abra **Mais filtros e opções de impressão** para selecionar conta, centro, pesquisa, filtros fiscais e opções de impressão. O campo **Modelo de impressão** oferece somente os modelos específicos disponíveis para aquele relatório. Alternativas genéricas substituídas não aparecem na seleção. Informe a folha inicial e gere a consulta antes de exportar ou abrir a prévia.
+
+O link **Sobre os modelos** abre uma explicação do catálogo e de sua cobertura; consultar o catálogo não é um passo obrigatório. Os limites do modelo ficam em uma seção recolhível. **Cancelar consulta** interrompe a espera na interface; trocar filtros durante a carga descarta a resposta antiga.
 
 A tabela, os totalizadores e as ações de CSV, Excel, PDF e prévia ficam vinculados aos filtros da última consulta gerada. Alterar controles não muda silenciosamente o destino da exportação. Para aplicar os novos filtros, gere outra consulta. Trocar empresa, exercício ou relatório invalida a consulta anterior e fecha a prévia.
 
@@ -54,3 +56,19 @@ ESCRITURA_TEST_BROWSER=/usr/bin/chromium python scripts/browser_reports.py
 Os testes específicos cobrem compatibilidade modelo/relatório, folha inicial e limite de paginação, PDFs vazios e multipáginas, campos extensos e caracteres especiais, saldos do Razão pesquisado, filtros fiscais efetivos, formatos de exportação e estado concorrente da interface. A aceitação nativa Windows/macOS/Qt e a homologação fiscal com a Prosoft continuam etapas distintas da validação local Linux/Chromium.
 
 Fluxo operacional, tratamento de pendências e compatibilidade de URLs: [Relatórios de referência e conferência](RELATORIOS_REFERENCIA_E_CONFERENCIA.md).
+
+## Movimentação bancária no Contábil
+
+Contábil → Livros e demonstrações → **Movimentação bancária** consulta os movimentos
+já importados, com período, identificação exata da conta bancária, entradas/saídas
+e pesquisa em conta, referência e descrição. O acesso exige tanto Relatórios
+contábeis quanto leitura da Conciliação bancária. Exportação e impressão mantêm
+as permissões próprias dos relatórios; não concedem edição ou conciliação.
+
+Grade, CSV, Excel e PDF usam a mesma seleção. O PDF reutiliza fonte, organização,
+cabeçalho, paginação e anexo dos modelos contábeis existentes, sem afirmar identidade
+visual homologada Prosoft. Entradas e saídas têm o sentido do extrato; não são
+classificações contábeis. **Movimento líquido não é saldo bancário**: não são
+inventados saldo inicial, saldo final, contrapartidas ou conciliações. O relatório
+não gera lançamentos. A origem é identificada pelo movimento importado; o conteúdo
+bruto do arquivo e suas credenciais não são incluídos.
