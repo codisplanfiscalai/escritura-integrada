@@ -5,6 +5,12 @@ from decimal import Decimal, ROUND_HALF_UP
 from .core import DomainError, company_row, iso_date, now, pack
 from .permissions import require
 
+# Grupos que a fórmula nominal por base e alíquota consegue explicar integralmente.
+REGULAR_XML_FIELDS = frozenset({
+    "IBSCBS", "CST", "cClassTrib", "gIBSCBS", "vBC", "gIBSUF", "pIBSUF",
+    "vIBSUF", "gIBSMun", "pIBSMun", "vIBSMun", "vIBS", "gCBS", "pCBS", "vCBS",
+})
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS intake_models(
  family TEXT NOT NULL, revision INTEGER NOT NULL, template_id INTEGER NOT NULL REFERENCES templates(id),
@@ -118,6 +124,11 @@ def evaluate(conn, cid, env, sha, root, role):
         ncm = item.findtext("{*}prod/{*}NCM", "")
         cfop = item.findtext("{*}prod/{*}CFOP", "")
         base = item.findtext("{*}imposto/{*}IBSCBS/{*}gIBSCBS/{*}vBC")
+        tax_group = item.find("{*}imposto/{*}IBSCBS")
+        extra_fields = []
+        if tax_group is not None:
+            fields = {node.tag.rsplit("}", 1)[-1] for node in tax_group.iter()}
+            extra_fields = sorted(fields - REGULAR_XML_FIELDS)
         for tax in ("CBS", "IBS"):
             candidates = []
             for origin, r in selected:
@@ -162,7 +173,9 @@ def evaluate(conn, cid, env, sha, root, role):
                 )
                 if origin == "modelo":
                     row.update(family=template["family"], revision=template["revision"])
-                if base is not None:
+                if extra_fields:
+                    row["reason"] += ". Revisar campos fora da fórmula regular: " + ", ".join(extra_fields)
+                elif base is not None:
                     from .assisted_store import cents
 
                     row["amount"] = int(

@@ -1,3 +1,5 @@
+from copy import deepcopy
+from xml.etree.ElementTree import SubElement
 import io
 import os
 from pathlib import Path
@@ -297,6 +299,12 @@ class IntakeTests(unittest.TestCase):
             self.assertEqual(a[0]["amount"], 900)
             self.assertIsNone(b[0]["amount"])
             rid = a[0]["rule"]
+            differentiated = deepcopy(xml)
+            regular_group = differentiated.find(".//gIBSCBS")
+            SubElement(SubElement(regular_group, "gCBS"), "gDif")
+            held = evaluate(c, cid, BETA, "fixture-diferimento", differentiated, "emitido")
+            self.assertIsNone(held[0]["amount"])
+            self.assertIn("gDif", held[0]["reason"])
         template = self.core.create_template(
             dict(source_company_id=cid, name="Padrão", description="", rule_ids=[rid]),
             "Teste",
