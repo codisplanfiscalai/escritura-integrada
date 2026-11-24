@@ -20,7 +20,7 @@ def wait(fn):
 
 def main():
     root = Path.cwd()
-    exe = Path(os.environ.get("CARGO_TARGET_DIR", root / "agent/target")) / "debug/escritura-sync"
+    exe = Path(os.environ.get("CARGO_TARGET_DIR", root / "agent/src-tauri/target")) / "debug/escritura-sync"
     with tempfile.TemporaryDirectory() as work:
         w = Path(work)
         d = w / "data"

@@ -3,6 +3,9 @@ on:
   push:
     branches: ['entregas/recepcao-aceite/**']
   workflow_dispatch:
+concurrency:
+  group: aceite-recepcao-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -19,6 +22,7 @@ jobs:
         ports: ['5432:5432']
         options: --health-cmd "pg_isready -U fixture -d aceite" --health-interval 5s --health-timeout 5s --health-retries 12
     env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/agent/target
       ESCRITURA_POSTGRES_TEST_DSN: host=127.0.0.1 port=5432 dbname=aceite user=fixture password=Fixture-only-postgres-test
       PYTHONPATH: .:tests
     steps:
@@ -32,24 +36,31 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: |
+            frontend/package-lock.json
+            agent/package-lock.json
       - name: Preparar servidor e navegador
         run: |
           python -m scripts.ci.dependencies
           python -m pip install --only-binary=:all: --require-hashes -r docker/runtime.lock -r docker/postgres.lock
           python -m pip install -c build/runtime-constraints.txt -r requirements-test.txt playwright==1.62.0
-          cd frontend && npm ci && npm run build
+          npm --prefix frontend ci
+          npm --prefix frontend run build
+          npm --prefix agent ci
+          npm --prefix agent run build:web:tauri
       - name: Conferir painel e lote no navegador
         env:
           ESCRITURA_TEST_BROWSER: /usr/bin/google-chrome
-        run: python scripts/probes/intake_browser.py
+        run: |
+          python scripts/probes/intake_browser.py
+          python agent/packaging/probe-web-cache.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: Painel-e-recepcao-PNG
           path: artifacts/recepcao/*.png
           if-no-files-found: error
-      - name: Pareamento, envio HTTPS, reinício e atualização com a fila pendente
+      - name: Conexão com o Escritura, envio HTTPS, reinício e atualização com a fila pendente
         run: |
-          cargo build --locked --manifest-path agent/Cargo.toml
+          cargo build --locked --manifest-path agent/src-tauri/Cargo.toml
           python scripts/probes/intake_agent_https.py
           cd agent && python packaging/test-upgrade.py
