@@ -236,7 +236,7 @@ def ibs_file(conn, cid, env, raw, actor, origin="arquivo"):
         ) from None
 
 
-def xml_file(conn, cid, env, raw, actor, origin, receipt="", *, establishment=None):
+def xml_file(conn, cid, env, raw, actor, origin, receipt="", *, establishment=None, linked_key=None):
     """Totais documentais do grupo regular. A recepção do arquivo não confere crédito."""
     root = _xml_tree(raw)
     ns, _, tag = root.tag.rpartition("}")
@@ -252,6 +252,11 @@ def xml_file(conn, cid, env, raw, actor, origin, receipt="", *, establishment=No
         return cents(value) if value else None
 
     target = company_row(conn, cid)["tax_id"]
+    if establishment:
+        from .service_register import establishments
+        if establishment not in establishments(conn, cid):
+            raise ValueError("Estabelecimento não autorizado.")
+        target = establishment
     expected = "1" if environment(env) == BETA else "2"
     layouts = {
         "nfeProc": ("nfe", "NFe", "protNFe", "infNFe"),
@@ -300,10 +305,6 @@ def xml_file(conn, cid, env, raw, actor, origin, receipt="", *, establishment=No
     elif tag == "NFSe" and ns == "{http://www.sped.fazenda.gov.br/nfse}":
         from .reception_metadata import classify
 
-        if establishment:
-            from .service_register import establishments
-            if establishment not in establishments(conn,cid): raise ValueError()
-            target=establishment
         meta = classify(raw, "nfse_adn", target)
         node = root.find(ns + "infNFSe")
         key = node.get("Id", "").removeprefix("NFS") if node is not None else ""
@@ -333,7 +334,8 @@ def xml_file(conn, cid, env, raw, actor, origin, receipt="", *, establishment=No
             raise ValueError()
         if (
             origin not in ("recepção",)
-            and target[:8] != key[6:14]
+            and target != key[6:20]
+            and linked_key != key
             and not conn.execute(
                 "SELECT 1 FROM rtc_rows r JOIN rtc_files f ON f.id=r.file_id WHERE f.company_id=? AND f.env=? AND r.doc=?",
                 (cid, env, key),

@@ -1,0 +1,15 @@
+# Aceite do sincronizador do Escritura
+
+A PR #93 reúne a aplicação derivada do template Tauri 1.2.0, o cadastro da instalação por empresa, a recepção por protocolo e a autorização da apuração local. A base `develop` desta revisão já contém as PRs #90 e #91. A recepção integrada complementa os módulos delas com os lotes e regras da revisão `fc16b93`. A instalação e os contratos operacionais estão no [manual do agente](../agent/README.md).
+
+| Cenário | Verificação executável |
+|---|---|
+| Login obrigatório, perfil de consulta, empresa e apuração opcional | `agent/src-tauri/src/client_tests.rs` e `tests/test_sync_agent.py` |
+| Emissão, rotação e revogação preservando protocolos, isolamento e competências | `tests/test_sync_agent.py` e `tests/test_integration_intake.py`, incluindo PostgreSQL |
+| Documento coletado por pasta e API, SPED por API, arquivo desconhecido por webhook, queda e retomada | `scripts/probes/intake_agent_https.py` |
+| Perda do recibo, evento fora de ordem, recibos e duplicidade | Testes Rust da fila e testes do receptor fiscal |
+| Instalação, painel único, janela fechada, reinício do worker e serviço nativo | `agent/packaging/probe-installed.py`, `probe-instance.py` e sondas de serviço do sistema |
+| Atualização válida, assinatura ou impressão digital incorreta, falha da nova versão e rollback com XML pendente | `agent/packaging/test-upgrade.py` |
+| Interface do template, navegador e compilação Vue | `agent/packaging/test-template.py`, build do agente e build do Escritura |
+
+Os ensaios usam arquivos fictícios, um escritório de teste e banco descartável. O recebimento e a publicação interna no Escritura disponibilizam os arquivos para conferência e escrituração. A apuração local usa documentos do cliente. O servidor mantém as visões **Documentos e Fisco** e **Escriturado**, inclusive a situação sem retorno oficial.

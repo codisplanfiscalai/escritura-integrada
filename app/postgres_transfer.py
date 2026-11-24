@@ -14,19 +14,20 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from psycopg import sql
 from .postgres_backend import PostgresDatabase, PostgresSettings
-from .postgres_operational import ASSISTED_TABLES, MODEL, migrations, reset_sequences, tables_at
+from .postgres_intake_history import align_intake_history, historical_plan, matches_prefix
+from .postgres_operational import ASSISTED_TABLES, DATA, MODEL, migrations, reset_sequences, tables_at
 from .migration_checkpoint import copy_consistent, readonly, encode_cell, decode_cell, canonical
 
 FORMAT='escritura-postgresql-operational-1'
 MAX_BYTES=512*1024*1024
 
 
-def native_schema(conn, versions=None):
+def native_schema(conn, versions=None, *, plan=None):
     conn.execute('SELECT pg_advisory_xact_lock(1163084626,hashtext(current_schema()))')
     if conn.execute('SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() LIMIT 1').fetchone():
         raise ValueError('Destino não vazio. Nenhum dado existente será substituído.')
     conn.execute('CREATE TABLE _escritura_migrations(version integer PRIMARY KEY,name text NOT NULL,checksum text NOT NULL,applied_at timestamptz NOT NULL DEFAULT now())')
-    for m in migrations()[:versions]:
+    for m in (plan if plan is not None else migrations())[:versions]:
         for statement in m.statements: conn.execute(statement)
         conn.execute('INSERT INTO _escritura_migrations(version,name,checksum) VALUES(%s,%s,%s)',(m.version,m.name,m.checksum))
 
@@ -162,9 +163,16 @@ def restore_new(database,archive_path, *, verify_only=False):
             raise ValueError('Conteúdo/tamanho de backup inválido.')
         manifest=json.loads(archive.read('manifest.json'))
         history=manifest.get('migration_checksums',[])
-        if not isinstance(history,list) or not history or manifest.get('format')!=FORMAT or history!=[m.checksum for m in migrations()[:len(history)]]:
+        if manifest.get('format') != FORMAT or not isinstance(history, list) or not history:
             raise ValueError('Backup/schema incompatível.')
-        version=migrations()[len(history)-1].version
+        available = migrations()
+        plan = available
+        legacy = not matches_prefix(history, available)
+        if legacy:
+            plan = historical_plan(available, DATA)
+            if len(history) < 2 or not matches_prefix(history, plan):
+                raise ValueError('Backup/schema incompatível.')
+        version = len(history) + 2 if legacy else len(history)
         tables=tables_at(version)
         if names!={t+'.jsonl' for t in tables}|{'manifest.json'} or set(manifest.get('tables',{}))!=set(tables):
             raise ValueError('Conjunto de tabelas do backup incompatível.')
@@ -173,7 +181,7 @@ def restore_new(database,archive_path, *, verify_only=False):
         with PostgresDatabase(database.settings).transaction() as conn:
             conn.execute(sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(schema)))
             conn.execute(sql.SQL('SET LOCAL search_path TO {}, pg_catalog').format(sql.Identifier(schema)))
-            native_schema(conn,len(history));conn.execute('SET CONSTRAINTS ALL DEFERRED');suppress_events(conn,False)
+            native_schema(conn,len(history),plan=plan);conn.execute('SET CONSTRAINTS ALL DEFERRED');suppress_events(conn,False)
             for table in tables:
                 def rows():
                     with archive.open(table+'.jsonl') as stream:
@@ -190,7 +198,9 @@ def restore_new(database,archive_path, *, verify_only=False):
                     raise ValueError('Marcador de migração inválido.')
                 conn.execute('CREATE TABLE _escritura_import(source_sha256 text NOT NULL,imported_at timestamptz NOT NULL DEFAULT now())')
                 conn.execute('INSERT INTO _escritura_import VALUES(%s,%s)',(imported[0]['source_sha256'],imported[0]['imported_at']))
-            for m in migrations()[len(history):]:
+            if legacy:
+                align_intake_history(conn, len(history), available)
+            for m in available[version:]:
                 for statement in m.statements: conn.execute(statement)
                 conn.execute('INSERT INTO _escritura_migrations(version,name,checksum) VALUES(%s,%s,%s)',(m.version,m.name,m.checksum))
             # Authentication sessions are invalidated only after exact reconciliation.

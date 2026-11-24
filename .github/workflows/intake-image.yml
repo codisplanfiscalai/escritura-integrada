@@ -1,0 +1,64 @@
+name: Imagem de homologação da recepção
+on:
+  push:
+    branches: ['entregas/recepcao-servidor/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  homologacao:
+    if: startsWith(github.ref, 'refs/heads/entregas/recepcao-servidor/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    services:
+      postgres:
+        image: ghcr.io/codisplanfiscalai/escritura-integrada-postgres:17.11-bookworm-479e959b5363ce7a
+        env:
+          POSTGRES_DB: teste
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: Fixture-only-postgres-test
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U fixture -d teste" --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            docker/runtime.lock
+            docker/postgres.lock
+            requirements-test.txt
+      - name: Exercitar a recepção e a escrituração sobre PostgreSQL
+        env:
+          PYTHONPATH: .:tests
+          ESCRITURA_POSTGRES_TEST_DSN: host=127.0.0.1 port=5432 user=fixture dbname=teste password=Fixture-only-postgres-test
+        run: |
+          python -m scripts.ci.dependencies
+          python -m pip install --only-binary=:all: --require-hashes -r docker/runtime.lock -r docker/postgres.lock
+          python -m pip install -c build/runtime-constraints.txt -r requirements-test.txt
+          python -m unittest discover -s tests -p test_integration_intake.py -v
+          python -m unittest discover -s tests -p test_sync_agent.py -v
+      - name: Construir e testar as imagens
+        run: python scripts/build_images.py validate --version "$(cat VERSION)" --channel develop --revision "$GITHUB_SHA" --output artifacts/homologacao.json
+      - name: Publicar a imagem aprovada por SHA
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          image=$(jq -er '.images.app.reference' artifacts/homologacao.json)
+          destination="ghcr.io/${GITHUB_REPOSITORY,,}:recepcao-teste-${GITHUB_SHA}"
+          docker tag "$image" "$destination"
+          docker push "$destination"
+          if [ "$GITHUB_REF_NAME" = "entregas/recepcao-servidor/0.3.0" ]; then
+            version="ghcr.io/${GITHUB_REPOSITORY,,}:sync-0.3.0-aceite"
+            docker tag "$image" "$version"
+            docker push "$version"
+          fi
+          docker pull "$destination"
+          docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$destination" >> "$GITHUB_STEP_SUMMARY"

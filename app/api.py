@@ -40,14 +40,18 @@ def create_app(data_dir=None, demo=False):
         integration_task = asyncio.create_task(application.state.integrations.run())
         reception_task = None if demo else asyncio.create_task(application.state.reception_automation.run())
         from .assisted_sync import run as run_assisted
+        from .intake import run as run_intake
+        inbox_task = asyncio.create_task(run_intake(database))
         assisted_task = None if demo else asyncio.create_task(run_assisted(database))
         try: yield
         finally:
+            inbox_task.cancel()
             if reception_task: reception_task.cancel()
             if assisted_task: assisted_task.cancel()
             cleanup_task.cancel()
             integration_task.cancel()
             import contextlib
+            with contextlib.suppress(asyncio.CancelledError): await inbox_task
             if assisted_task:
                 with contextlib.suppress(asyncio.CancelledError): await assisted_task
             if reception_task:

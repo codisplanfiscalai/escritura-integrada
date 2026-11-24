@@ -1,0 +1,39 @@
+[package]
+name = "escritura-sync"
+version = "0.3.0"
+rust-version = "1.89"
+edition = "2021"
+description = "Sincronização de XMLs com o Escritura Integrada"
+license = "LicenseRef-Proprietary"
+
+[features]
+default = []
+desktop = ["dep:tauri", "dep:tauri-build", "dep:rfd"]
+
+[dependencies]
+ring = "0.17"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync"] }
+anyhow = "1"
+quick-xml = "0.41"
+walkdir = "2.5"
+httpdate = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.31", features = ["bundled"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking","rustls-tls","json"] }
+sha2 = "0.10"
+dirs = "5"
+tauri = { version = "2", optional = true, features = ["tray-icon","image-png"] }
+rfd = { version = "0.15", optional = true }
+ed25519-dalek = "2"
+base64 = "0.22"
+semver = { version = "1", features = ["serde"] }
+
+[build-dependencies]
+tauri-build = { version = "2", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-service = "0.8"

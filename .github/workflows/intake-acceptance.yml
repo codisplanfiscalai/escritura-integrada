@@ -1,0 +1,55 @@
+name: Aceite de recepção e fila do agente
+on:
+  push:
+    branches: ['entregas/recepcao-aceite/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  aceite:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    services:
+      postgres:
+        image: ghcr.io/codisplanfiscalai/escritura-integrada-postgres:17.11-bookworm-479e959b5363ce7a
+        env:
+          POSTGRES_USER: fixture
+          POSTGRES_DB: aceite
+          POSTGRES_PASSWORD: Fixture-only-postgres-test
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U fixture -d aceite" --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      ESCRITURA_POSTGRES_TEST_DSN: host=127.0.0.1 port=5432 dbname=aceite user=fixture password=Fixture-only-postgres-test
+      PYTHONPATH: .:tests
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Preparar servidor e navegador
+        run: |
+          python -m scripts.ci.dependencies
+          python -m pip install --only-binary=:all: --require-hashes -r docker/runtime.lock -r docker/postgres.lock
+          python -m pip install -c build/runtime-constraints.txt -r requirements-test.txt playwright==1.62.0
+          cd frontend && npm ci && npm run build
+      - name: Conferir painel e lote no navegador
+        env:
+          ESCRITURA_TEST_BROWSER: /usr/bin/google-chrome
+        run: python scripts/probes/intake_browser.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Painel-e-recepcao-PNG
+          path: artifacts/recepcao/*.png
+          if-no-files-found: error
+      - name: Pareamento, envio HTTPS, reinício e atualização com a fila pendente
+        run: |
+          cargo build --locked --manifest-path agent/Cargo.toml
+          python scripts/probes/intake_agent_https.py
+          cd agent && python packaging/test-upgrade.py
