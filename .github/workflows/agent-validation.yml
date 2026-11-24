@@ -49,7 +49,8 @@ jobs:
           cargo run --manifest-path tests/legacy-migration-harness/Cargo.toml --locked
           python -m pip install cryptography
           python packaging/test-upgrade.py
-      - name: Parear e entregar à API real por HTTPS com PostgreSQL de teste
+          python packaging/probe-installed.py "$CARGO_TARGET_DIR/debug/escritura-sync"
+      - name: Conectar ao Escritura e entregar por HTTPS com PostgreSQL de teste
         env:
           ESCRITURA_POSTGRES_TEST_DSN: host=127.0.0.1 port=5432 dbname=aceite user=fixture password=Fixture-only-postgres-test
           PYTHONPATH: .

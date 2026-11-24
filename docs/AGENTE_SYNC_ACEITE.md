@@ -9,6 +9,7 @@ A PR #93 reúne a aplicação 0.4.0 derivada do ZIP integral do template Tauri 1
 | Documento coletado por pasta e API, SPED por API, arquivo desconhecido por webhook, queda e retomada | `scripts/probes/intake_agent_https.py` |
 | Perda do recibo, evento fora de ordem, recibos e duplicidade | Testes Rust da fila e testes do receptor fiscal |
 | Instalação, painel único, janela fechada, reinício do worker e serviço nativo | `agent/packaging/probe-installed.py`, `probe-instance.py` e sondas de serviço do sistema |
+| Recuperação do banco local após encerrar uma gravação à força | `agent/packaging/probe-installed.py` interrompe uma transação com alterações em 60 registros, reabre o núcleo e compara todos os valores confirmados antes da queda. O cenário roda na PR e nos pacotes nativos. |
 | Atualização válida, assinatura ou impressão digital incorreta, falha da nova versão e rollback com XML pendente | `agent/packaging/test-upgrade.py` |
 | Interface do template, navegador e compilação Vue | `agent/packaging/test-template.py`, build do agente e build do Escritura |
 
