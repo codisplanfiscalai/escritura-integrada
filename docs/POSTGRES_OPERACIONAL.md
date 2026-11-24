@@ -247,9 +247,11 @@ execução de `docker compose up -d`, a preparação ocorre automaticamente.
 
 ## Arquivos por empresa no MinIO
 
-Na stack que usará armazenamento de objetos, habilite o perfil `minio` em `COMPOSE_PROFILES`. Preserve os perfis já ativos e o diretório persistente de MinIO configurado no Compose. No serviço app, configure `ESCRITURA_MINIO_ENDPOINT=http://minio:9000` para a rede interna, `ESCRITURA_MINIO_BUCKET=escritura-arquivos`, `ESCRITURA_MINIO_ACCESS_KEY` e `ESCRITURA_MINIO_SECRET_KEY`. Para um serviço externo use HTTPS. Use um bucket exclusivo por instalação e uma credencial com acesso a seus objetos. O par `MINIO_ROOT_USER` e `MINIO_ROOT_PASSWORD` configura o servidor, e pode ser diferente da credencial do app.
+Na stack que usará armazenamento de objetos, habilite o perfil `minio` em `COMPOSE_PROFILES`. Preserve os perfis já ativos e o diretório persistente de MinIO configurado no Compose. No serviço app, configure `ESCRITURA_MINIO_ENDPOINT=http://minio:9000` para a rede interna, `ESCRITURA_MINIO_BUCKET=escritura-arquivos`, `ESCRITURA_MINIO_ACCESS_KEY` e `ESCRITURA_MINIO_SECRET_KEY`. Para um serviço externo use HTTPS. Use um bucket exclusivo por instalação e uma credencial com acesso a seus objetos. O par `MINIO_ROOT_USER` e `MINIO_ROOT_PASSWORD` configura o servidor, e pode ser diferente da credencial do app. Para um bucket provisionado externamente, `ESCRITURA_MINIO_CREATE_BUCKET=0` evita a tentativa de criação; a credencial do app deve poder consultar o bucket e operar seus objetos.
 
-Com os escritores parados, confira primeiro os dados no schema PostgreSQL recuperado. Com PostgreSQL e MinIO saudáveis, sincronize os arquivos desse schema antes de ativá-lo. Defina a variável de shell `SCHEMA_RECUPERADO` com o nome exato devolvido pelo restore.
+`docker compose up -d` cria e prepara o diretório do MinIO, espera a saúde dos serviços e cria o bucket se necessário. Antes de liberar a API, o app verifica os arquivos ativos do schema PostgreSQL selecionado. Se já houver um dump restaurado, indique o nome devolvido pelo restore em `ESCRITURA_DATABASE_SCHEMA` no `.env`. O log do app mostra a quantidade e o total de bytes verificados. Reinícios normais verificam a disponibilidade do bucket sem repetir a cópia. Uma verificação interrompida é retomada na próxima subida; um objeto divergente impede a abertura da API.
+
+Para uma conferência adicional sem ativar outro schema, defina `SCHEMA_RECUPERADO` e use o comando administrativo:
 
 ```sh
 docker compose run --rm --no-deps -e ESCRITURA_DATABASE_SCHEMA="${SCHEMA_RECUPERADO:?informe o schema restaurado}" app python -m app.object_store --create-bucket

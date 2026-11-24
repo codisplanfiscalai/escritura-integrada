@@ -351,13 +351,18 @@ def make_plan(directory, project, reference, compose_file=None):
     config = json.loads(docker("compose", "--project-directory", directory, "-p", project,
                                "-f", compose, "--profile", "*", "config", "--format", "json"))
     service_names = set(config.get('services', {}))
-    if config.get("name") != project or service_names not in (set(TARGETS), set(TARGETS) | {'app-data-init'}):
+    if (config.get("name") != project or not set(TARGETS) <= service_names
+            or service_names - set(TARGETS) - {'app-data-init', 'minio-data-init'}):
         raise StorageError("O Compose antigo não corresponde aos cinco serviços/projeto esperados.")
     if 'app-data-init' in service_names:
         app_mounts = [m for m in config['services']['app'].get('volumes', []) if m.get('target') == '/data']
         init_mounts = config['services']['app-data-init'].get('volumes', [])
         if len(app_mounts) != 1 or init_mounts != app_mounts:
             raise StorageError('O preparador precisa usar somente o mesmo volume /data do app.')
+    if 'minio-data-init' in service_names:
+        mounts = config['services']['minio'].get('volumes', [])
+        if len(mounts) != 1 or config['services']['minio-data-init'].get('volumes', []) != mounts:
+            raise StorageError('O preparador do MinIO precisa usar somente o mesmo volume do MinIO.')
     plan["compose_file"] = str(compose)
     for name, target in TARGETS.items():
         mounts = config["services"][name].get("volumes", [])
@@ -410,8 +415,8 @@ def make_plan(directory, project, reference, compose_file=None):
             plan["sources"][name] = info
         elif name == "app":
             raise StorageError("O volume original da aplicação não existe; nenhuma cópia foi iniciada.")
-    if 'app-data-init' in service_names:
-        plan['images']['app-data-init'] = plan['images']['app']
+    for initializer in service_names & {'app-data-init', 'minio-data-init'}:
+        plan['images'][initializer] = plan['images']['app']
     return plan
 
 

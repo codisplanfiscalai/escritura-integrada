@@ -5,6 +5,7 @@ import http.client
 import json
 import os
 import re
+import time
 from urllib.parse import urlsplit
 
 from .backup_providers import s3_headers
@@ -56,12 +57,16 @@ class MinioFiles:
             raise DomainError(f'MinIO retornou HTTP {status}. Confira o bucket, a credencial e a permissão da operação.',
                               503, 'minio_response')
 
-    def prepare_bucket(self):
+    def prepare_bucket(self, *, create=True, before_create=None):
         status, _ = self.request('HEAD')
-        if status == 404:
+        if status == 404 and create:
+            if before_create is not None:
+                before_create()
             status, _ = self.request('PUT')
             if status == 409:
                 status, _ = self.request('HEAD')
+        if status in {429, 500, 502, 503, 504}:
+            raise DomainError(f'MinIO ainda não está pronto (HTTP {status}).', 503, 'minio_unavailable')
         self.expect(status, (200,))
 
     def read_or_copy(self, row):
@@ -96,6 +101,36 @@ def sync(db, store):
                 size += len(store.read_or_copy(row))
                 count += 1
     return {'verified_objects': count, 'bytes': size}
+
+
+def prepare_startup(db, store, *, create=True, attempts=16, pause=time.sleep):
+    """Wait for the store and reconcile the selected database before serving requests."""
+    identity = (db.settings.schema, store.endpoint.scheme, store.endpoint.hostname,
+                store.endpoint.port or (443 if store.endpoint.scheme == 'https' else 80), store.bucket)
+    marker = 'minio_sync_v1:' + hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+    def invalidate():
+        # Commit before creating the bucket so a restart after any interruption
+        # cannot mistake the new bucket for a previously synchronized one.
+        with db.transaction() as conn:
+            conn.execute('DELETE FROM meta WHERE key=?', (marker,))
+
+    for attempt in range(attempts):
+        try:
+            store.prepare_bucket(create=create, before_create=invalidate)
+            break
+        except DomainError as exc:
+            if exc.code != 'minio_unavailable' or attempt + 1 == attempts:
+                raise
+            pause(2)
+    else:
+        raise ValueError('Número de tentativas de conexão precisa ser positivo.')
+    # Serialize with app writers and commit only after successful readback.
+    with db.transaction() as conn:
+        if conn.execute('SELECT value FROM meta WHERE key=?', (marker,)).fetchone():
+            return None
+        report = sync(db, store)
+        conn.execute('INSERT INTO meta(key,value) VALUES(?,?)', (marker, json.dumps(report)))
+        return report
 
 
 if __name__ == '__main__':

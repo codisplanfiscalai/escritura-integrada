@@ -69,10 +69,21 @@ def prepare(root=Path('/data'), uid=10001, gid=10001):
 def main():
     try:
         if os.geteuid() != 0:
-            raise ValueError('A preparação deve ser executada pelo serviço app-data-init.')
-        print(json.dumps(prepare()))
+            raise ValueError('A preparação deve ser executada pelo contêiner de inicialização.')
+        if sys.argv[1:] == ['--minio']:
+            descriptor = os.open('/data', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                # Preserve ownership and modes within the existing MinIO store.
+                _private(descriptor, 10001, 10001, 0o700)
+            finally:
+                os.close(descriptor)
+            print('Volume do MinIO preparado para 10001:10001.')
+        elif not sys.argv[1:]:
+            print(json.dumps(prepare()))
+        else:
+            raise ValueError('Argumento de preparação desconhecido.')
     except (OSError, ValueError) as exc:
-        print('Preparação do volume do app recusada: ' + str(exc), file=sys.stderr)
+        print('Preparação do volume recusada: ' + str(exc), file=sys.stderr)
         return 1
     return 0
 

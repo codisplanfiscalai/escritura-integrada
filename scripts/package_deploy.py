@@ -31,7 +31,7 @@ def deployment_env(manifest, environment):
              "REDIS_PASSWORD=", "POSTGRES_DB=escritura", "POSTGRES_USER=escritura", "POSTGRES_PASSWORD=",
              "MYSQL_DATABASE=escritura", "MYSQL_USER=escritura", "MYSQL_PASSWORD=", "MYSQL_ROOT_PASSWORD=",
              "ESCRITURA_MINIO_ENDPOINT=", "ESCRITURA_MINIO_BUCKET=escritura-arquivos",
-             "ESCRITURA_MINIO_ACCESS_KEY=", "ESCRITURA_MINIO_SECRET_KEY=",
+             "ESCRITURA_MINIO_ACCESS_KEY=", "ESCRITURA_MINIO_SECRET_KEY=", "ESCRITURA_MINIO_CREATE_BUCKET=1",
              "MINIO_ROOT_USER=", "MINIO_ROOT_PASSWORD=", ""]
     return "\n".join(rows)
 
@@ -43,6 +43,7 @@ def release_compose(manifest):
         for name in ("app", *OPTIONAL_NAMES)
     }
     services['app-data-init'] = dict(services['app'])
+    services['minio-data-init'] = dict(services['app'])
     return {"services": services}
 
 

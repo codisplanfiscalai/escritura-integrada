@@ -58,6 +58,10 @@ def legacy_sqlite_layout(config):
                        'target':'/data','bind':{'create_host_path':False}}
     # Historical layouts predate automatic preparation and must keep that contract.
     config['services'].pop('app-data-init', None)
+    config['services'].pop('minio-data-init', None)
+    config['services']['minio'].pop('depends_on', None)
+    for name in ('redis', 'mysql', 'minio'):
+        config['services'][name]['volumes'][0]['bind']['create_host_path'] = False
     pg=config['services']['postgres'];pg['profiles']=['postgres']
     pg['environment']['POSTGRES_PASSWORD']='${POSTGRES_PASSWORD:-}'
     pg['volumes']=[{'type':'bind','source':'./data/${COMPOSE_PROJECT_NAME}/postgres',

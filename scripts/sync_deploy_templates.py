@@ -31,8 +31,10 @@ def sync(root=ROOT, check=False):
                 "type": "bind",
                 "source": source,
                 "target": target,
-                "bind": {"create_host_path": False},
+                "bind": {"create_host_path": name in {'minio', 'redis', 'mysql'}},
             }]
+        if 'minio-data-init' in data['services']:
+            data['services']['minio-data-init']['volumes'] = data['services']['minio']['volumes']
         # Shared with the former A1 override: same project + source + target
         # preserves an existing vault on upgrades, without rotating its key.
         data["services"]["app"]["environment"]["ESCRITURA_RECEPTION_VAULT_DIR"] = "/run/escritura/reception-vault"
