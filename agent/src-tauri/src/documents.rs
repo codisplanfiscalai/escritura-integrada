@@ -226,7 +226,7 @@ fn owned_xml(raw: &[u8], est: &str) -> Option<Document> {
                 if matches!(
                     parent.as_str(),
                     "emit" | "dest" | "toma" | "prest" | "rem" | "receb" | "exped" | "toma4"
-                ) && t.as_ref() == est.as_bytes()
+                ) && t.decode().ok()?.trim() == est
                 {
                     own = true;
                     doc.issuer = if parent == "emit" || parent == "prest" {

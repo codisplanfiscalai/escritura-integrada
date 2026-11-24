@@ -2,15 +2,17 @@
 
 ## Fluxo do escritório
 
-Cadastre um CNPJ na empresa ativa e uma credencial por origem no menu Integrações. O Escritura associa essa credencial à empresa, ao CNPJ do cadastro, ao usuário delegante, às permissões vigentes e à validade. Para uma filial, use um estabelecimento ativo do cadastro de mestres. Na criação da credencial, informe `establishment_id` e o escopo exclusivo `assisted:ingest`. O pareamento retorna o CNPJ dessa filial. A desativação impede novos envios; a prévia grava o vínculo do estabelecimento no documento. O rótulo ERP/Agente é informativo; a autoria auditável é o ID da credencial.
+No **cadastro da empresa → Sincronizador**, identifique cada instalação do agente e selecione o estabelecimento autorizado. Emita um token e copie a URL da API. O servidor devolve a empresa e o CNPJ associados ao token. Nessa mesma aba, o escritório controla a apuração local, renova o token conservando os protocolos e revoga a instalação. O assistente no cliente pede a URL e o token após o login local.
+
+Para o **ERP que envia diretamente ao servidor**, mantenha uma credencial de recepção por origem e vincule-a à empresa ativa em Integrações. O Escritura verifica CNPJ, usuário delegante, permissões vigentes e validade. Para uma filial, informe `establishment_id` e o escopo `assisted:ingest` ao criar a credencial. A autoria auditável é o ID da credencial. Quando o ERP envia ao agente por API ou webhook local, use o token de origem emitido no próprio agente. Os endpoints e exemplos estão no [manual do agente](../agent/README.md).
 
 Em **Fiscal → Apuração assistida → Recepção de integrações**, abra o protocolo. Confira cada arquivo, a versão do leiaute, o motivo de revisão e a competência. A publicação interna dá acesso ao acervo somente a usuários autorizados. Selecione arquivos disponíveis e gere a prévia. Em **Importações fiscais**, confira os itens, ajuste o CFOP e as datas e confirme a escrituração em lote. A confirmação revalida competência, cancelamentos e versões em transação. Documentos recebidos em ambiente de teste não são encaminhados por essa tela à escrituração.
 
 **Documentos e Fisco** identifica valores do XML, cálculos internos e retornos processados. A visão **Escriturado** continua utilizando os lançamentos e as memórias da competência. Um campo ausente permanece sem valor. A credencial de recepção nunca inicia uma consulta ou transmissão fiscal.
 
-## Credencial e protocolo do ERP
+## Credencial e protocolo do ERP que envia diretamente ao servidor
 
-`GET /integrations/v1/companies/{id}/batches/binding` confirma o CNPJ autorizado. Para todos os endpoints externos, use `Authorization: Bearer <credencial>` sobre HTTPS. Envie os bytes originais, até 8 MiB por requisição, a `POST /integrations/v1/companies/{id}/batches`. Informe na query `establishment`, `env` (`beta-producao` ou `piloto-producao-restrita`), `filename` e `origin` (`ERP` ou `Agente`). Use um ZIP para vários arquivos. Um HTTP 202 confirma o commit dos bytes originais com SHA-256, protocolo, estabelecimento e ambiente. A análise fiscal é posterior. Consulte `GET /integrations/v1/companies/{id}/batches/{protocol}` com a credencial emissora.
+`GET /integrations/v1/companies/{id}/batches/binding` confirma o CNPJ autorizado. Para os endpoints do ERP descritos nesta seção, use `Authorization: Bearer <credencial>` sobre HTTPS. Envie os bytes originais, até 8 MiB por requisição, a `POST /integrations/v1/companies/{id}/batches`. Informe na query `establishment`, `env` (`beta-producao` ou `piloto-producao-restrita`), `filename` e `origin` (`ERP` ou `Agente`). Use um ZIP para vários arquivos. Um HTTP 202 confirma o commit dos bytes originais com SHA-256, protocolo, estabelecimento e ambiente. A análise fiscal é posterior. Consulte `GET /integrations/v1/companies/{id}/batches/{protocol}` com a credencial emissora.
 
 O worker reabre a fila após queda, mantém revisões com hash distinto e valida os membros do ZIP antes de disponibilizar qualquer um deles. O mesmo arquivo pode aparecer em recibos de origem distintos. As projeções do painel conciliam chave, conteúdo e origem. Um evento sem XML do destinatário aguarda o documento que prova o vínculo. Resumos, envelopes sem autorização, versões desconhecidas e arquivos inválidos exigem revisão. O validador verifica estrutura, ambiente, titular, chave e protocolo conforme o leitor disponível. A recepção por ERP não comprova assinatura XML, aprovação de XSD completo ou reconhecimento pelo Fisco.
 
@@ -37,6 +39,16 @@ A Receita descreve as consultas oficiais da CBS como assíncronas. A chegada do 
 
 ## Docker / Dockge
 
-Para uma **nova stack isolada**, copie `deploy/recepcao-teste/compose.yaml` e `.env.example` para a pasta da stack, salve a configuração como `.env`, defina uma senha de pelo menos 16 caracteres para o PostgreSQL. O exemplo já contém o digest da imagem verificada no [teste de publicação](https://github.com/codisplanfiscalai/escritura-integrada/actions/runs/45379727540). Prepare `./data/app` e `./data/cofre` para o UID/GID 10001 e `./data/postgres` para o usuário da imagem de PostgreSQL; o cofre deve ter modo 0700. Configure HTTPS no proxy que alcança a porta privada da aplicação. O banco usa PostgreSQL 17, sem fallback, e somente a aplicação expõe porta. Para o primeiro schema ou a migração de uma instalação existente, siga o procedimento de inicialização ou migração em [PostgreSQL operacional](POSTGRES_OPERACIONAL.md). A stack de ensaio usa três binds relativos e não deve apontar para os dados de produção.
+Para uma **stack nova de homologação**, copie `deploy/recepcao-teste/compose.yaml` e `.env.example` para a pasta da stack. Salve a configuração como `.env` e defina uma senha exclusiva de pelo menos 16 caracteres para o PostgreSQL. O exemplo no repositório aponta para a etiqueta `sync-0.3.0-aceite` do GHCR. O pacote Dockge desta entrega fixa a imagem por digest e traz uma senha gerada para a nova stack.
+
+Prepare `./data/app` (0750) e `./data/cofre` (0700) com UID e GID 10001 e crie `./data/postgres` para o banco. Na primeira instalação, execute na pasta da stack:
+
+```sh
+docker compose up -d --wait postgres
+docker compose run --rm --no-deps app python -m app.postgres_transfer initialize
+docker compose up -d app
+```
+
+Configure HTTPS no proxy que alcança a porta privada da aplicação. O banco usa PostgreSQL 17 e somente a aplicação publica porta. Em uma instalação existente preserve o arquivo `.env`, os diretórios e as credenciais do banco. A migração de dados existentes segue o procedimento de [PostgreSQL operacional](POSTGRES_OPERACIONAL.md).
 
 Veja também o [guia de instalação do agente](../agent/README.md). A homologação dos retornos oficiais e a assinatura dos pacotes de distribuição pertencem aos respectivos ambientes e identidades de produção.
