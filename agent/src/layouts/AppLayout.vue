@@ -798,7 +798,7 @@ onBeforeUnmount(() => {
 
         <div class="topbar-right professional-topbar-right">
           <RouterLink class="company-selector topbar-company-selector sync-binding" to="/pareamento"><span>Estabelecimento</span><strong>{{ activeCompanyLabel }}</strong></RouterLink>
-          <div class="topbar-services"><RouterLink to="/diagnostico" class="service-led-pill"><span class="service-dot" :class="snapshot?.worker_running ? 'online' : 'offline'"/><strong>{{ workerLabel }}</strong></RouterLink></div>
+          <div class="topbar-services"><RouterLink to="/diagnostico" class="service-led-pill" :title="workerLabel" :aria-label="workerLabel + ' · diagnóstico'"><span class="service-dot" :class="snapshot?.paused ? 'paused' : snapshot?.worker_running ? 'online' : 'offline'"/><strong>{{ workerLabel }}</strong></RouterLink></div>
 
           <div class="topbar-clock topbar-date-time" :title="fullDateTimeLabel" aria-label="Data e hora completas">
             <div class="topbar-date-copy">

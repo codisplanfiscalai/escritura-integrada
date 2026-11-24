@@ -11,8 +11,8 @@ O Escritura Sync 0.2 usa o template desktop Tauri 1.2.0 entregue pela Codisplan.
 | Plataforma | Ativação após instalar |
 |---|---|
 | Windows | Execute `install-windows.ps1 -Executable 'caminho completo do escritura-sync.exe'` como administrador e informe a conta do pareamento. Ela precisa de logon como serviço. Para rede, prefira caminho UNC acessível à conta. |
-| macOS | Instale em `/Applications/Escritura Sync.app` e execute `sudo ./install-macos.sh` na conta pareada. O LaunchDaemon executa com essa identidade. Confirme as permissões de privacidade para as pastas escolhidas. |
-| Linux | Execute `./install-linux.sh` na conta pareada. A unidade systemd do usuário usa linger para iniciar após o boot. O administrador pode precisar habilitar linger para essa conta. |
+| macOS | Instale em `/Applications/Escritura Sync.app` e execute `sudo sh install-macos.sh` na conta pareada. O LaunchDaemon executa com essa identidade. Confirme as permissões de privacidade para as pastas escolhidas. |
+| Linux | Execute `sh install-linux.sh` na conta pareada. A unidade systemd do usuário usa linger para iniciar após o boot. O administrador pode precisar habilitar linger para essa conta. |
 
 O SQLite do agente fica no diretório de dados local da conta em `EscrituraSync/fila.db`. A fila mantém os bytes até validar HTTP 202, protocolo, SHA-256, CNPJ, empresa e ambiente. O original permanece na pasta de origem. A fila contém material fiscal e a credencial da instalação. Restrinja o acesso ao perfil do usuário, especialmente em máquinas compartilhadas. Uma instalação atende a um único destino. A perda do recibo causa reenvio idempotente. O agente só inicia conexões de saída. Em uma rede com autoridade certificadora privada, configure `ESCRITURA_SYNC_CA_FILE` com o PEM da autoridade nas contas do painel e do serviço.
 
@@ -32,7 +32,7 @@ Use **Instalar atualização assinada** no painel ou `escritura-sync --update EX
 ## Operação e integração
 
 - **Visão geral** exibe recibos, pendências e revisões. **Fila e histórico** permite buscar nome, chave, hash e protocolo, ver motivo e reagendar uma tentativa. A resposta ao POST confirma recebimento. A consulta subsequente do protocolo fornece a situação no Escritura.
-- **Pastas monitoradas** mostra arquivos encontrados, novos e erros de acesso. A opção de subpastas é individual da instalação. A varredura lê arquivos estáveis e mantém um índice de tamanho, modificação e hash. Um mesmo conteúdo em duas pastas gera uma única entrada. XML e cancelamento com conteúdos diferentes geram entradas independentes.
+- **Pastas monitoradas** mostra arquivos encontrados, novos e erros de acesso. A opção de subpastas é individual da instalação. A varredura lê arquivos estáveis e mantém um índice de tamanho, modificação e hash. Um mesmo conteúdo em duas pastas gera uma única entrada. XML e cancelamento com conteúdos diferentes geram entradas independentes. Quando o documento chega depois, o agente antecipa a consulta do evento vinculado à mesma chave.
 - A fila grava os bytes antes de enviar. Ao receber um 202, o agente confere protocolo, ambiente, empresa, CNPJ e hash. Depois grava o recibo e libera a cópia temporária na mesma transação. O original permanece no caminho autorizado. Uma falha de rede agenda reenvio. Um 429 respeita `Retry-After`. Erros de credencial suspendem o envio. Os documentos desconhecidos seguem para análise do receptor.
 - O agente usa o contrato `GET /integrations/v1/companies/{id}/batches/binding`, `POST /integrations/v1/companies/{id}/batches` e `GET /integrations/v1/companies/{id}/batches/{protocolo}`. A integração em desenvolvimento está na revisão `fc16b93b508e44afcffe9df7a4f31779264cb6d1` da recepção. A validação da PR usa o receptor da própria revisão quando disponível e essa revisão de referência quando necessário. A escrituração, a apuração e os retornos oficiais pertencem ao servidor.
 

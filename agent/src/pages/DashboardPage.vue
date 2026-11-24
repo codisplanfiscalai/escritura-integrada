@@ -14,6 +14,12 @@ import {
   networkLabel,
 } from '../services/agent'
 const s = snapshot
+const metrics = computed(() => [
+  { filter: 'pending', title: 'Na fila', value: s.value?.counts.pending, icon: 'sync', status: 'info' },
+  { filter: 'error', title: 'Reenvio ou correção', value: s.value?.counts.error, icon: 'alert', status: 'warning' },
+  { filter: 'delivered', title: 'Recebidos pelo Escritura', value: s.value?.counts.delivered, icon: 'file', status: 'success' },
+  { filter: 'review', title: 'Em revisão no Escritura', value: s.value?.reviews, icon: 'clipboard', status: 'neutral' },
+] as const)
 const message = ref('')
 const busy = ref(false)
 async function action(name: string) {
@@ -91,26 +97,11 @@ const max = computed(() => Math.max(1, ...days.value.map((d) => d.count)))
     >
     <p v-if="message" class="sync-feedback" role="status">{{ message }}</p>
     <section class="dashboard-metrics-grid">
-      <DashboardMetricCard
-        title="Na fila"
-        :value="s?.counts.pending ?? '—'"
-        icon="sync"
-        status="info"
-      /><DashboardMetricCard
-        title="Aguardando reenvio ou correção"
-        :value="s?.counts.error ?? '—'"
-        icon="alert"
-        status="warning"
-      /><DashboardMetricCard
-        title="Recebidos pelo Escritura"
-        :value="s?.counts.delivered ?? '—'"
-        icon="file"
-        status="success"
-      /><DashboardMetricCard
-        title="Em revisão no Escritura"
-        :value="s?.reviews ?? '—'"
-        icon="clipboard"
-      />
+      <RouterLink v-for="metric in metrics" :key="metric.filter" class="sync-metric-link"
+          :to="{ path: '/fila', query: { situacao: metric.filter } }"
+          :aria-label="metric.title + ' · abrir fila filtrada'">
+        <DashboardMetricCard :title="metric.title" :value="metric.value ?? '—'" :icon="metric.icon" :status="metric.status"/>
+      </RouterLink>
     </section>
     <div v-if="s && !s.config" class="sync-notice">
       <strong>Instalação aguardando pareamento</strong

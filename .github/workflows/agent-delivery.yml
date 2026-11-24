@@ -46,7 +46,7 @@ jobs:
       - run: npm ci
       - run: python -m pip install pillow
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth openbox
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth openbox xdotool
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - run: npx --yes @tauri-apps/cli@2.9.6 build --features desktop --bundles ${{ matrix.target }} -- --locked
       - if: steps.native-cache.outputs.cache-hit != 'true'
@@ -86,12 +86,10 @@ jobs:
           python packaging/probe-instance.py "$target\escritura-sync.exe"
           if ($LASTEXITCODE -ne 0) { throw "Teste de instância única falhou" }
           ./packaging/probe-service.ps1 -Executable "$target\escritura-sync.exe"
+      - name: Montar pacote de homologação e registrar hashes
+        run: python packaging/prepare-distribution.py ${{ matrix.target }} ${{ matrix.ext }} ${{ runner.os }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: Escritura-Sync-${{ matrix.label }}
-          path: |
-            agent/target/release/bundle/${{ matrix.target }}/*.${{ matrix.ext }}
-            agent/packaging/install-*
-            agent/README.md
-            agent/evidence/*.png
+          path: agent/distribuicao/
           if-no-files-found: error

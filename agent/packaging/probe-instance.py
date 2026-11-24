@@ -1,4 +1,5 @@
 """Janela nativa e processos do pacote instalado. Usa apenas o perfil temporário do teste."""
+from contextlib import closing
 import hashlib
 import json
 import os
@@ -138,9 +139,10 @@ def main():
                 path=source/filename
                 path.write_bytes(body)
                 os.utime(path,(time.time()-5,time.time()-5))
-            with sqlite3.connect(root/'profile/fila.db') as db:
+            with closing(sqlite3.connect(root/'profile/fila.db')) as db:
                 db.execute("INSERT INTO binding VALUES(1,?,1,?,?,?,?)",
                            (receiver.url, '12345678000195', 'fixture', json.dumps([str(source)]), 'piloto-producao-restrita'))
+                db.commit()
             (root/'profile/sync.request').touch()
             assert receiver.receiving.wait(timeout=30), 'Monitor não iniciou o envio na pasta autorizada'
             assert [p.pid for p in group if p.poll() is None] == [pid]
@@ -186,6 +188,15 @@ def main():
                 final_panel=start()
                 until(lambda: panel().get('pid')==final_panel.pid and panel().get('ui_ready'), 'Painel de evidência indisponível')
                 capture(screenshot)
+                if sys.platform == 'linux':
+                    # Navegação pela busca do template na janela WebKit instalada.
+                    subprocess.run(['xdotool','key','ctrl+k'],check=True)
+                    time.sleep(.25)
+                    subprocess.run(['xdotool','type','Fila'],check=True)
+                    time.sleep(.25)
+                    subprocess.run(['xdotool','key','Return'],check=True)
+                    time.sleep(.7)
+                    capture(screenshot.with_name('fila.png'))
                 run('--close-panel').check_returncode();final_panel.wait(timeout=15)
             print('Instalação nativa: corrida em perfil novo, segunda abertura durante POST, serviço, queda da janela e do worker, dois XMLs entregues uma vez após perda de recibo.')
         finally:

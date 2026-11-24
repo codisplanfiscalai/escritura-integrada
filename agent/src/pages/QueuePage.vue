@@ -7,6 +7,7 @@ import {
   onDeactivated,
   onBeforeUnmount,
 } from 'vue'
+import { useRoute } from 'vue-router'
 import BasePage from '../components/base/BasePage.vue'
 import BaseDataGrid from '../components/base/BaseDataGrid.vue'
 import AppModal from '../components/AppModal.vue'
@@ -69,6 +70,12 @@ function schedule() {
   window.clearTimeout(delay)
   delay = window.setTimeout(load, 180)
 }
+const route = useRoute()
+watch(() => [route.path,route.query.situacao], () => {
+  if(route.path !== '/fila') return
+  const value=route.query.situacao
+  filter.value=typeof value==='string' && ['pending','error','delivered','review'].includes(value)?value:'all'
+},{immediate:true})
 watch([filter, term], () => {
   page.value = 0
   schedule()

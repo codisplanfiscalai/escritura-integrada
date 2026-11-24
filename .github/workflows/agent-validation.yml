@@ -12,7 +12,7 @@ jobs:
       CARGO_TARGET_DIR: ${{ github.workspace }}/agent/target
     services:
       postgres:
-        image: postgres:17
+        image: ghcr.io/codisplanfiscalai/escritura-integrada-postgres:17.11-bookworm-479e959b5363ce7a
         env:
           POSTGRES_DB: aceite
           POSTGRES_PASSWORD: fixture-local

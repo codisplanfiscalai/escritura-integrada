@@ -386,7 +386,8 @@ fn refresh_receipt(db: &Connection, http: &Client, c: &Config) -> Result<()> {
         "aguardando_xml" => now() + 3600,
         _ => now() + 30,
     };
-    db.execute(
+    let tx = db.unchecked_transaction()?;
+    tx.execute(
         "UPDATE processing SET state=?,detail=?,due=? WHERE sha=?",
         params![
             state,
@@ -395,6 +396,17 @@ fn refresh_receipt(db: &Connection, http: &Client, c: &Config) -> Result<()> {
             sha
         ],
     )?;
+    if state == "disponivel" {
+        // O receptor já pode ter vinculado o cancelamento ao XML que acaba de ficar disponível.
+        tx.execute(
+            "UPDATE processing SET due=?1 WHERE state='aguardando_xml' AND sha IN (
+                SELECT event.sha FROM metadata AS doc JOIN metadata AS event ON event.doc=doc.doc
+                WHERE doc.sha=?2 AND doc.doc<>'' AND event.sha<>doc.sha
+            )",
+            params![now(), sha],
+        )?;
+    }
+    tx.commit()?;
     Ok(())
 }
 pub fn cycle(db: &Connection, http: &Client) -> Result<()> {
@@ -430,6 +442,65 @@ mod tests {
         net::TcpListener,
         thread,
     };
+    #[test]
+    fn available_xml_wakes_its_pending_event() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE queue(sha TEXT PRIMARY KEY,receipt TEXT,next INTEGER,delivered INTEGER);",
+        )
+        .unwrap();
+        db.execute_batch(crate::monitor::SCHEMA).unwrap();
+        let protocol = "a".repeat(32);
+        db.execute(
+            "INSERT INTO queue(sha,receipt) VALUES('doc',?)",
+            [&protocol],
+        )
+        .unwrap();
+        for (sha, key) in [("doc", "key1"), ("event", "key1"), ("other", "key2")] {
+            db.execute(
+                "INSERT INTO metadata VALUES(?, 'XML', ?, '/fixture', 1, 1)",
+                params![sha, key],
+            )
+            .unwrap();
+        }
+        db.execute("INSERT INTO processing VALUES('doc','aguardando','',1)", [])
+            .unwrap();
+        let later = now() + 3600;
+        db.execute("INSERT INTO processing VALUES('event','aguardando_xml','',?1),('other','aguardando_xml','',?1)",[later]).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let cfg = Config {
+            url: format!("http://{}", listener.local_addr().unwrap()),
+            company: 4,
+            est: "12345678000195".into(),
+            token: "fixture".into(),
+            env: "beta-producao".into(),
+            dirs: vec![],
+        };
+        let report=serde_json::json!({"protocol":protocol,"sha":"doc","establishment":cfg.est,"env":cfg.env,"files":[{"state":"disponivel"}]}).to_string();
+        let server = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = [0; 2048];
+            assert!(socket.read(&mut request).unwrap() > 0);
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                report.len(),
+                report
+            )
+            .unwrap();
+        });
+        refresh_receipt(&db, &client().unwrap(), &cfg).unwrap();
+        server.join().unwrap();
+        let due = |sha| {
+            db.query_row("SELECT due FROM processing WHERE sha=?", [sha], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap()
+        };
+        assert_eq!(due("doc"), 0);
+        assert!(due("event") <= now());
+        assert_eq!(due("other"), later);
+    }
     #[test]
     fn lost_receipt_replays_the_identical_body_and_key() {
         use std::collections::HashSet;

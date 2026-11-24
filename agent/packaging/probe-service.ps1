@@ -3,9 +3,11 @@ $ErrorActionPreference='Stop'
 $name='EscrituraSync'
 try {
     # O SCM utiliza uma conta de teste local ao runner. Não acessa a fila do usuário.
-    New-Service -Name $name -BinaryPathName ('"'+$Executable+'" --windows-service') -StartupType Manual | Out-Null
+    New-Service -Name $name -BinaryPathName ('"'+$Executable+'" --windows-service') -StartupType Automatic | Out-Null
     Start-Service $name
-    $scm=(Get-CimInstance Win32_Service -Filter "Name='EscrituraSync'").ProcessId
+    $installed=Get-CimInstance Win32_Service -Filter "Name='EscrituraSync'"
+    if ($installed.StartMode -ne 'Auto') {throw 'O SCM não registrou a inicialização automática.'}
+    $scm=$installed.ProcessId
     $worker=$null
     for($i=0; $i -lt 30 -and -not $worker; $i++){
         $supervisor=Get-CimInstance Win32_Process -Filter "ParentProcessId=$scm" | Where-Object { $_.CommandLine -match '--service' } | Select-Object -First 1
