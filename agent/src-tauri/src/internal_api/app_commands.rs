@@ -868,6 +868,31 @@ pub(crate) fn execute_command(
     } else {
         let conn = open_connection(&state.db_path)?;
         let identity = authorize_api_command(&conn, &get_string(&args, "session_token"), command)?;
+        if matches!(command, "runtime_settings_load" | "runtime_settings_save") {
+            let id = args
+                .get("company_id")
+                .or_else(|| args.get("companyId"))
+                .or_else(|| args.get("active_company_id"))
+                .and_then(Value::as_i64)
+                .ok_or("Selecione a empresa da instalação.")?;
+            if !company_allowed(&conn, &identity, id)?
+                || !has_permission(&conn, &identity, "config:manage")?
+            {
+                return Err("Seu usuário não pode configurar este estabelecimento.".into());
+            }
+            let (doc,dir):(String,String) = conn.query_row(
+                "SELECT e.documento,s.valor FROM empresas e JOIN app_settings s ON s.chave='escritura.diretorio_fila' WHERE e.id=? AND e.ativo=1",
+                [id],|r| Ok((r.get(0)?,r.get(1)?))).map_err(|_|"Empresa ou instalação indisponível.".to_string())?;
+            if crate::storage_contract::legacy_accounts::bound_establishment(std::path::Path::new(
+                &dir,
+            ))
+            .map_err(|e| e.to_string())?
+            .as_deref()
+                != Some(doc.as_str())
+            {
+                return Err("A instalação pertence a outro estabelecimento.".into());
+            }
+        }
         if command == "combo_list"
             && get_string(&args, "entity")
                 .trim()
@@ -1530,6 +1555,16 @@ pub(crate) fn execute_command(
             if requested_id > 0 && !company_allowed(&conn, identity, requested_id)? {
                 return Err("Empresa fora do escopo do usuário.".to_string());
             }
+            if requested_id > 0 {
+                if let Some(doc) = payload.get("documento") {
+                    crate::storage_contract::legacy_accounts::protect_binding(
+                        &conn,
+                        requested_id,
+                        doc.as_str(),
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+            }
             let saved = save_record(&conn, "empresas", &payload)?;
             let saved_id = saved.get("id").and_then(Value::as_i64).unwrap_or_default();
             if !identity.master_user && requested_id <= 0 {
@@ -1550,6 +1585,8 @@ pub(crate) fn execute_command(
             if !company_allowed(&conn, identity, id)? {
                 return Err("Empresa fora do escopo do usuário.".to_string());
             }
+            crate::storage_contract::legacy_accounts::protect_binding(&conn, id, None)
+                .map_err(|e| e.to_string())?;
             delete_record(&conn, "empresas", id).map(Value::Bool)
         }
         "company_lookup_cnpj" | "company_lookup_ie" => Ok(
@@ -1674,32 +1711,74 @@ pub(crate) fn execute_command(
             "ok": true,
             "message": "Solicitação registrada pela API interna web."
         })),
-        "integration_list" => {
+        "integration_list" | "integration_save" | "integration_delete" | "integration_test"
+        | "integration_logs" => {
+            use crate::integrations::external_api as integrations;
             let conn = open_connection(&state.db_path)?;
-            Ok(Value::Array(table_list(
-                &conn,
-                "integration_configs",
-                &search_from_args(&args),
-                &["nome", "tipo", "base_url", "ambiente", "status"],
-            )?))
-        }
-        "integration_save" => {
-            let conn = open_connection(&state.db_path)?;
-            save_record(&conn, "integration_configs", &get_payload(&args))
-        }
-        "integration_delete" => {
-            let conn = open_connection(&state.db_path)?;
-            delete_record(&conn, "integration_configs", get_i64(&args, "id")).map(Value::Bool)
-        }
-        "integration_test" => Ok(
-            json!({"ok": true, "status": "not_tested", "message": "Teste real de integração disponível no desktop/API dedicada."}),
-        ),
-        "integration_logs" => {
-            let conn = open_connection(&state.db_path)?;
-            Ok(Value::Array(query_json(
-                &conn,
-                "SELECT * FROM integration_logs ORDER BY id DESC LIMIT 200",
-            )?))
+            let identity = api_identity.as_ref().ok_or("Sessão não encontrada.")?;
+            let cid = args
+                .get("company_id")
+                .or_else(|| args.get("companyId"))
+                .or_else(|| args.get("active_company_id"))
+                .and_then(Value::as_i64)
+                .ok_or("Selecione a empresa da integração.")?;
+            if !company_allowed(&conn, identity, cid)?
+                || !has_permission(&conn, identity, "empresas:view")?
+            {
+                return Err("Empresa fora do escopo do usuário.".into());
+            }
+            if !conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM empresas WHERE id=? AND ativo=1)",
+                    [cid],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(|e| e.to_string())?
+            {
+                return Err("Selecione uma empresa ativa.".into());
+            }
+            if command == "integration_list"
+                && args.get("unassigned").and_then(Value::as_bool) == Some(true)
+            {
+                if !identity.master_user {
+                    return Err("Acesso restrito ao usuário master.".into());
+                }
+                return Ok(Value::Array(integrations::unassigned(&conn)?));
+            }
+            let payload = get_payload(&args);
+            if command == "integration_save"
+                && payload.get("assign_legacy").and_then(Value::as_bool) == Some(true)
+            {
+                if !identity.master_user {
+                    return Err("Acesso restrito ao usuário master.".into());
+                }
+                return Ok(json!(integrations::assign(
+                    &conn,
+                    cid,
+                    get_i64(&payload, "id")
+                )?));
+            }
+            match command {
+                "integration_list" => Ok(Value::Array(integrations::list(&conn, cid)?)),
+                "integration_save" => {
+                    Ok(json!(integrations::save(&conn, cid, &get_payload(&args))?))
+                }
+                "integration_delete" => Ok(json!(integrations::remove(
+                    &conn,
+                    cid,
+                    get_i64(&args, "id")
+                )?)),
+                "integration_logs" => Ok(Value::Array(integrations::logs(
+                    &conn,
+                    cid,
+                    args.get("integration_id")
+                        .or_else(|| args.get("integrationId"))
+                        .and_then(Value::as_i64),
+                )?)),
+                _ => Ok(
+                    json!({"ok":false,"status":"not_tested","message":"Abra a integração no desktop para realizar o teste."}),
+                ),
+            }
         }
         "sync_queue_list" => {
             let conn = open_connection(&state.db_path)?;

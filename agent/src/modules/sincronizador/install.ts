@@ -8,37 +8,21 @@ import {
   isTauriRuntime,
 } from "../../core/runtime/RuntimeProvider";
 import { useSessionStore } from "../../stores/session";
-import { clearSnapshot, refresh, snapshot } from "./agent";
+import { clearSnapshot, refresh } from "./agent";
 import "./module.css";
 
 export function installSync(pinia: Pinia, router: Router) {
   if (!isTauriRuntime() || isNativeMobileRuntime()) return;
   const session = useSessionStore(pinia);
-  let offered = false;
   async function update() {
     if (!session.isAuthenticated || !session.can("sync:view")) return;
     await refresh();
-    if (
-      router.currentRoute.value.path === "/apuracao" &&
-      !snapshot.value?.local_analytics
-    )
-      await router.replace("/");
-    if (
-      !offered &&
-      snapshot.value &&
-      !snapshot.value.config &&
-      session.can("config:manage") &&
-      router.currentRoute.value.path === "/"
-    ) {
-      offered = true;
-      await router.replace("/conexao");
-    }
+
   }
   watch(
     () => session.sessionToken,
     () => {
       clearSnapshot();
-      offered = false;
       void update();
     },
   );

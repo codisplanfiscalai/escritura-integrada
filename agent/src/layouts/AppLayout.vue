@@ -670,7 +670,7 @@ function normalizeStoredTabs(value: unknown): WorkspaceTab[] {
         pinned: key === "/" || tab.pinned,
       };
     });
-  return dedupeTabs(normalized).slice(0, 12);
+  return dedupeTabs(normalized.filter(tab => findMenuItemByRoute(tab.route))).slice(0, 12);
 }
 function restoreWorkspaceTabs() {
   if (typeof window === "undefined" || !workspaceConfig.persistTabs) return;
@@ -1122,7 +1122,7 @@ onBeforeUnmount(() => {
 
       <main class="content-area workspace-content-area professional-content-area">
         <RouterView v-slot="{ Component }">
-          <KeepAlive v-if="showWorkspaceTabs" :max="workspaceConfig.maxTabs">
+          <KeepAlive v-if="showWorkspaceTabs" :max="workspaceConfig.maxTabs" :exclude="['EmpresaPage', 'SyncPage']">
             <component :is="Component" :key="`${route.fullPath}:${refreshToken}`" />
           </KeepAlive>
           <component v-else :is="Component" :key="`${route.fullPath}:${refreshToken}`" />

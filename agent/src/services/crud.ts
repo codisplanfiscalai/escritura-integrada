@@ -211,8 +211,8 @@ export async function getBootstrap(): Promise<Record<string, unknown>> {
   return invokeCommand<Record<string, unknown>>("app_bootstrap");
 }
 
-export async function getInternalApiStatus(): Promise<GenericRecord> {
-  return invokeCommand<GenericRecord>("internal_api_status");
+export async function getInternalApiStatus(companyId?: number): Promise<GenericRecord> {
+  return invokeCommand<GenericRecord>("internal_api_status", { companyId });
 }
 
 export async function startInternalApi(host?: string, port?: number): Promise<GenericRecord> {
@@ -314,12 +314,12 @@ export interface RuntimeSettingsPayload extends GenericRecord {
   warnings: string[];
 }
 
-export async function loadRuntimeSettings(): Promise<RuntimeSettingsPayload> {
-  return invokeCommand<RuntimeSettingsPayload>("runtime_settings_load");
+export async function loadRuntimeSettings(companyId: number): Promise<RuntimeSettingsPayload> {
+  return invokeCommand<RuntimeSettingsPayload>("runtime_settings_load", { companyId });
 }
 
-export async function saveRuntimeSettings(settings: RuntimeSettings): Promise<RuntimeSettingsPayload> {
-  return invokeCommand<RuntimeSettingsPayload>("runtime_settings_save", { settings });
+export async function saveRuntimeSettings(settings: RuntimeSettings, companyId: number): Promise<RuntimeSettingsPayload> {
+  return invokeCommand<RuntimeSettingsPayload>("runtime_settings_save", { settings, companyId });
 }
 
 export async function setStartupWithWindows(enabled: boolean): Promise<GenericRecord> {

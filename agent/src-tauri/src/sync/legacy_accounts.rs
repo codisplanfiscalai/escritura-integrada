@@ -23,6 +23,50 @@ pub(crate) fn bound_establishment(data: &Path) -> Result<Option<String>> {
         .query_row("SELECT est FROM binding WHERE id=1", [], |r| r.get(0))
         .optional()?)
 }
+pub(crate) fn protect_binding(
+    conn: &Connection,
+    company_id: i64,
+    next_document: Option<&str>,
+) -> Result<()> {
+    let state: Option<(String,String)> = conn.query_row(
+        "SELECT COALESCE(e.documento,''),s.valor FROM empresas e JOIN app_settings s ON s.chave='escritura.diretorio_fila' WHERE e.id=?",
+        [company_id], |r| Ok((r.get(0)?,r.get(1)?))).optional()?;
+    if let Some((document, dir)) = state {
+        let doc = document.replace(['.', '/', '-'], "");
+        if next_document
+            .map(|d| d.replace(['.', '/', '-'], ""))
+            .as_deref()
+            != Some(doc.as_str())
+        {
+            ensure!(bound_establishment(Path::new(&dir))?.as_deref() != Some(doc.as_str()),
+                "O cadastro identifica a instalação que possui esta fila. Preserve a empresa e o CNPJ do vínculo.");
+        }
+    }
+    Ok(())
+}
+
+/// Na primeira abertura desta versão, somente o vínculo já comprovado identifica o dono.
+pub(crate) fn scope_integrations(path: &Path, data: &Path) -> Result<()> {
+    let mut core = db::open_connection(path).map_err(anyhow::Error::msg)?;
+    let tx = core.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if tx.execute("INSERT OR IGNORE INTO app_settings(chave,valor,created_at,updated_at) VALUES('escritura.integracoes_empresa_v1','1',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)", [])? == 0 {
+        return Ok(());
+    }
+    let location: Option<String> = tx
+        .query_row(
+            "SELECT valor FROM app_settings WHERE chave='escritura.diretorio_fila'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(est) = bound_establishment(location.as_deref().map(Path::new).unwrap_or(data))? {
+        tx.execute("UPDATE integration_configs SET empresa_id=(SELECT min(id) FROM empresas WHERE documento=?1 HAVING count(*)=1) WHERE empresa_id IS NULL", [&est])?;
+        tx.execute("UPDATE integration_logs SET empresa_id=(SELECT c.empresa_id FROM integration_configs c WHERE c.id=integration_logs.integration_id) WHERE empresa_id IS NULL",[])?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 pub(crate) fn import_legacy(path: &Path, data: &Path) -> Result<()> {
     let mut core = db::open_connection(path).map_err(anyhow::Error::msg)?;
     let installation = if data.join("fila.db").is_file() {

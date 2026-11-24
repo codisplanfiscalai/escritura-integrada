@@ -11,6 +11,8 @@ A PR #93 reúne a aplicação 0.4.0 derivada do ZIP integral do template Tauri 1
 | Instalação, painel único, janela fechada, reinício do worker e serviço nativo | `agent/packaging/probe-installed.py`, `probe-instance.py` e sondas de serviço do sistema |
 | Recuperação do banco local após encerrar uma gravação à força | `agent/packaging/probe-installed.py` interrompe uma transação com alterações em 60 registros, reabre o núcleo e compara todos os valores confirmados antes da queda. O cenário roda na PR e nos pacotes nativos. |
 | Atualização válida, assinatura ou impressão digital incorreta, falha da nova versão e rollback com XML pendente | `agent/packaging/test-upgrade.py` |
+| Ficha da empresa, navegação e prévia | `agent/packaging/probe-company-workspace.py` abre a interface compilada em Chromium com IPC Tauri simulado. Percorre o vínculo, verifica o bloqueio no segundo estabelecimento, consulta as origens, abre o XML e testa os atalhos antigos. As imagens ficam no artefato **Cadastro-do-Sincronizador**. |
+| Inspeção e isolamento nativos | Os testes Rust de `inspection.rs`, `external_api.rs` e `client_tests.rs` exercitam o leitor real, ZIP, registros SPED, XML malformado, expiração de autorização, persistência das credenciais existentes e acesso por empresa. |
 | Interface do template, navegador e compilação Vue | `agent/packaging/test-template.py`, build do agente e build do Escritura |
 
 Os ensaios usam arquivos fictícios, um escritório de teste e banco descartável. O recebimento e a publicação interna no Escritura disponibilizam os arquivos para conferência e escrituração. A apuração local usa documentos do cliente. O servidor mantém as visões **Documentos e Fisco** e **Escriturado**, inclusive a situação sem retorno oficial.

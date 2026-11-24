@@ -16,10 +16,13 @@ with ZipFile(archive) as original:
     assert not missing, f"Arquivos ausentes do template: {missing}"
     for name in files:
         if name.startswith(("src/layouts/", "src/components/", "src/stores/", "src/print/", "src/core/")) or name in (
-            "src/styles.css", "src/services/dialog.ts", "src/pages/EmpresaPage.vue", "src/pages/PerfilPage.vue",
+            "src/styles.css", "src/services/dialog.ts", "src/pages/PerfilPage.vue",
             "src/pages/UsuarioPage.vue", "src/pages/FirstAccessPage.vue", "src/pages/PrintPreviewPage.vue",
         ):
             expected = files[name].replace(b"Template App", b"Escritura Sync") if name == "src/components/base/BasePage.vue" else files[name]
+            if name == "src/layouts/AppLayout.vue":
+                expected = expected.replace(b"dedupeTabs(normalized).slice", b"dedupeTabs(normalized.filter(tab => findMenuItemByRoute(tab.route))).slice")
+                expected = expected.replace(b' :max="workspaceConfig.maxTabs">', b' :max="workspaceConfig.maxTabs" :exclude="[\'EmpresaPage\', \'SyncPage\']">')
             assert (root / name).read_bytes() == expected, f"Componente original alterado: {name}"
     registry = "src-tauri/src/lib.rs"
     original_commands = set(re.findall(rb"commands::\w+::\w+", files[registry]))
@@ -28,7 +31,13 @@ with ZipFile(archive) as original:
     assert b"desktop::list_files" in derived
     assert b"tauri::Builder" not in (root / "src-tauri/src/sync/desktop.rs").read_bytes()
     pages = re.compile(rb'path:\s*"([^"]*)"')
-    assert set(pages.findall(files["src/router/index.ts"])) <= set(pages.findall((root / "src/router/index.ts").read_bytes()))
+    current_routes = set(pages.findall((root / "src/router/index.ts").read_bytes()))
+    redirected = re.findall(rb'^  "/([^"]+)":', (root / "src/modules/sincronizador/navigation.ts").read_bytes(), re.M)
+    assert set(pages.findall(files["src/router/index.ts"])) <= current_routes | set(redirected)
+    company = (root / "src/pages/EmpresaPage.vue").read_bytes()
+    assert set(re.findall(rb'v-model="form\.(\w+)"', files["src/pages/EmpresaPage.vue"])) <= set(re.findall(rb'v-model="form\.(\w+)"', company))
+    for action in (b"listCompanies(", b"saveCompany(", b"deleteCompany(", b"lookupCompanyCnpj(", b"lookupCompanyIe(", b"<AppModal", b"<CompanySettings"):
+        assert action in company, action
     equal = sum((root / name).read_bytes() == content for name, content in files.items())
 
 companies = (root / "src-tauri/src/commands/companies.rs").read_text()

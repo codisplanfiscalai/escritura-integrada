@@ -215,7 +215,7 @@ def main():
                     capture(screenshot)
                 if sys.platform == 'linux':
                     # Navegação pela busca do template na janela WebKit instalada.
-                    for label, target in [('Fila e hist','fila'), ('Perfis de usu','perfis'), ('/sistema','parametros')]:
+                    for label, target in [('/sincronizacao','fila'), ('/perfis','perfis'), ('/empresas','cadastro')]:
                         subprocess.run(['xdotool','key','ctrl+k'],check=True)
                         time.sleep(.25)
                         subprocess.run(['xdotool','key','ctrl+a'],check=True)

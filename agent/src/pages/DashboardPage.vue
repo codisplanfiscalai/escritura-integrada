@@ -7,6 +7,7 @@ import {
   date,
 } from "../modules/sincronizador/agent";
 import { useSessionStore } from "../stores/session";
+import { visibleMenuItems } from "../config/navigation";
 import { storageKey } from "../config/appBranding";
 import { computed, onMounted, ref, watch } from "vue";
 import { getBootstrap } from "../services/crud";
@@ -106,36 +107,15 @@ const modules = computed(() => [
   { label: "Tray", enabled: appFeatures.tray },
 ]);
 
-const quickActions = computed(() =>
-  [
-    ...(snapshot.value
-      ? [
-          { title: "Fila e histórico", route: "/fila", icon: "sync" },
-          {
-            title: "Relatórios de sincronização",
-            route: "/relatorios",
-            icon: "chart",
-          },
-        ]
-      : []),
-    { title: "Empresas", route: "/empresas", icon: "building" },
-    { title: "Usuários", route: "/usuarios", icon: "users" },
-    { title: "Perfis", route: "/perfis", icon: "shield" },
-    { title: "Sistema", route: "/sistema", icon: "settings" },
-    {
-      title: "Logs",
-      route: "/logs",
-      icon: "clipboard",
-      disabled: !appFeatures.logs,
-    },
-    {
-      title: "API Interna",
-      route: "/api-interna",
-      icon: "api",
-      disabled: !appFeatures.internalApi,
-    },
-  ].filter((item) => !item.disabled),
-);
+const quickActions = computed(() => {
+  const icons: Record<string, string> = {
+    "/sincronizacao": "sync", "/empresas": "building", "/usuarios": "users",
+    "/perfis": "shield", "/runtime": "activity", "/documentacao/scalar": "docs",
+  };
+  return visibleMenuItems()
+    .filter(item => icons[item.route] && (!item.permission || session.can(item.permission)))
+    .map(item => ({ title: item.title, route: item.route, icon: icons[item.route] }));
+});
 
 const recentEvents = computed(() =>
   (snapshot.value?.files ?? []).slice(0, 5).map((f) => ({
@@ -171,6 +151,10 @@ onMounted(load);
         </button>
       </template>
     </AppPageTitleBar>
+
+    <p v-if="snapshot && !snapshot.config && session.can('config:manage') && session.can('empresas:view')" class="sync-notice">
+      Vincule esta instalação no cadastro da empresa. <RouterLink to="/empresas?configurar=conexao">Configurar empresa</RouterLink>
+    </p>
 
     <section v-if="dashboardCustomizerOpen" class="dashboard-customizer-panel">
       <div>

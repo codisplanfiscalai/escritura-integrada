@@ -11,29 +11,60 @@ fn rpc<T>(f: impl FnOnce(&mut rusqlite::Connection) -> anyhow::Result<T>) -> Res
         .and_then(|mut db| f(&mut db))
         .map_err(|e| e.to_string())
 }
+fn bound(company_id: i64) -> Result<(), String> {
+    identity::bound_settings_company(company_id).map_err(|err| err.to_string())
+}
 #[tauri::command]
-pub(crate) fn local_settings(options: Option<crate::local_api::Options>) -> Result<Value, String> {
-    check(true)?;
+pub(crate) fn company_sync_context(company_id: i64) -> Result<Value, String> {
+    let (name, est) = identity::settings_company(company_id).map_err(|err| err.to_string())?;
+    rpc(|db| {
+        let mut current = queue::load(db)?;
+        let bound = current.as_ref().is_some_and(|c| c.est == est);
+        let occupied = current.is_some() && !bound;
+        let config = current.take().filter(|_| bound).map(|mut config| {
+            config.token.clear();
+            config
+        });
+        let recursive = db.query_row("SELECT recursive FROM runtime WHERE id=1", [], |r| {
+            r.get::<_, bool>(0)
+        })?;
+        Ok(
+            json!({"name":name,"establishment":est,"bound":bound,"occupied":occupied,"config":config,"recursive":bound && recursive}),
+        )
+    })
+}
+#[tauri::command]
+pub(crate) fn local_settings(
+    company_id: i64,
+    section: Option<String>,
+    options: Option<Value>,
+) -> Result<Value, String> {
+    bound(company_id)?;
     rpc(|db| {
         if let Some(o) = options {
-            crate::local_api::save(db, o)?;
+            let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let updated = crate::local_api::patch(&tx, section.as_deref().unwrap_or(""), &o)?;
+            tx.commit()?;
+            instance::signal("sync.request")?;
+            return Ok(updated);
         }
         crate::local_api::settings(db)
     })
 }
 #[tauri::command]
 pub(crate) fn source_token(
+    company_id: i64,
     id: Option<i64>,
     name: String,
     channel: String,
     action: String,
 ) -> Result<Value, String> {
-    check(true)?;
+    bound(company_id)?;
     rpc(|db| crate::local_api::credential(db, id, &name, &channel, &action))
 }
 #[tauri::command]
-pub(crate) async fn native_service(enable: Option<bool>) -> Result<bool, String> {
-    check(true)?;
+pub(crate) async fn native_service(company_id: i64, enable: Option<bool>) -> Result<bool, String> {
+    bound(company_id)?;
     tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<bool> {
         if let Some(e) = enable {
             crate::native_service::set(e)?;
@@ -62,8 +93,8 @@ pub(crate) async fn local_report(
     .map_err(|e| e.to_string())?
 }
 #[tauri::command]
-pub(crate) async fn session_startup(enable: Option<bool>) -> Result<bool, String> {
-    check(enable.is_some())?;
+pub(crate) async fn session_startup(company_id: i64, enable: Option<bool>) -> Result<bool, String> {
+    bound(company_id)?;
     tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<bool> {
         if let Some(enable) = enable {
             crate::startup::set(enable)?;
@@ -75,20 +106,27 @@ pub(crate) async fn session_startup(enable: Option<bool>) -> Result<bool, String
     .map_err(|e| e.to_string())
 }
 #[tauri::command]
-pub(crate) async fn verify_binding(mut config: queue::Config) -> Result<queue::Binding, String> {
-    check(true)?;
+pub(crate) async fn verify_binding(
+    company_id: i64,
+    mut config: queue::Config,
+) -> Result<queue::Binding, String> {
+    let (_, est) = identity::settings_company(company_id).map_err(|err| err.to_string())?;
+    config.est = est;
     tauri::async_runtime::spawn_blocking(move || queue::verify(&queue::open()?, &mut config))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
 }
 #[tauri::command]
-pub(crate) async fn configure(config: queue::Config) -> Result<(), String> {
-    check(true)?;
-    tauri::async_runtime::spawn_blocking(move || queue::configure(&mut queue::open()?, config))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())
+pub(crate) async fn configure(company_id: i64, mut config: queue::Config) -> Result<(), String> {
+    let (_, est) = identity::settings_company(company_id).map_err(|err| err.to_string())?;
+    config.est = est;
+    tauri::async_runtime::spawn_blocking(move || {
+        queue::configure_for(&mut queue::open()?, config, Some(company_id))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
 }
 #[tauri::command]
 pub(crate) fn status() -> Result<serde_json::Value, String> {
@@ -106,8 +144,11 @@ pub(crate) async fn folder() -> Result<Option<String>, String> {
         .map(|p| p.path().to_string_lossy().into_owned()))
 }
 #[tauri::command]
-pub(crate) async fn enroll_update_key(fingerprint: String) -> Result<String, String> {
-    check(true)?;
+pub(crate) async fn enroll_update_key(
+    company_id: i64,
+    fingerprint: String,
+) -> Result<String, String> {
+    bound(company_id)?;
     let Some(file) = rfd::AsyncFileDialog::new()
         .set_title("Selecionar a chave pública Ed25519")
         .pick_file()
@@ -124,8 +165,8 @@ pub(crate) async fn enroll_update_key(fingerprint: String) -> Result<String, Str
     Ok("Chave de atualização conferida e fixada para esta instalação.".into())
 }
 #[tauri::command]
-pub(crate) async fn install_update() -> Result<String, String> {
-    check(true)?;
+pub(crate) async fn install_update(company_id: i64) -> Result<String, String> {
+    bound(company_id)?;
     let Some(package) = rfd::AsyncFileDialog::new()
         .set_title("Selecionar executável do agente")
         .pick_file()
@@ -150,14 +191,53 @@ pub(crate) async fn install_update() -> Result<String, String> {
     Ok("Atualização verificada. O serviço retomará a fila.".into())
 }
 #[tauri::command]
-pub(crate) async fn configure_folders(dirs: Vec<PathBuf>, recursive: bool) -> Result<(), String> {
-    check(true)?;
+pub(crate) async fn configure_folders(
+    company_id: i64,
+    dirs: Vec<PathBuf>,
+    recursive: bool,
+) -> Result<(), String> {
+    bound(company_id)?;
     tauri::async_runtime::spawn_blocking(move || {
         operations::folders(&mut queue::open()?, dirs, recursive)
     })
     .await
     .map_err(|e| e.to_string())?
     .map_err(|e| e.to_string())
+}
+#[tauri::command]
+pub(crate) async fn inspect_file(
+    name: Option<String>,
+    content: Option<String>,
+    sha: Option<String>,
+    member: Option<usize>,
+) -> Result<Value, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    check(false)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        rpc(|db| {
+            let raw = if let Some(data) = content {
+                anyhow::ensure!(
+                    data.len() <= (queue::LIMIT as usize).div_ceil(3) * 4,
+                    "Arquivo maior que 8 MiB."
+                );
+                Some(STANDARD.decode(data)?)
+            } else {
+                None
+            };
+            let selected = name.as_deref().zip(raw.as_deref());
+            let result = crate::inspection::inspect(db, selected, sha.as_deref(), member)?;
+            identity::guard("sync:view")?;
+            if sha.is_some() || result["xml"].is_string() {
+                anyhow::ensure!(
+                    crate::access::analytics(db)?,
+                    "A autorização da prévia expirou."
+                );
+            }
+            Ok(result)
+        })
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 #[tauri::command]
 pub(crate) fn list_files(

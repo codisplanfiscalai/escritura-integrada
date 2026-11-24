@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import DocumentPreview from '../components/DocumentPreview.vue'
-import BasePage from '../../../components/base/BasePage.vue'
 import BaseSectionCard from '../../../components/base/BaseSectionCard.vue'
 import { date, invoke, cnpj, snapshot } from '../agent'
 const props = defineProps<{ analysis: boolean }>(),
@@ -152,13 +151,7 @@ watch(
 watch(search, () => (page.value = 1))
 </script>
 <template>
-  <BasePage class="sync-module"
-    :title="
-      analysis ? 'Apuração documental local' : 'Relatórios de sincronização'
-    "
-    eyebrow="Sincronização"
-    icon="docs"
-  >
+  <section class="sync-module" :aria-label="analysis ? 'Apuração documental' : 'Relatórios de sincronização'">
     <div class="card sync-controls">
       <label
         >{{ analysis ? 'Competência do documento' : 'Mês de recebimento local'
@@ -298,5 +291,5 @@ watch(search, () => (page.value = 1))
         </tbody>
       </table></BaseSectionCard
     >
-  </BasePage>
+  </section>
 </template>

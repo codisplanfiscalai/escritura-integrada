@@ -4,6 +4,7 @@ import { invokeCommand } from "../../services/tauri";
 import BasePage from "../../components/base/BasePage.vue";
 import BaseSectionCard from "../../components/base/BaseSectionCard.vue";
 import AppModal from "../../components/AppModal.vue";
+import { useSessionStore } from "../../stores/session";
 import { appConfirm } from "../../services/dialog";
 
 type Integration = {
@@ -22,6 +23,16 @@ type Integration = {
   ultima_execucao_em?: string | null;
 };
 
+const props = defineProps<{ companyId: number }>();
+const session = useSessionStore();
+const unassigned = ref<{ id: number; nome: string }[]>([]);
+async function assign(item: { id: number; nome: string }) {
+  if (!(await appConfirm({ title: "Vincular integração anterior", message: `Vincular ${item.nome} e seu histórico a esta empresa?`, confirmText: "Vincular" }))) return;
+  try {
+    await invokeCommand("integration_save", { companyId: props.companyId, payload: { id: item.id, assign_legacy: true } });
+    await load();
+  } catch (err) { error.value = String(err); }
+}
 const items = ref<Integration[]>([]);
 const logs = ref<any[]>([]);
 const loading = ref(false);
@@ -64,8 +75,9 @@ async function load() {
   loading.value = true;
   error.value = "";
   try {
-    items.value = await invokeCommand<Integration[]>("integration_list");
-    logs.value = await invokeCommand<any[]>("integration_logs", { integrationId: null });
+    items.value = await invokeCommand<Integration[]>("integration_list", { companyId: props.companyId });
+    if (session.user?.master_user) unassigned.value = await invokeCommand("integration_list", { companyId: props.companyId, unassigned: true });
+    logs.value = await invokeCommand<any[]>("integration_logs", { companyId: props.companyId, integrationId: null });
   } catch (err) {
     error.value = err instanceof Error ? err.message : "Falha ao carregar integrações.";
   } finally {
@@ -76,7 +88,7 @@ async function load() {
 async function save() {
   error.value = "";
   try {
-    await invokeCommand("integration_save", { payload: form.value });
+    await invokeCommand("integration_save", { companyId: props.companyId, payload: form.value });
     modalOpen.value = false;
     await load();
   } catch (err) {
@@ -89,7 +101,7 @@ async function test(item: Integration) {
   testingId.value = item.id;
   error.value = "";
   try {
-    await invokeCommand("integration_test", { id: item.id });
+    await invokeCommand("integration_test", { companyId: props.companyId, id: item.id });
     await load();
   } catch (err) {
     error.value = err instanceof Error ? err.message : "Falha ao testar integração.";
@@ -101,7 +113,7 @@ async function test(item: Integration) {
 async function remove(item: Integration) {
   if (!item.id) return;
   if (!(await appConfirm({ title: "Excluir integração", message: `Excluir integração ${item.nome}?`, danger: true, confirmText: "Excluir" }))) return;
-  await invokeCommand("integration_delete", { id: item.id });
+  await invokeCommand("integration_delete", { companyId: props.companyId, id: item.id });
   await load();
 }
 
@@ -147,6 +159,11 @@ onMounted(load);
       </div>
     </BaseSectionCard>
 
+    <BaseSectionCard v-if="unassigned.length" title="Integrações anteriores com empresa pendente">
+      <ul class="summary-list"><li v-for="item in unassigned" :key="item.id">
+        {{ item.nome }} <button class="secondary" @click="assign(item)">Vincular a esta empresa</button>
+      </li></ul>
+    </BaseSectionCard>
     <BaseSectionCard title="Últimos logs de integração">
       <div v-if="!logs.length" class="empty-state"><strong>Nenhum log registrado.</strong><p>Use o botão testar para gerar o primeiro log.</p></div>
       <div v-else class="table-wrap">

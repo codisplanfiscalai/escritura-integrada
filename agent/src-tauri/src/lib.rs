@@ -7,6 +7,8 @@ compile_error!(
 mod access;
 #[path = "sync/documents.rs"]
 mod documents;
+#[path = "sync/inspection.rs"]
+mod inspection;
 #[path = "sync/identity.rs"]
 mod identity;
 #[path = "sync/instance.rs"]
@@ -135,6 +137,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            desktop::company_sync_context,
             desktop::local_settings,
             desktop::source_token,
             desktop::native_service,
@@ -148,6 +151,7 @@ pub fn run() {
             desktop::install_update,
             desktop::control,
             desktop::list_files,
+            desktop::inspect_file,
             desktop::configure_folders,
             desktop::frontend_ready,
             commands::app::app_bootstrap,
@@ -207,6 +211,7 @@ pub fn run() {
             commands::integrations::integration_test,
             commands::integrations::integration_logs,
             commands::runtime::internal_api_status,
+            commands::runtime::internal_api_reference,
             commands::runtime::internal_api_start,
             commands::runtime::internal_api_stop,
             commands::runtime::internal_api_restart,

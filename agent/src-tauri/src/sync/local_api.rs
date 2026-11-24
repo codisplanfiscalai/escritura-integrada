@@ -1,6 +1,6 @@
 //! Os dois pontos de entrada locais compartilham o supervisor e a fila do monitor.
 use crate::{access, instance, monitor, queue};
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use http_body_util::{BodyExt, Full};
 use hyper::{
@@ -34,6 +34,10 @@ pub fn settings(db: &Connection) -> Result<Value> {
     Ok(out)
 }
 pub fn save(db: &Connection, o: Options) -> Result<()> {
+    write_options(db, o)?;
+    instance::signal("sync.request")
+}
+fn write_options(db: &Connection, o: Options) -> Result<()> {
     ensure!(
         o.port >= 1024 && (3..=3600).contains(&o.interval),
         "Informe porta de 1024 a 65535 e intervalo de 3 a 3600 segundos"
@@ -52,7 +56,20 @@ pub fn save(db: &Connection, o: Options) -> Result<()> {
         "UPDATE sync_options SET api=?,webhook=?,port=?,interval=?,extensions=?",
         params![o.api, o.webhook, o.port, o.interval, ext],
     )?;
-    instance::signal("sync.request")
+    Ok(())
+}
+pub fn patch(db: &Connection, section: &str, values: &Value) -> Result<Value> {
+    let mut current = settings(db)?;
+    let keys: &[&str] = match section {
+        "sources" => &["api", "webhook", "port"],
+        "monitor" => &["interval", "extensions"],
+        _ => anyhow::bail!("Grupo de parâmetros desconhecido"),
+    };
+    for key in keys {
+        current[*key] = values.get(*key).context("Parâmetro ausente")?.clone();
+    }
+    write_options(db, serde_json::from_value(current)?)?;
+    settings(db)
 }
 pub fn credential(
     db: &Connection,

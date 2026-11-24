@@ -36,6 +36,23 @@ pub(crate) fn company_reader(conn: &Connection) -> Result<Option<i64>> {
     );
     Ok((!user.master_user).then_some(user.user_id))
 }
+#[cfg(any(feature = "desktop", feature = "mobile"))]
+pub(crate) fn check_company_access(
+    conn: &Connection,
+    id: i64,
+    write: bool,
+) -> Result<Option<i64>, String> {
+    if write {
+        guard("empresas:manage").map_err(|e| e.to_string())?;
+    }
+    let uid = company_reader(conn).map_err(|e| e.to_string())?;
+    if let Some(user) = uid {
+        if id > 0 && !conn.query_row("SELECT EXISTS(SELECT 1 FROM usuarios_empresas WHERE usuario_id=? AND empresa_id=?)",params![user,id],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())? {
+            return Err("Empresa fora do escopo do usuário.".into());
+        }
+    }
+    Ok(uid)
+}
 pub fn guard(permission: &str) -> Result<()> {
     let saved = slot()
         .lock()
@@ -64,6 +81,56 @@ pub fn guard(permission: &str) -> Result<()> {
     }
     Ok(())
 }
+/// Resolve o ID do cadastro local. O ID remoto do Escritura pertence a outro banco.
+pub fn settings_company(company_id: i64) -> Result<(String, String)> {
+    let (path, token) = slot()
+        .lock()
+        .map_err(|_| anyhow!("Sessão indisponível"))?
+        .clone()
+        .ok_or_else(|| anyhow!("Entre com seu usuário e senha."))?;
+    let conn = db::open_connection(&path).map_err(anyhow::Error::msg)?;
+    let user = auth::require_session_by_token(&conn, &token).map_err(anyhow::Error::msg)?;
+    for permission in ["empresas:view", "config:manage"] {
+        ensure!(
+            auth::has_permission(&conn, &user, permission).map_err(anyhow::Error::msg)?,
+            "Seu perfil não permite configurar a empresa."
+        );
+    }
+    ensure!(
+        auth::company_allowed(&conn, &user, company_id).map_err(anyhow::Error::msg)?,
+        "Empresa fora do escopo do usuário."
+    );
+    let (name, doc): (String, String) = conn
+        .query_row(
+            "SELECT nome, documento FROM empresas WHERE id=? AND ativo=1",
+            [company_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?
+        .ok_or_else(|| anyhow!("Selecione uma empresa ativa."))?;
+    let est = doc.replace(['.', '/', '-'], "");
+    ensure!(
+        est.len() == 14 && est.bytes().all(|b| b.is_ascii_digit()),
+        "Informe o CNPJ do estabelecimento no cadastro da empresa."
+    );
+    Ok((name, est))
+}
+
+pub fn bound_settings_company(company_id: i64) -> Result<()> {
+    let (_, est) = settings_company(company_id)?;
+    let db = crate::queue::open()?;
+    let allowed: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM binding WHERE id=1 AND est=?)",
+        [est],
+        |row| row.get(0),
+    )?;
+    ensure!(
+        allowed,
+        "A instalação precisa estar vinculada a este estabelecimento."
+    );
+    Ok(())
+}
+
 pub fn connect_company(est: &str, name: &str) -> Result<i64> {
     let state = SharedState::new();
     state.init().map_err(anyhow::Error::msg)?;

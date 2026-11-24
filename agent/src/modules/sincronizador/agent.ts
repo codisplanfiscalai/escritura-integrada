@@ -81,7 +81,7 @@ export function refresh(): Promise<void> {
       failure.value = ''
     })
     .catch((e) => {
-      if (rev === epoch) failure.value = String(e)
+      if (rev === epoch) { snapshot.value = null; failure.value = String(e) }
     })
     .finally(() => {
       inflight = null

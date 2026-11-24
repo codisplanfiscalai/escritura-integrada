@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import { useSessionStore } from "../stores/session";
+import { isInternalApiWebRuntime } from "../core/invoker/InternalApiCommandProvider";
+import { isMobileRemoteMode } from "../core/mobile/MobileConnection";
+import { isNativeMobileRuntime } from "../core/runtime/RuntimeProvider";
+import { desktopAgent } from "../modules/sincronizador/navigation";
+import CompanySettings from "../modules/sincronizador/components/CompanySettings.vue";
 import AppModal from "../components/AppModal.vue";
 import BasePage from "../components/base/BasePage.vue";
 import AppSwitch from "../components/AppSwitch.vue";
@@ -25,6 +32,17 @@ const error = ref("");
 const search = ref("");
 const onlyActive = ref(false);
 const modalOpen = ref(false);
+
+const route = useRoute();
+const router = useRouter();
+const session = useSessionStore();
+const canConfigure = computed(() => (desktopAgent() || isInternalApiWebRuntime() || (isNativeMobileRuntime() && isMobileRemoteMode())) && session.can("config:manage"));
+const section = computed(() => typeof route.query.configurar === "string" ? route.query.configurar : "");
+const selectedCompany = computed(() => Number(route.query.empresa));
+function configureCompany(id: number) {
+  closeModal();
+  return router.push({ path: "/empresas", query: { empresa: String(id), configurar: section.value || "conexao" } });
+}
 
 function onlyDigits(value: string) {
   return String(value || "").replace(/\D/g, "");
@@ -209,11 +227,13 @@ onMounted(load);
 </script>
 
 <template>
-  <BasePage title="Cadastro de empresa usuária" subtitle="Gestão de empresas, identificação fiscal, contato e endereço." icon="building">
+  <CompanySettings v-if="canConfigure && section && selectedCompany > 0" :company-id="selectedCompany" :section="section" />
+  <BasePage v-else title="Cadastro de empresa usuária" subtitle="Gestão de empresas, identificação fiscal, contato e endereço." icon="building">
     <template #actions>
       <button class="primary" @click="openNewModal">Novo cadastro</button>
     </template>
 
+    <p v-if="section && canConfigure" class="sync-notice">Selecione Configurar na empresa correspondente à instalação. Para uma empresa nova, salve primeiro os dados cadastrais.</p>
     <div v-if="error" class="alert error">{{ error }}</div>
 
     <div class="card grid page-gap">
@@ -262,6 +282,7 @@ onMounted(load);
               <td>
                 <div class="compact-actions actions">
                   <button class="secondary" @click="editRow(Number(row.id))">Editar</button>
+                  <button v-if="canConfigure && row.ativo" class="secondary" @click="configureCompany(Number(row.id))">Configurar</button>
                   <button class="danger" @click="removeRow(Number(row.id))">Excluir</button>
                 </div>
               </td>
@@ -389,6 +410,7 @@ onMounted(load);
           <button class="primary" :disabled="saving" @click="persist">
             {{ saving ? "Salvando..." : form.id ? "Atualizar empresa" : "Salvar empresa" }}
           </button>
+          <button v-if="canConfigure && form.id && form.ativo" class="secondary" @click="configureCompany(form.id)">Configuração do sincronizador</button>
           <button class="secondary" @click="resetForm">Limpar</button>
         </div>
       </div>

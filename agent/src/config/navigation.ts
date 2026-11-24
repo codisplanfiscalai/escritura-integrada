@@ -1,7 +1,7 @@
-import {syncMenu,visibleInAgent} from "../modules/sincronizador/navigation";
 import { isNativeMobileRuntime } from "../core/runtime/RuntimeProvider";
 import { appFeatures } from "./projectConfig";
 import { entityConfigs } from "./entities";
+import { useSessionStore } from "../stores/session";
 
 export type MenuSection = "dashboard" | "cadastro" | "sistema" | "ferramentas" | "documentacao";
 
@@ -9,6 +9,7 @@ export interface MenuItemConfig {
   title: string;
   route: string;
   permission?: string;
+  alternativePermission?: string;
   feature?: keyof typeof appFeatures;
   section: MenuSection;
   eyebrow?: string;
@@ -17,7 +18,6 @@ export interface MenuItemConfig {
 }
 
 export const menuItems: MenuItemConfig[] = [
-  ...syncMenu,
   { title: "Dashboard", route: "/", permission: "dashboard:view", section: "dashboard" },
 
   { title: "Empresas", route: "/empresas", permission: "empresas:view", section: "cadastro" },
@@ -32,17 +32,11 @@ export const menuItems: MenuItemConfig[] = [
   { title: "Usuários", route: "/usuarios", permission: "usuarios:view", section: "sistema" },
   { title: "Perfis de usuários", route: "/perfis", permission: "perfis:view", section: "sistema" },
   { title: "Logs", route: "/logs", permission: "config:view", feature: "logs", section: "sistema" },
-  { title: "Parâmetros", desktopOnly: true, route: "/sistema", permission: "config:view", feature: "systemSettings", section: "sistema" },
-  { title: "Banco de dados", route: "/sistema/banco", permission: "config:view", feature: "databaseSettings", section: "sistema" },
   { title: "Licenciamento", route: "/licenciamento", permission: "config:view", feature: "licensing", section: "sistema" },
-  { title: "Diagnósticos", desktopOnly: true, route: "/runtime", permission: "config:view", section: "sistema" },
+  { title: "Diagnósticos", desktopOnly: true, route: "/runtime", permission: "config:view", alternativePermission: "sync:view", section: "sistema" },
 
-  { title: "API Interna", desktopOnly: true, route: "/api-interna", permission: "config:view", feature: "internalApi", section: "sistema" },
-  { title: "Documentação Scalar", desktopOnly: true, route: "/documentacao/scalar", permission: "config:view", feature: "scalarDocs", section: "sistema" },
-  { title: "Webhooks", desktopOnly: true, route: "/webhooks", permission: "config:view", feature: "webhookService", section: "sistema" },
-  { title: "WebSocket", desktopOnly: true, route: "/websocket", permission: "config:view", feature: "websocketService", section: "sistema" },
-  { title: "Integrações", route: "/integracoes", permission: "config:view", feature: "integrations", section: "ferramentas" },
-  { title: "Sincronização", route: "/sincronizacao", permission: "config:view", feature: "sync", section: "ferramentas" },
+  { title: "Documentação da API", desktopOnly: true, route: "/documentacao/scalar", permission: "config:view", feature: "scalarDocs", section: "documentacao" },
+  { title: "Sincronização", route: "/sincronizacao", permission: "sync:view", feature: "sync", section: "ferramentas" },
   { title: "Ficha técnica", route: "/ficha-tecnica", permission: "config:view", feature: "technicalSheet", section: "ferramentas" },
 
   { title: "Sobre", route: "/sobre", feature: "about", section: "documentacao" },
@@ -55,7 +49,10 @@ export function isFeatureEnabled(feature?: keyof typeof appFeatures): boolean {
 
 export function visibleMenuItems(): MenuItemConfig[] {
   const nativeMobile = isNativeMobileRuntime();
-  return menuItems.filter((item) => visibleInAgent(item.route) && isFeatureEnabled(item.feature) && !(nativeMobile && item.desktopOnly));
+  const session = useSessionStore();
+  return menuItems.filter((item) => isFeatureEnabled(item.feature) && !(nativeMobile && item.desktopOnly))
+    .map(item => item.alternativePermission && session.can(item.alternativePermission)
+      ? { ...item, permission: item.alternativePermission } : item);
 }
 
 

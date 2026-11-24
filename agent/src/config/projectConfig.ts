@@ -28,7 +28,7 @@ export const projectConfig = {
     userGuide: true,
     logs: true,
     systemSettings: true,
-    genericEntities: true,
+    genericEntities: false,
     technicalSheet: true,
     sync: true,
     internalApi: true,

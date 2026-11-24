@@ -3,18 +3,19 @@ import { ref, watch } from 'vue'
 import BasePage from '../../../components/base/BasePage.vue'
 import BaseSectionCard from '../../../components/base/BaseSectionCard.vue'
 import FolderPicker from '../components/FolderPicker.vue'
-import { snapshot, invoke, refresh, date, pathLabel } from '../agent'
+import { snapshot, invoke, refresh, date, pathLabel, type Config } from '../agent'
 
+const props = defineProps<{ companyId: number; savedConfig: Config | null; recursiveSetting: boolean }>()
 const paths = ref<string[]>([]),
   recursive = ref(false),
   message = ref(''),
   busy = ref(false)
 watch(
   () =>
-    JSON.stringify([snapshot.value?.config?.dirs, snapshot.value?.recursive]),
+    JSON.stringify([props.savedConfig?.dirs, props.recursiveSetting]),
   () => {
-    paths.value = [...(snapshot.value?.config?.dirs || [])]
-    recursive.value = !!snapshot.value?.recursive
+    paths.value = [...(props.savedConfig?.dirs || [])]
+    recursive.value = props.recursiveSetting
   },
   { immediate: true },
 )
@@ -23,6 +24,7 @@ async function save() {
   message.value = ''
   try {
     await invoke('configure_folders', {
+      companyId: props.companyId,
       dirs: paths.value,
       recursive: recursive.value,
     })
@@ -37,9 +39,9 @@ async function save() {
 </script>
 <template>
   <BasePage class="sync-module" title="Pastas monitoradas" eyebrow="Sincronização" icon="docs">
-    <div v-if="!snapshot?.config" class="sync-notice">
+    <div v-if="!savedConfig" class="sync-notice">
       Configure a conexão com o Escritura para ativar o monitoramento.
-      <RouterLink to="/conexao">Configurar conexão</RouterLink>
+
     </div>
     <template v-else
       ><BaseSectionCard title="Pastas autorizadas"
@@ -71,7 +73,7 @@ async function save() {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="f in snapshot.folders" :key="f.path">
+              <tr v-for="f in snapshot?.folders || []" :key="f.path">
                 <td>{{ pathLabel(f.path) }}</td>
                 <td>{{ date(f.checked) }}</td>
                 <td>{{ f.checked ? f.count : '—' }}</td>

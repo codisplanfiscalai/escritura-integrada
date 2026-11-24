@@ -15,6 +15,8 @@ import BasePage from "../components/base/BasePage.vue";
 import BaseSectionCard from "../components/base/BaseSectionCard.vue";
 import AppSwitch from "../components/AppSwitch.vue";
 
+const props = defineProps<{ companyId: number }>();
+
 type ServiceKey = "internal_api" | "local_web" | "auxiliary" | "bridge_core";
 
 type PortInfo = {
@@ -196,7 +198,7 @@ async function load() {
     workspaceTabsEnabled.value = readWorkspaceTabsPreference();
     info.value = await getSystemInfo();
     form.dataDir = String(info.value.data_dir || "");
-    const runtime = await loadRuntimeSettings();
+    const runtime = await loadRuntimeSettings(props.companyId);
     applyRuntime(runtime.settings);
     ports.value = runtime.ports || [];
     warnings.value = runtime.warnings || [];
@@ -224,7 +226,7 @@ async function persistRuntime() {
   try {
     persistWorkspaceTabsPreference();
     normalizeBeforeSave();
-    const saved = await saveRuntimeSettings({ ...runtimeForm });
+    const saved = await saveRuntimeSettings({ ...runtimeForm }, props.companyId);
     applyRuntime(saved.settings); ports.value = saved.ports || []; warnings.value = saved.warnings || []; envPath.value = saved.env_path || envPath.value;
     if (runtimeForm.start_with_windows) await setStartupWithWindows(true);
     message.value = "Configurações salvas. Serviços ativos serão preservados ou reiniciados de forma controlada quando aplicável.";
@@ -334,7 +336,7 @@ onMounted(load);
         <label class="field"><span>URL Scalar</span><input v-model="runtimeForm.internal_api_docs_url" type="text" /></label>
         <label class="field"><span>Path docs</span><input v-model="runtimeForm.internal_api_docs_path" type="text" @change="refreshInternalApiUrls" /></label>
         <label class="field"><span>Header do token</span><input v-model="runtimeForm.internal_api_token_header" type="text" /></label>
-        <label class="field"><span>Token API</span><input v-model="runtimeForm.internal_api_token" type="text" placeholder="definido por ambiente/operador" /></label>
+        <label class="field"><span>Token API</span><input v-model="runtimeForm.internal_api_token" type="password" autocomplete="off" placeholder="definido por ambiente/operador" /></label>
         <label class="field"><span>Timeout ms</span><input v-model.number="runtimeForm.internal_api_timeout_ms" type="number" min="1000" /></label>
       </div>
       <div class="switch-grid">

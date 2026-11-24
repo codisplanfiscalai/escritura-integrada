@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
+import MonitorDiagnostics from "../modules/sincronizador/pages/DiagnosticsPage.vue";
+import { desktopAgent } from "../modules/sincronizador/navigation";
 import BasePage from "../components/base/BasePage.vue";
+import { useSessionStore } from "../stores/session";
 import { collectRuntimeDiagnostics, type RuntimeDiagnosticItem } from "../core/diagnostics/RuntimeDiagnostics";
 
 const loading = ref(true);
+const session = useSessionStore();
 const items = ref<RuntimeDiagnosticItem[]>([]);
 
 async function loadDiagnostics() {
@@ -19,11 +23,12 @@ onMounted(loadDiagnostics);
 </script>
 
 <template>
-  <BasePage title="Diagnóstico do Runtime" subtitle="Validação do mesmo projeto em Web, PWA e Tauri.">
+  <BasePage title="Diagnósticos">
     <template #actions>
       <button class="btn primary" type="button" @click="loadDiagnostics">Atualizar</button>
     </template>
 
+    <MonitorDiagnostics v-if="desktopAgent() && session.can('sync:view')" />
     <div class="diagnostics-grid">
       <article v-for="item in items" :key="item.key" class="diagnostic-card" :class="{ ok: item.ok, fail: !item.ok }">
         <span class="diagnostic-label">{{ item.label }}</span>

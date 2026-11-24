@@ -2,7 +2,8 @@
 import { computed, onMounted, ref } from "vue";
 import BasePage from "../../components/base/BasePage.vue";
 import BaseSectionCard from "../../components/base/BaseSectionCard.vue";
-import { getInternalApiStatus, startInternalApi } from "../../services/crud";
+import { invokeCommand } from "../../services/tauri";
+import { getInternalApiStatus } from "../../services/crud";
 
 const loading = ref(false);
 const error = ref("");
@@ -88,8 +89,7 @@ function normalizeClientUrl(url: string): string {
 
 function withScalarParams(rawUrl: string): string {
   const url = new URL(rawUrl, window.location.href);
-  const token = String(settings.value.internal_api_token || "").trim();
-  if (tokenRequired.value && token) url.searchParams.set("token", token);
+  url.searchParams.delete("token");
   url.searchParams.set("embed", "1");
   url.searchParams.set("theme", "light");
   return url.toString();
@@ -111,23 +111,23 @@ const tokenConfigured = computed(() => Boolean(status.value.token_configured || 
 const scalarInternalUrl = computed(() => {
   return withScalarParams(docsUrl.value);
 });
-const tokenInfo = computed(() => tokenRequired.value ? (tokenConfigured.value ? "Token obrigatório aplicado ao carregamento interno" : "Token obrigatório não configurado") : "Token desativado para ambiente local controlado");
+const tokenInfo = computed(() => tokenRequired.value ? (tokenConfigured.value ? "Autenticação da API habilitada" : "Token pendente no cadastro da empresa") : "Acesso local");
+const embedded = ref<string>();
+
 
 async function load() {
   loading.value = true;
   error.value = "";
-  try { status.value = await getInternalApiStatus(); } catch (err) { error.value = err instanceof Error ? err.message : "Falha ao carregar status da API interna."; }
-  finally { loading.value = false; }
-}
-async function startApi() {
-  loading.value = true;
-  message.value = "";
-  error.value = "";
   try {
-    await startInternalApi(settings.value.internal_api_host, settings.value.internal_api_port);
-    message.value = "API iniciada. A documentação Scalar será carregada dentro da aplicação.";
-    await load(); reloadDocs();
-  } catch (err) { error.value = err instanceof Error ? err.message : "Falha ao iniciar API interna."; }
+    embedded.value = undefined;
+    status.value = await getInternalApiStatus();
+    if (isTauriRuntime() && tokenRequired.value && !settings.value.internal_api_docs_public_local) {
+      const spec = await invokeCommand<Record<string,unknown>>("internal_api_reference");
+      spec.servers = [{ url: baseUrl.value }];
+      const content = JSON.stringify(spec).replace(/</g, "\\u003c");
+      embedded.value = `<!doctype html><meta charset="utf-8"><div id="app"></div><script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference"><\/script><script>Scalar.createApiReference('#app',{content:${content}})<\/script>`;
+    }
+  } catch (err) { error.value = err instanceof Error ? err.message : "Falha ao carregar status da API interna."; }
   finally { loading.value = false; }
 }
 function reloadDocs() { frameKey.value += 1; }
@@ -152,10 +152,10 @@ onMounted(load);
       <div v-if="!running" class="scalar-empty light-only-panel">
         <h2>API interna parada</h2>
         <p>A documentação Scalar depende da API local. Inicie a API para abrir a documentação dentro da aplicação.</p>
-        <button class="primary" :disabled="loading" @click="startApi">Iniciar API</button>
+        <RouterLink class="secondary" to="/empresas?configurar=api">Abrir configuração da empresa</RouterLink>
       </div>
       <div v-else class="scalar-dedicated-shell light-only-panel">
-        <iframe :key="frameKey" class="scalar-frame dedicated" :src="scalarInternalUrl" title="Documentação Scalar da API interna"></iframe>
+        <iframe :key="frameKey" class="scalar-frame dedicated" :srcdoc="embedded" :src="embedded ? undefined : scalarInternalUrl" title="Documentação Scalar da API interna"></iframe>
       </div>
     </BaseSectionCard>
   </BasePage>

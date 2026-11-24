@@ -229,11 +229,11 @@ fn owned_xml(raw: &[u8], est: &str) -> Option<Document> {
                 ) && t.decode().ok()?.trim() == est
                 {
                     own = true;
-                    doc.issuer = if parent == "emit" || parent == "prest" {
-                        est.to_owned()
+                    if parent == "emit" || parent == "prest" {
+                        doc.issuer = est.to_owned();
                     } else {
-                        String::new()
-                    };
+                        doc.recipients.push(est.to_owned());
+                    }
                 }
             }
             Event::DocType(_) => return None,
@@ -247,6 +247,21 @@ fn owned_xml(raw: &[u8], est: &str) -> Option<Document> {
         None
     }
 }
+pub(crate) fn readable_xml(db: &Connection, raw: &[u8], est: &str) -> Result<bool> {
+    let Some(doc) = parse(raw).or_else(|| owned_xml(raw, est)) else {
+        return Ok(false);
+    };
+    if doc.event {
+        return Ok(doc.key.get(6..20) == Some(est)
+            || db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM local_numbers WHERE doc=? AND event=0)",
+                [doc.key],
+                |row| row.get::<_, bool>(0),
+            )?);
+    }
+    Ok(doc.issuer == est || doc.recipients.iter().any(|id| id == est))
+}
+
 pub fn archive(db: &Connection, sha: &str, raw: &[u8]) -> Result<()> {
     let est: String = db.query_row("SELECT est FROM binding WHERE id=1", [], |r| r.get(0))?;
     if let Some(d) = parse(raw).or_else(|| owned_xml(raw, &est)) {

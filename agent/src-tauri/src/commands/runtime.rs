@@ -9,11 +9,22 @@ use crate::{
 };
 
 #[tauri::command]
-pub fn internal_api_status(state: State<'_, SharedState>) -> Result<Value, String> {
+pub fn internal_api_status(
+    state: State<'_, SharedState>,
+    company_id: Option<i64>,
+) -> Result<Value, String> {
     let status = server::status()?;
     let web_status = web_server::status().ok();
     let settings_payload = runtime_config::load_settings(state.inner())?;
-    let settings = settings_payload.settings;
+    let mut settings = settings_payload.settings;
+    let token_configured = !settings.internal_api_token.is_empty();
+    if let Some(id) = company_id {
+        crate::identity::bound_settings_company(id).map_err(|e| e.to_string())?;
+    } else {
+        settings.internal_api_token.clear();
+        settings.webhook_token.clear();
+        settings.websocket_token.clear();
+    }
     let docs_url = status
         .docs_url
         .clone()
@@ -26,7 +37,7 @@ pub fn internal_api_status(state: State<'_, SharedState>) -> Result<Value, Strin
         "docs_url": docs_url,
         "started_at": status.started_at.clone(),
         "token_required": settings.internal_api_require_token,
-        "token_configured": !settings.internal_api_token.trim().is_empty(),
+        "token_configured": token_configured,
         "auto_start": settings.internal_api_auto_start,
         "docs_public_local": settings.internal_api_docs_public_local,
         "docs_enabled": settings.internal_api_docs_enabled,
@@ -39,6 +50,20 @@ pub fn internal_api_status(state: State<'_, SharedState>) -> Result<Value, Strin
         "web_server": web_status,
         "recent_logs": recent_internal_api_logs(state.inner()).unwrap_or_default(),
     }))
+}
+
+#[tauri::command]
+pub fn internal_api_reference(state: State<'_, SharedState>) -> Result<Value, String> {
+    crate::identity::guard("config:view").map_err(|err| err.to_string())?;
+    let settings = runtime_config::load_settings(state.inner())?.settings;
+    if !settings.internal_api_docs_enabled {
+        return Err("Documentação desativada na configuração da empresa.".into());
+    }
+    Ok(crate::internal_api::docs::openapi_json(
+        &settings.internal_api_token_header,
+        settings.internal_api_require_token,
+        &settings.internal_api_docs_path,
+    ))
 }
 
 #[tauri::command]
@@ -81,7 +106,11 @@ pub fn internal_api_restart(
 }
 
 #[tauri::command]
-pub fn runtime_settings_load(state: State<'_, SharedState>) -> Result<Value, String> {
+pub fn runtime_settings_load(
+    state: State<'_, SharedState>,
+    company_id: i64,
+) -> Result<Value, String> {
+    crate::identity::bound_settings_company(company_id).map_err(|err| err.to_string())?;
     serde_json::to_value(runtime_config::load_settings(state.inner())?)
         .map_err(|err| err.to_string())
 }
@@ -90,8 +119,9 @@ pub fn runtime_settings_load(state: State<'_, SharedState>) -> Result<Value, Str
 pub fn runtime_settings_save(
     state: State<'_, SharedState>,
     settings: RuntimeSettings,
+    company_id: i64,
 ) -> Result<Value, String> {
-    crate::identity::guard("config:manage").map_err(|err| err.to_string())?;
+    crate::identity::bound_settings_company(company_id).map_err(|err| err.to_string())?;
     let api_was_running = server::status()?.running;
     let web_was_running = web_server::status()?.running;
     let webhook_was_running = crate::native_webhook::server::status()

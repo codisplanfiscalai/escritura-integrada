@@ -3,7 +3,7 @@ use rusqlite::{params, Connection};
 const BASE: &str = include_str!("../../../../tests/fixtures/nfe_ficticia.xml");
 #[test]
 fn protected_setup_document_math_and_out_of_order_event() {
-    let mut db = Connection::open_in_memory().unwrap();
+    let db = Connection::open_in_memory().unwrap();
     db.execute_batch("PRAGMA foreign_keys=ON;CREATE TABLE binding(id INTEGER PRIMARY KEY,est TEXT); INSERT INTO binding VALUES(1,'12345678000195');CREATE TABLE queue(sha TEXT PRIMARY KEY,name TEXT,raw BLOB,receipt TEXT,next INTEGER DEFAULT 0,delivered INTEGER,error TEXT);").unwrap();
     db.execute_batch(monitor::SCHEMA).unwrap();
     db.execute_batch(access::SCHEMA).unwrap();
@@ -43,6 +43,19 @@ fn protected_setup_document_math_and_out_of_order_event() {
     let admin = login("escritorio", pass);
     crate::identity::attached(&path, &admin.session_token.unwrap());
     crate::identity::guard("config:manage").unwrap();
+    let cid: i64 = core
+        .query_row(
+            "SELECT id FROM empresas WHERE documento='12345678000195'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        crate::identity::settings_company(cid).unwrap().1,
+        "12345678000195"
+    );
+    assert!(crate::identity::settings_company(i64::MAX).is_err());
+
     assert!(core
         .query_row(
             "SELECT senha_hash LIKE '$argon2%' FROM usuarios WHERE login='escritorio'",
@@ -61,6 +74,7 @@ fn protected_setup_document_math_and_out_of_order_event() {
     crate::identity::attached(&path, &viewer.session_token.unwrap());
     crate::identity::guard("sync:view").unwrap();
     assert!(crate::identity::guard("config:manage").is_err());
+    assert!(crate::identity::settings_company(cid).is_err());
     core.execute(
         "UPDATE empresas SET ativo=0 WHERE documento='12345678000195'",
         [],

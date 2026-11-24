@@ -1,5 +1,4 @@
 import {syncRoutes} from "../modules/sincronizador/routes";
-import {visibleInAgent} from "../modules/sincronizador/navigation";
 import { createRouter, createWebHashHistory, RouteRecordRaw } from "vue-router";
 import AppLayout from "../layouts/AppLayout.vue";
 import DashboardPage from "../pages/DashboardPage.vue";
@@ -10,19 +9,13 @@ import PerfilPage from "../pages/PerfilPage.vue";
 import LoginPage from "../pages/LoginPage.vue";
 import FirstAccessPage from "../pages/FirstAccessPage.vue";
 import MobileStartPage from "../pages/MobileStartPage.vue";
-import SystemPage from "../pages/SystemPage.vue";
 import LicensingPage from "../pages/LicensingPage.vue";
 import AboutPage from "../pages/AboutPage.vue";
 import AppLogsPage from "../pages/AppLogsPage.vue";
 import UserGuidePage from "../pages/UserGuidePage.vue";
 import TechnicalSheetPage from "../pages/optional/TechnicalSheetPage.vue";
 import SyncPage from "../pages/optional/SyncPage.vue";
-import InternalApiPage from "../pages/optional/InternalApiPage.vue";
 import ScalarDocsPage from "../pages/optional/ScalarDocsPage.vue";
-import WebhookServicePage from "../pages/optional/WebhookServicePage.vue";
-import WebSocketServicePage from "../pages/optional/WebSocketServicePage.vue";
-import DatabasePage from "../pages/optional/DatabasePage.vue";
-import IntegrationPage from "../pages/optional/IntegrationPage.vue";
 import PrintPreviewPage from "../pages/PrintPreviewPage.vue";
 import RuntimeDiagnosticsPage from "../pages/RuntimeDiagnosticsPage.vue";
 import { entityConfigs } from "../config/entities";
@@ -64,20 +57,14 @@ const routes: RouteRecordRaw[] = [
       { path: "perfis", component: PerfilPage, meta: { permission: "perfis:view" } },
       ...genericEntityRoutes,
       ...syncRoutes,
-      { path: "sistema", component: SystemPage, meta: { permission: "config:view", feature: "systemSettings", desktopOnly: true } },
-      { path: "sistema/banco", component: DatabasePage, meta: { permission: "config:view", feature: "databaseSettings" } },
       { path: "licenciamento", component: LicensingPage, meta: { permission: "config:view", feature: "licensing" } },
       { path: "sobre", component: AboutPage, meta: { feature: "about" } },
       { path: "logs", component: AppLogsPage, meta: { permission: "config:view", feature: "logs" } },
-      { path: "runtime", component: RuntimeDiagnosticsPage, meta: { permission: "config:view", desktopOnly: true } },
+      { path: "runtime", component: RuntimeDiagnosticsPage, meta: { permission: "config:view", alternativePermission: "sync:view", desktopOnly: true } },
       { path: "documentacao/guia", component: UserGuidePage, meta: { feature: "userGuide" } },
       { path: "ficha-tecnica", component: TechnicalSheetPage, meta: { permission: "config:view", feature: "technicalSheet" } },
-      { path: "sincronizacao", component: SyncPage, meta: { permission: "config:view", feature: "sync" } },
-      { path: "api-interna", component: InternalApiPage, meta: { permission: "config:view", feature: "internalApi", desktopOnly: true } },
+      { path: "sincronizacao", component: SyncPage, meta: { permission: "sync:view", feature: "sync" } },
       { path: "documentacao/scalar", component: ScalarDocsPage, meta: { permission: "config:view", feature: "scalarDocs", desktopOnly: true } },
-      { path: "webhooks", component: WebhookServicePage, meta: { permission: "config:view", feature: "webhookService", desktopOnly: true } },
-      { path: "websocket", component: WebSocketServicePage, meta: { permission: "config:view", feature: "websocketService", desktopOnly: true } },
-      { path: "integracoes", component: IntegrationPage, meta: { permission: "config:view", feature: "integrations" } },
     ]
   }
 ];
@@ -180,7 +167,6 @@ router.beforeEach(async (to) => {
     return "/";
   }
 
-  if (to.meta.agent && !visibleInAgent(to.path)) return "/";
   const requiredFeature = to.meta?.feature as keyof typeof appFeatures | undefined;
   if (!isFeatureEnabled(requiredFeature)) {
     logAppWarning("router", "Rota bloqueada porque o módulo está desativado.", { to: to.fullPath, feature: requiredFeature });
@@ -188,7 +174,8 @@ router.beforeEach(async (to) => {
   }
 
   const requiredPermission = to.meta?.permission as string | undefined;
-  if (requiredPermission && !session.can(requiredPermission)) {
+  const alternativePermission = to.meta?.alternativePermission as string | undefined;
+  if (requiredPermission && !session.can(requiredPermission) && !(alternativePermission && session.can(alternativePermission))) {
     logAppWarning("router", "Navegação bloqueada por permissão insuficiente.", {
       to: to.fullPath,
       permission: requiredPermission,

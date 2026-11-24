@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onDeactivated, ref, watch } from 'vue'
 import BasePage from '../../../components/base/BasePage.vue'
 import BaseSectionCard from '../../../components/base/BaseSectionCard.vue'
 import { invoke } from '../agent'
-const props = defineProps<{ sources: boolean }>()
+const props = defineProps<{ sources: boolean; companyId: number }>()
 type Source = { id: number; name: string; channel: string; active: boolean }
 type Options = {
   api: boolean
@@ -36,15 +36,16 @@ async function task(f: () => Promise<void>) {
   }
 }
 async function load() {
-  config.value = await invoke<Options>('local_settings')
+  config.value = await invoke<Options>('local_settings', { companyId: props.companyId })
   if (!props.sources) {
     ;[session.value, service.value] = await Promise.all([
-      invoke<boolean>('session_startup'),
-      invoke<boolean>('native_service'),
+      invoke<boolean>('session_startup', { companyId: props.companyId }),
+      invoke<boolean>('native_service', { companyId: props.companyId }),
     ])
   }
 }
 onMounted(() => task(load))
+onDeactivated(() => { secret.value = ""; confirm.value = "" })
 watch(
   () => props.sources,
   () => {
@@ -55,15 +56,15 @@ watch(
 )
 function save() {
   return task(async () => {
-    config.value = await invoke('local_settings', { options: config.value })
+    config.value = await invoke('local_settings', { companyId: props.companyId, section: props.sources ? "sources" : "monitor", options: config.value })
     msg.value = 'Parâmetros salvos.'
   })
 }
 function startup(which: string, enable: boolean) {
   return task(async () => {
     if (which === 'service')
-      service.value = await invoke('native_service', { enable })
-    else session.value = await invoke('session_startup', { enable })
+      service.value = await invoke('native_service', { companyId: props.companyId, enable })
+    else session.value = await invoke('session_startup', { companyId: props.companyId, enable })
     msg.value = 'Inicialização atualizada.'
   })
 }
@@ -71,6 +72,7 @@ function issue(action: string, id: number | null = null) {
   return task(async () => {
     secret.value = ''
     const result = await invoke<{ token?: string }>('source_token', {
+      companyId: props.companyId,
       action,
       id,
       name: name.value,

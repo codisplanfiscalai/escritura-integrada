@@ -23,7 +23,9 @@ pub fn directory() -> Result<PathBuf> {
     Ok(root)
 }
 pub fn open() -> Result<Connection> {
-    let db = Connection::open(directory()?.join("fila.db"))?;
+    initialize(Connection::open(directory()?.join("fila.db"))?)
+}
+pub(crate) fn initialize(db: Connection) -> Result<Connection> {
     db.busy_timeout(Duration::from_secs(10))?;
     db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
       CREATE TABLE IF NOT EXISTS binding(id INTEGER PRIMARY KEY CHECK(id=1),url TEXT,company INTEGER,est TEXT,token TEXT,dirs TEXT,env TEXT);
@@ -95,6 +97,13 @@ fn resolve(http: &Client, c: &Config) -> Result<Binding> {
     );
     Ok(result)
 }
+fn check_establishment(expected: &str, verified: &str) -> Result<()> {
+    ensure!(
+        expected.is_empty() || expected == verified,
+        "O CNPJ autorizado pelo token difere do estabelecimento selecionado."
+    );
+    Ok(())
+}
 pub fn verify(db: &Connection, c: &mut Config) -> Result<Binding> {
     let url = Url::parse(&c.url)?;
     ensure!(
@@ -109,6 +118,7 @@ pub fn verify(db: &Connection, c: &mut Config) -> Result<Binding> {
     c.url = endpoint(url.as_str());
     let old = load(db)?;
     if let Some(old) = &old {
+        check_establishment(&c.est, &old.est)?;
         ensure!(
             endpoint(&old.url) == c.url,
             "O endereço deve corresponder à instalação que possui esta fila"
@@ -122,6 +132,7 @@ pub fn verify(db: &Connection, c: &mut Config) -> Result<Binding> {
         "Informe o token emitido no cadastro da empresa"
     );
     let result = resolve(&client()?, c)?;
+    check_establishment(&c.est, &result.establishment)?;
     if let Some(old) = old {
         ensure!(
             old.company == result.company_id && old.est == result.establishment,
@@ -149,7 +160,10 @@ fn policy(db: &Connection, b: &Binding) -> Result<()> {
     }
     Ok(())
 }
-pub fn configure(db: &mut Connection, mut c: Config) -> Result<()> {
+pub fn configure(db: &mut Connection, c: Config) -> Result<()> {
+    configure_for(db, c, None)
+}
+pub fn configure_for(db: &mut Connection, mut c: Config, local_company: Option<i64>) -> Result<()> {
     c.dirs = validate_dirs(&c.dirs)?;
     let b = verify(db, &mut c)?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -168,7 +182,12 @@ pub fn configure(db: &mut Connection, mut c: Config) -> Result<()> {
         "UPDATE runtime SET net='',net_until=0,contact=? WHERE net!='limite'",
         [now()],
     )?;
-    crate::identity::connect_company(&b.establishment, &b.company_name)?;
+    if let Some(id) = local_company {
+        let (_, current) = crate::identity::settings_company(id)?;
+        check_establishment(&current, &b.establishment)?;
+    } else {
+        crate::identity::connect_company(&b.establishment, &b.company_name)?;
+    }
     tx.commit()?;
     Ok(())
 }
@@ -463,6 +482,18 @@ fn refresh_receipt(db: &Connection, http: &Client, c: &Config) -> Result<()> {
         _ => now() + 30,
     };
     let tx = db.unchecked_transaction()?;
+    // O recibo descreve cada membro mesmo depois de liberar os bytes de transporte.
+    tx.execute("DELETE FROM receipt_members WHERE parent=?", [&sha])?;
+    for file in files {
+        if let (Some(position), Some(name), Some(hash)) = (
+            file["position"].as_u64(),
+            file["filename"].as_str(),
+            file["sha"].as_str(),
+        ) {
+            tx.execute("INSERT INTO receipt_members(parent,position,name,sha,layout,state) VALUES(?,?,?,?,?,?)",
+                params![sha, position, name, hash, file["layout"].as_str().unwrap_or(""), file["state"].as_str().unwrap_or("")])?;
+        }
+    }
     if crate::access::analytics(&tx)? {
         for f in files {
             if !matches!(f["state"].as_str(), Some("disponivel" | "evento"))
@@ -579,6 +610,12 @@ mod tests {
         net::TcpListener,
         thread,
     };
+    #[test]
+    fn expected_establishment_comes_from_company_registration() {
+        assert!(check_establishment("11222333000181", "11222333000262").is_err());
+        assert!(check_establishment("11222333000181", "11222333000181").is_ok());
+        assert!(check_establishment("", "11222333000181").is_ok());
+    }
     #[test]
     fn available_xml_wakes_its_pending_event() {
         let db = Connection::open_in_memory().unwrap();

@@ -8,9 +8,8 @@ import {
   onBeforeUnmount,
 } from 'vue'
 import { useRoute } from 'vue-router'
-import BasePage from '../../../components/base/BasePage.vue'
 import BaseDataGrid from '../../../components/base/BaseDataGrid.vue'
-import DocumentPreview from '../components/DocumentPreview.vue'
+import FileInspection from '../components/FileInspection.vue'
 import AppModal from '../../../components/AppModal.vue'
 import {
   snapshot,
@@ -29,31 +28,6 @@ const filter = ref('all'),
   items = ref<Entry[]>([]),
   selected = ref<Entry | null>(null),
   error = ref('')
-const xml = ref(''),
-  xmlError = ref('')
-watch(
-  () => [selected.value?.id, snapshot.value?.local_analytics],
-  () => {
-    xml.value = ''
-    xmlError.value = ''
-  },
-)
-async function viewDocument() {
-  const id = selected.value?.id
-  if (!id) return
-  try {
-    const item = await invoke<{ xml: string }>('local_report', {
-      period: '',
-      analysis: true,
-      document: id,
-    })
-    if (selected.value?.id === id && snapshot.value?.local_analytics)
-      xml.value = item.xml
-  } catch {
-    xmlError.value =
-      'Visualização indisponível para este arquivo ou estabelecimento.'
-  }
-}
 let generation = 0,
   delay: number | undefined,
   active = true
@@ -67,7 +41,7 @@ const rows = computed(() =>
   items.value.map((f) => ({
     id: f.id,
     name: f.name,
-    kind: f.kind || 'XML',
+    kind: f.kind || 'Sem identificação',
     state: stateLabel(f),
     when: date(f.delivered),
   })),
@@ -101,7 +75,7 @@ const route = useRoute()
 watch(
   () => [route.path, route.query.situacao],
   () => {
-    if (route.path !== '/fila') return
+    if (route.path !== '/sincronizacao') return
     const value = route.query.situacao
     filter.value =
       typeof value === 'string' &&
@@ -141,7 +115,7 @@ async function act() {
 }
 </script>
 <template>
-  <BasePage class="sync-module" title="Fila e histórico" eyebrow="Sincronização" icon="sync"
+  <section class="sync-module" aria-label="Arquivos e histórico"
     ><div class="card sync-controls">
       <label
         >Pesquisar<input
@@ -227,13 +201,7 @@ async function act() {
             {{ selected.detail || selected.error }}
           </dd>
         </dl>
-        <template v-if="snapshot?.local_analytics"
-          ><button class="secondary" @click="viewDocument">
-            Visualizar documento
-          </button>
-          <p v-if="xmlError">{{ xmlError }}</p>
-          <DocumentPreview v-if="xml" :xml="xml"
-        /></template>
+        <FileInspection v-if="selected" :sha="selected.id" />
         <button v-if="user?.admin" class="primary" @click="act">
           {{
             selected.receipt
@@ -242,6 +210,6 @@ async function act() {
           }}
         </button></template
       ></AppModal
-    ></BasePage
+    ></section
   >
 </template>

@@ -219,6 +219,10 @@ pub fn company_list(
     let mut sql = format!("{} WHERE 1=1", company_select_sql());
     let mut values: Vec<rusqlite::types::Value> = Vec::new();
 
+    if let Some(uid) = crate::identity::company_reader(&conn).map_err(|err| err.to_string())? {
+        sql.push_str(" AND id IN (SELECT empresa_id FROM usuarios_empresas WHERE usuario_id=?)");
+        values.push(rusqlite::types::Value::Integer(uid));
+    }
     if !search.is_empty() {
         sql.push_str(
             " AND (nome LIKE ? OR nome_fantasia LIKE ? OR documento LIKE ? OR cidade LIKE ?)",
@@ -259,6 +263,7 @@ pub fn company_list(
 pub fn company_get(state: State<'_, SharedState>, id: i64) -> Result<Map<String, Value>, String> {
     let db_path = state.db_path()?;
     let conn = open_connection(&db_path)?;
+    crate::identity::check_company_access(&conn, id, false)?;
     let sql = format!("{} WHERE id = ?1", company_select_sql());
 
     conn.query_row(&sql, [id], row_to_json_map)
@@ -275,6 +280,7 @@ pub fn company_save(
     let db_path = state.db_path()?;
     let conn = open_connection(&db_path)?;
     let id = get_id(&payload);
+    let owner = crate::identity::check_company_access(&conn, id.unwrap_or(0), true)?;
     let now = Utc::now().to_rfc3339();
 
     let nome = get_string(&payload, "nome")
@@ -332,6 +338,13 @@ pub fn company_save(
     let observacoes = get_string(&payload, "observacoes");
     let ativo = get_bool(&payload, "ativo", true);
 
+    if let Some(id) = id {
+        crate::storage_contract::legacy_accounts::protect_binding(&conn, id, Some(&documento))
+            .map_err(|err| err.to_string())?;
+    }
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|err| err.to_string())?;
     let record_id = if let Some(existing_id) = id {
         conn.execute(
             "UPDATE empresas
@@ -423,6 +436,11 @@ pub fn company_save(
         .map_err(|err| format!("Falha ao reler empresa salva: {err}"))?
         .ok_or_else(|| "Empresa salva não encontrada.".to_string())?;
 
+    if id.is_none() {
+        if let Some(uid) = owner {
+            conn.execute("INSERT OR IGNORE INTO usuarios_empresas(usuario_id,empresa_id,created_at) VALUES(?,?,CURRENT_TIMESTAMP)",params![uid,record_id]).map_err(|err|err.to_string())?;
+        }
+    }
     let payload_value = Value::Object(saved.clone());
     write_audit(
         &conn,
@@ -439,6 +457,7 @@ pub fn company_save(
         &payload_value,
     )?;
 
+    tx.commit().map_err(|err| err.to_string())?;
     Ok(saved)
 }
 
@@ -447,6 +466,9 @@ pub fn company_delete(state: State<'_, SharedState>, id: i64) -> Result<bool, St
     let db_path = state.db_path()?;
     let conn = open_connection(&db_path)?;
 
+    crate::identity::check_company_access(&conn, id, true)?;
+    crate::storage_contract::legacy_accounts::protect_binding(&conn, id, None)
+        .map_err(|e| e.to_string())?;
     let affected = conn
         .execute("DELETE FROM empresas WHERE id = ?1", [id])
         .map_err(|err| format!("Falha ao excluir empresa: {err}"))?;

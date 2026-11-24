@@ -14,6 +14,7 @@ import {
   type RuntimeSettings,
 } from "../../services/crud";
 
+const props = defineProps<{ companyId: number }>();
 const loading = ref(false);
 const message = ref("");
 const error = ref("");
@@ -132,7 +133,7 @@ async function load() {
   loading.value = true;
   error.value = "";
   try {
-    applyStatus(await getInternalApiStatus());
+    applyStatus(await getInternalApiStatus(props.companyId));
   } catch (err) {
     error.value = err instanceof Error ? err.message : "Falha ao consultar API interna.";
   } finally {
@@ -146,7 +147,7 @@ async function saveSettings() {
   error.value = "";
   try {
     syncDerivedUrls();
-    const saved = await saveRuntimeSettings({ ...form });
+    const saved = await saveRuntimeSettings({ ...form }, props.companyId);
     if (saved.settings) Object.assign(form, saved.settings);
     message.value = saved.restarted
       ? "Configuração salva e API reiniciada com sucesso."

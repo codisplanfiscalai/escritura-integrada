@@ -1,32 +1,31 @@
 <script setup lang="ts">
 import { ref, computed, watch, onDeactivated, onBeforeUnmount } from 'vue'
-import { useRouter } from 'vue-router'
-import BasePage from '../../../components/base/BasePage.vue'
+
+
 import BaseSectionCard from '../../../components/base/BaseSectionCard.vue'
-import FolderPicker from '../components/FolderPicker.vue'
 import {
   snapshot,
   invoke,
   refresh,
   cnpj,
-  pathLabel,
   type Config,
 } from '../agent'
 
-const router = useRouter()
-const saved = computed(() => snapshot.value?.config)
+const props = defineProps<{ companyId: number; establishment: string; savedConfig: Config | null }>()
+const emit = defineEmits<{ paired: [] }>()
+const saved = computed(() => props.savedConfig)
 const form = ref<Config>(blank())
 const step = ref(0),
   busy = ref(false),
   error = ref('')
-const loginStart = ref(true),
-  companyName = ref('')
-const steps = ['URL e token', 'Pastas autorizadas', 'Conferência']
+const companyName = ref(''),
+  message = ref('')
+const steps = ['URL e token', 'Conferência']
 function blank(): Config {
   return {
     url: '',
     company: 0,
-    est: '',
+    est: props.establishment,
     token: '',
     dirs: [],
   }
@@ -53,21 +52,19 @@ async function advance() {
         company_name: string
         company_id: number
         establishment: string
-      }>('verify_binding', { config: form.value })
+      }>('verify_binding', { companyId: props.companyId, config: form.value })
       form.value.est = binding.establishment
       form.value.company = binding.company_id
       companyName.value = binding.company_name
       step.value++
-    } else if (step.value === 1) {
-      step.value++
+
     } else {
-      const wasPaired = !!saved.value
-      await invoke('configure', { config: form.value })
-      if (!wasPaired)
-        await invoke('session_startup', { enable: loginStart.value })
+      await invoke('configure', { companyId: props.companyId, config: form.value })
       form.value.token = ''
       await refresh()
-      await router.push('/')
+      reset()
+      message.value = 'Vínculo salvo para este estabelecimento.'
+      emit('paired')
     }
   } catch (e) {
     error.value = String(e)
@@ -82,12 +79,13 @@ function back() {
 function cancel() {
   if (!busy.value) {
     reset()
-    router.push('/')
+    message.value = ''
   }
 }
 </script>
 <template>
-  <BasePage class="sync-module" title="Conexão com o Escritura" eyebrow="Configuração" icon="plug">
+  <div class="sync-module">
+    <p v-if="message" role="status">{{ message }}</p>
     <BaseSectionCard
       :title="saved ? 'Vínculo desta instalação' : 'Configurar a conexão'"
     >
@@ -130,13 +128,6 @@ function cancel() {
               "
           /></label>
         </template>
-        <div v-else-if="step === 1">
-          <FolderPicker v-model="form.dirs" />
-          <p class="muted">
-            Para receber somente por API ou webhook, avance sem selecionar
-            pastas.
-          </p>
-        </div>
         <dl v-else class="sync-kv">
           <dt>Servidor</dt>
           <dd>{{ form.url }}</dd>
@@ -144,15 +135,7 @@ function cancel() {
           <dd>{{ companyName || snapshot?.company_name }}</dd>
           <dt>CNPJ autorizado pelo Escritura</dt>
           <dd>{{ cnpj(form.est) }}</dd>
-          <dt>Pastas</dt>
-          <dd>
-            <div v-for="p in form.dirs" :key="p">{{ pathLabel(p) }}</div>
-          </dd>
         </dl>
-        <label v-if="step === 2 && !saved" class="sync-check"
-          ><input v-model="loginStart" type="checkbox" />Sincronizar ao entrar
-          no computador</label
-        >
         <p v-if="error" class="sync-feedback error" role="alert">{{ error }}</p>
         <div class="actions">
           <button
@@ -176,13 +159,11 @@ function cancel() {
                 ? 'Aguarde…'
                 : step === 0
                   ? 'Verificar e avançar'
-                  : step === 1
-                    ? 'Avançar'
-                    : 'Concluir configuração'
+                  : 'Concluir configuração'
             }}
           </button>
         </div>
       </form>
     </BaseSectionCard>
-  </BasePage>
+  </div>
 </template>

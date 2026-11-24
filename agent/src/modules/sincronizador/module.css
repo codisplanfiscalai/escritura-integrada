@@ -183,3 +183,7 @@
     overflow: visible;
   }
 }
+.sync-section-select { display: grid; gap: 6px; max-width: 32rem; }
+.sync-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.sync-tabs [aria-current="page"] { font-weight: 700; border-bottom: 2px solid currentColor; }
+.sync-module pre { white-space: pre-wrap; overflow-wrap: anywhere; }

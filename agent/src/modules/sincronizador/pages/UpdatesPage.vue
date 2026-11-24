@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import BasePage from '../../../components/base/BasePage.vue'
 import BaseSectionCard from '../../../components/base/BaseSectionCard.vue'
 import { snapshot, invoke } from '../agent'
+const props = defineProps<{ companyId: number }>()
 const fingerprint = ref(''),
   message = ref(''),
   busy = ref(false)
@@ -12,9 +13,10 @@ async function run(op: 'key' | 'update') {
     message.value =
       op === 'key'
         ? await invoke<string>('enroll_update_key', {
+            companyId: props.companyId,
             fingerprint: fingerprint.value.trim(),
           })
-        : await invoke<string>('install_update')
+        : await invoke<string>('install_update', { companyId: props.companyId })
   } catch (e) {
     message.value = String(e)
   } finally {

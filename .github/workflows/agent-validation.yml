@@ -75,10 +75,13 @@ jobs:
           python -m pip install playwright==1.62.0
           python scripts/probes/intake_browser.py
           python agent/packaging/probe-web-cache.py
+          python agent/packaging/probe-company-workspace.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: Cadastro-do-Sincronizador
-          path: artifacts/recepcao/Escritura_Cadastro_Sincronizador.png
+          path: |
+            artifacts/recepcao/Escritura_Cadastro_Sincronizador.png
+            artifacts/sincronizador/*.png
       - name: Conferir os comandos e recursos do Tauri sem empacotar instaladores
         working-directory: agent
         run: |

@@ -137,6 +137,23 @@ fn identify(raw: &[u8]) -> (String, String) {
     (kind, key)
 }
 
+pub(crate) fn classify(raw: &[u8]) -> (String, String) {
+    let start = raw
+        .strip_prefix(&[0xef, 0xbb, 0xbf])
+        .unwrap_or(raw)
+        .trim_ascii_start();
+    if start.starts_with(b"<") {
+        identify(start)
+    } else if raw.starts_with(b"PK\x03\x04") || raw.starts_with(b"PK\x05\x06") {
+        ("ZIP".into(), String::new())
+    } else if start.starts_with(b"|0000|") {
+        ("SPED".into(), String::new())
+    } else if !raw.contains(&0) {
+        ("TXT / leiaute a verificar".into(), String::new())
+    } else {
+        ("Arquivo para revisão".into(), String::new())
+    }
+}
 pub fn enqueue(db: &Connection, name: &str, source: &str, raw: &[u8]) -> Result<(String, bool)> {
     ensure!(
         !raw.is_empty() && raw.len() as u64 <= LIMIT,
@@ -155,17 +172,7 @@ pub fn enqueue(db: &Connection, name: &str, source: &str, raw: &[u8]) -> Result<
         .strip_prefix(&[0xef, 0xbb, 0xbf])
         .unwrap_or(raw)
         .trim_ascii_start();
-    let (kind, key) = if start.starts_with(b"<") {
-        identify(start)
-    } else if raw.starts_with(b"PK\x03\x04") {
-        ("ZIP".into(), String::new())
-    } else if start.starts_with(b"|0000|") {
-        ("SPED".into(), String::new())
-    } else if !raw.contains(&0) {
-        ("TXT / leiaute a verificar".into(), String::new())
-    } else {
-        ("Arquivo para revisão".into(), String::new())
-    };
+    let (kind, key) = classify(raw);
     let added = db.execute(
         "INSERT OR IGNORE INTO queue(sha,name,raw) VALUES(?,?,?)",
         params![sha, name, raw],

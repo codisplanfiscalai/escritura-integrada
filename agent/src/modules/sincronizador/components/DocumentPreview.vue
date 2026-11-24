@@ -35,6 +35,7 @@ const info = computed(() => {
       .find(Boolean) || doc.documentElement
   )
 })
+const malformed = computed(() => !!first(document.value, 'parsererror'))
 const dps = computed(() => first(document.value, 'infDPS'))
 const head = computed(() => {
   const e = info.value,
@@ -63,16 +64,18 @@ const head = computed(() => {
       'Emissão',
       value(ide, 'dhEmi') || value(ide, 'dEmi') || value(dps.value, 'dhEmi'),
     ],
-    ['Emitente', participant(emit)],
-    ['Destinatário ou tomador', participant(dest)],
+    [dps.value ? 'Prestador' : 'Emitente', participant(emit)],
+    ['Competência do serviço', value(dps.value, 'dCompet')],
+    [dps.value ? 'Tomador' : 'Destinatário', participant(dest)],
     ['Chave', e.getAttribute('Id') || value(e, 'chNFe') || value(e, 'chCTe')],
     ['Protocolo', first(d, 'nProt')?.textContent],
     [
       'Total do documento',
       value(e, 'total/ICMSTot/vNF') ||
-        value(e, 'vPrest/vTPrest') ||
-        value(e, 'valores/vLiq'),
+        value(e, 'vPrest/vTPrest'),
     ],
+    ['Valor bruto do serviço', value(dps.value, 'valores/vServPrest/vServ')],
+    ['Valor líquido da NFS-e', value(e, 'valores/vLiq')],
     ['Descrição do serviço', value(dps.value, 'serv/cServ/xDescServ')],
   ].filter((row) => row[1])
 })
@@ -102,7 +105,8 @@ watch(
 </script>
 <template>
   <article class="sync-print-doc">
-    <dl class="sync-kv">
+    <p v-if="malformed" role="alert">XML malformado. Confira o conteúdo original.</p>
+    <dl v-else class="sync-kv">
       <template v-for="[label, content] in head" :key="String(label)"
         ><dt>{{ label }}</dt>
         <dd>{{ content }}</dd></template

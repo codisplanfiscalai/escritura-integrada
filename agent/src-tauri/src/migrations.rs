@@ -322,6 +322,16 @@ pub fn migrate(db_path: &Path) -> Result<(), String> {
 
 fn migrate_existing_schema(conn: &rusqlite::Connection) -> Result<(), String> {
     for (table, column, definition) in [
+        (
+            "integration_configs",
+            "empresa_id",
+            "INTEGER REFERENCES empresas(id) ON DELETE CASCADE",
+        ),
+        (
+            "integration_logs",
+            "empresa_id",
+            "INTEGER REFERENCES empresas(id) ON DELETE CASCADE",
+        ),
         ("empresas", "nome_fantasia", "TEXT"),
         ("empresas", "documento", "TEXT"),
         ("empresas", "inscricao_estadual", "TEXT"),

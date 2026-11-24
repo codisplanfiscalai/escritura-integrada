@@ -275,7 +275,7 @@ pub fn openapi_json(token_header: &str, require_token: bool, docs_path: &str) ->
             }
         }
     });
-    spec["components"]["securitySchemes"]["OrigemFiscal"] = serde_json::json!({"type":"http","scheme":"bearer","description":"Token da aplicação de origem emitido em Origens de documentos."});
+    spec["components"]["securitySchemes"]["OrigemFiscal"] = serde_json::json!({"type":"http","scheme":"bearer","description":"Token da aplicação de origem emitido em Empresas → Configurar → Origens e tokens."});
     for (upload, receipt) in [
         ("/v1/arquivos", "/v1/recibos/{sha}"),
         ("/webhooks/arquivos", "/webhooks/recibos/{sha}"),
