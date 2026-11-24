@@ -32,59 +32,106 @@ fn identify(raw: &[u8]) -> (String, String) {
     let mut kind = String::new();
     let mut target = false;
     let mut key = String::new();
+    let mut depth: usize = 0;
+    let mut has_root = false;
+    let review = || ("XML para revisão".to_owned(), String::new());
     loop {
-        match reader.read_event() {
-            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
+        let event = match reader.read_event() {
+            Ok(e) => e,
+            Err(_) => return review(),
+        };
+        let opens = matches!(event, Event::Start(_));
+        match event {
+            Event::Start(e) | Event::Empty(e) => {
                 let name = e.local_name();
-                let tag = name.as_ref();
-                if kind.is_empty() {
+                let tag: &[u8] = name.as_ref();
+                if depth == 0 {
+                    if has_root {
+                        return review();
+                    }
+                    has_root = true;
                     kind = match tag {
                         b"nfeProc" | b"NFe" => "NF-e / NFC-e",
                         b"cteProc" | b"CTe" => "CT-e",
-                        b"nf3eProc" => "NF3e",
-                        b"nfcomProc" => "NFCom",
-                        b"NFSe" => "NFS-e",
-                        b"procEventoNFe" | b"procEventoCTe" => "Evento fiscal",
+                        b"cteOSProc" | b"CTeOS" => "CT-e OS",
+                        b"nf3eProc" | b"NF3e" => "NF3e",
+                        b"nfcomProc" | b"NFCom" => "NFCom",
+                        b"NFSe" | b"CompNfse" | b"Nfse" => "NFS-e",
+                        b"mdfeProc" | b"MDFe" => "MDF-e",
+                        b"evento" | b"envEvento" | b"eventoCTe" | b"procEventoNFe"
+                        | b"procEventoCTe" | b"procEventoMDFe" => "Evento fiscal",
                         _ => "XML para revisão",
                     }
-                    .into()
+                    .into();
                 }
-                target = matches!(
+                if opens {
+                    depth += 1;
+                }
+                target = opens
+                    && matches!(
+                        tag,
+                        b"chNFe"
+                            | b"chCTe"
+                            | b"chNFCom"
+                            | b"chNF3e"
+                            | b"chMDFe"
+                            | b"mod"
+                            | b"tpEvento"
+                    );
+                if matches!(
                     tag,
-                    b"chNFe" | b"chCTe" | b"chNFCom" | b"chNF3e" | b"mod" | b"tpEvento"
-                );
-                if tag == b"infNFSe" {
-                    for a in e.attributes().flatten() {
+                    b"infNFe"
+                        | b"infCte"
+                        | b"infCTe"
+                        | b"infNFCom"
+                        | b"infNF3e"
+                        | b"infMDFe"
+                        | b"infNFSe"
+                ) {
+                    for a in e.attributes() {
+                        let Ok(a) = a else { return review() };
                         if a.key.as_ref() == b"Id" {
-                            key = String::from_utf8_lossy(&a.value).chars().take(56).collect()
+                            let id = String::from_utf8_lossy(&a.value);
+                            if tag == b"infNFSe" {
+                                key = id.chars().take(64).collect();
+                            } else if let Some(s) = id.get(id.len().saturating_sub(44)..) {
+                                if s.len() == 44 && s.bytes().all(|v| v.is_ascii_alphanumeric()) {
+                                    key = s.to_owned();
+                                }
+                            }
                         }
                     }
                 }
             }
-            Ok(Event::Text(e)) if target => {
-                let s = e.as_ref();
+            Event::Text(e) if target => {
+                let s: &[u8] = e.as_ref();
                 if s.len() == 44 && s.iter().all(u8::is_ascii_alphanumeric) {
-                    key = String::from_utf8_lossy(s).into_owned()
+                    key = String::from_utf8_lossy(s).into_owned();
                 } else if kind == "NF-e / NFC-e" {
-                    kind = match s {
-                        b"65" => "NFC-e",
-                        b"55" => "NF-e",
-                        _ => &kind,
+                    if s == b"65" {
+                        kind = "NFC-e".into()
+                    } else if s == b"55" {
+                        kind = "NF-e".into()
                     }
-                    .to_owned()
                 } else if kind == "Evento fiscal" && matches!(s, b"110111" | b"110112") {
-                    kind = "Cancelamento".into()
+                    kind = "Cancelamento".into();
                 }
                 target = false;
             }
-            Ok(Event::End(_)) => target = false,
-            Ok(Event::Eof) => break,
-            Err(_) | Ok(Event::DocType(_)) => return ("XML para revisão".into(), String::new()),
+            Event::End(_) => {
+                let Some(n) = depth.checked_sub(1) else {
+                    return review();
+                };
+                depth = n;
+                target = false;
+            }
+            Event::DocType(_) => return review(),
+            Event::Eof => break,
             _ => {}
         }
     }
-    if kind.is_empty() {
-        kind = "XML para revisão".into()
+    if !has_root || depth != 0 {
+        return review();
     }
     (kind, key)
 }
@@ -186,6 +233,10 @@ mod tests {
     use super::*;
     #[test]
     fn models_and_events_are_local_observations() {
+        let key = "1".repeat(44);
+        let raw = format!("<NFe><infNFe Id='NFe{key}'><ide><mod>55</mod></ide></infNFe></NFe>");
+        assert_eq!(identify(raw.as_bytes()), ("NF-e".into(), key));
+        assert_eq!(identify(b"<NFe><ide>").0, "XML para revisão");
         assert_eq!(
             identify(b"<nfeProc><NFe><ide><mod>65</mod></ide></NFe></nfeProc>").0,
             "NFC-e"

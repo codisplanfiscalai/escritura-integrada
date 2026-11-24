@@ -15,6 +15,8 @@ UMask=0077
 [Install]
 WantedBy=default.target
 UNIT
-loginctl enable-linger "$(id -un)"
+if [ "$(loginctl show-user "$(id -un)" -p Linger --value)" != yes ]; then
+  loginctl enable-linger "$(id -un)"
+fi
 systemctl --user daemon-reload
 systemctl --user enable --now escritura-sync.service

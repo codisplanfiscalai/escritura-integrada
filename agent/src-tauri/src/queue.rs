@@ -340,12 +340,24 @@ fn refresh_receipt(db: &Connection, http: &Client, c: &Config) -> Result<()> {
         .send()?;
     if !response.status().is_success() {
         let r = rejection(&response);
-        if r.code == 429 {
-            db.execute(
-                "UPDATE runtime SET net='limite',net_until=?,contact=?",
-                params![now().saturating_add(r.delay), now()],
-            )?;
-        }
+        let (net, delay) = match r.code {
+            401 | 403 => ("credencial", 300),
+            429 => ("limite", r.delay),
+            408 | 500..=599 => ("indisponivel", 60),
+            _ => ("online", 0),
+        };
+        db.execute(
+            "UPDATE runtime SET net=?,net_until=?,contact=?",
+            params![
+                net,
+                if delay > 0 {
+                    now().saturating_add(delay)
+                } else {
+                    0
+                },
+                now()
+            ],
+        )?;
         return Ok(());
     }
     let report: serde_json::Value = response.json()?;
@@ -356,6 +368,10 @@ fn refresh_receipt(db: &Connection, http: &Client, c: &Config) -> Result<()> {
             && report["env"].as_str() == Some(&c.env),
         "Resposta de processamento incompatível"
     );
+    db.execute(
+        "UPDATE runtime SET contact=?, net='online', net_until=0",
+        [now()],
+    )?;
     let file = report["files"].get(0);
     let state = file
         .and_then(|f| f["state"].as_str())

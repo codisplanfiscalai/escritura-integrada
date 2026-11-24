@@ -66,3 +66,9 @@ jobs:
           python -m pip install --only-binary=:all: --require-hashes -r docker/runtime.lock -r docker/postgres.lock
           python -m pip install -c build/runtime-constraints.txt -r requirements-test.txt
           python scripts/probes/intake_agent_https.py
+      - name: Conferir os comandos e recursos do Tauri sem empacotar instaladores
+        working-directory: agent
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+          cargo check --manifest-path src-tauri/Cargo.toml --features desktop --locked

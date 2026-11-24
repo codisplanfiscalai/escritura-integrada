@@ -141,10 +141,22 @@ fn hide(app: &tauri::AppHandle) {
         }
     }
 }
-pub fn run() -> anyhow::Result<()> {
+pub fn run(resolve_update: bool) -> anyhow::Result<()> {
     let Some(_lock) = instance::acquire("panel")? else {
         return instance::signal("restore.request");
     };
+    // Decide a versão sob a mesma trava, antes de qualquer acesso concorrente ao SQLite.
+    if resolve_update {
+        if let Some(binary) = crate::update::updated_binary()? {
+            let mut start = std::process::Command::new(binary);
+            start
+                .arg("--panel")
+                .env("ESCRITURA_SYNC_LAUNCHER", std::env::current_exe()?);
+            drop(_lock);
+            start.spawn()?;
+            return Ok(());
+        }
+    }
     instance::take("close.request");
     instance::take("hide.request");
     tauri::Builder::default()

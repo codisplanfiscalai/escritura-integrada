@@ -5,6 +5,7 @@ mod instance;
 mod monitor;
 mod operations;
 mod queue;
+#[cfg(feature = "desktop")]
 mod startup;
 mod update;
 #[cfg(windows)]
@@ -68,18 +69,11 @@ fn main() -> Result<()> {
         }
         Some("--update") if args.len() == 4 => update::stage(args[2].as_ref(), args[3].as_ref()),
         #[cfg(feature = "desktop")]
-        Some("--panel") => desktop::run(),
+        Some("--panel") => desktop::run(false),
         None => {
             #[cfg(feature = "desktop")]
             {
-                if let Some(path) = update::updated_binary()? {
-                    std::process::Command::new(path)
-                        .arg("--panel")
-                        .env("ESCRITURA_SYNC_LAUNCHER", std::env::current_exe()?)
-                        .spawn()?;
-                    return Ok(());
-                }
-                return desktop::run();
+                return desktop::run(true);
             }
             #[cfg(not(feature = "desktop"))]
             anyhow::bail!("Use --service para iniciar a sincronização")

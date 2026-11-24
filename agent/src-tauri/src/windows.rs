@@ -42,9 +42,11 @@ fn serve() -> anyhow::Result<()> {
     handle.set_service_status(state(ServiceState::Running))?;
     while rx.recv_timeout(Duration::from_secs(1)).is_err() && child.try_wait()?.is_none() {}
     // Termina a árvore do supervisor e o worker antes de confirmar a parada.
-    let _ = Command::new("taskkill")
-        .args(["/T", "/F", "/PID", &child.id().to_string()])
-        .status();
+    if child.try_wait()?.is_none() {
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &child.id().to_string()])
+            .status();
+    }
     let _ = child.wait();
     handle.set_service_status(state(ServiceState::Stopped))?;
     Ok(())

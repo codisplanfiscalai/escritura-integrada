@@ -46,6 +46,12 @@ def main():
         assert subprocess.run(enroll + [hashlib.sha256(other).hexdigest()], env=env).returncode != 0
         raw = b"<teste/>"
         sha = hashlib.sha256(raw).hexdigest()
+        inbox = folder / "xml-pendentes"
+        inbox.mkdir()
+        original = inbox / "nota.xml"
+        original.write_bytes(raw)
+        os.utime(original,(time.time()-10,time.time()-10))
+        dirs = json.dumps([str(inbox)])
         cnpj = "12345678000195"
         accepted = []
         ready = threading.Event()
@@ -81,8 +87,8 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         db = sqlite3.connect(folder / "EscrituraSync/fila.db", isolation_level=None)
         db.execute(
-            "INSERT INTO binding VALUES(1,?,1,?,'fixture','[]','beta-producao')",
-            (f"http://127.0.0.1:{server.server_port}", cnpj),
+            "INSERT INTO binding VALUES(1,?,1,?,'fixture',?,'beta-producao')",
+            (f"http://127.0.0.1:{server.server_port}", cnpj, dirs),
         )
         db.execute("INSERT INTO queue(sha,name,raw) VALUES(?,'nota.xml',?)", (sha, raw))
         proc = subprocess.Popen([exe, "--service"], env=env, start_new_session=True)
@@ -122,6 +128,9 @@ def main():
                 accepted == [raw]
                 and db.execute("SELECT count(*) FROM binding").fetchone()[0] == 1
             )
+            assert original.read_bytes() == raw
+            assert db.execute("SELECT est,token,dirs FROM binding").fetchone() == (cnpj,"fixture",dirs)
+            assert db.execute("SELECT count(*),count(receipt) FROM queue").fetchone() == (1,1)
             print(
                 "Rollback, atualização assinada com fila pendente e entrega única confirmados."
             )
