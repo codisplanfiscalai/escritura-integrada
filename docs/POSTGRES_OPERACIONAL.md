@@ -258,3 +258,50 @@ docker compose run --rm --no-deps -e ESCRITURA_DATABASE_SCHEMA="${SCHEMA_RECUPER
 ```
 
 Em bucket já provisionado, omita `--create-bucket`. O resultado informa a quantidade e os bytes relidos do MinIO. O envio pode ser retomado. Cada objeto tem chave `companies/<empresa>/<ano>/<categoria>/<sha256>`. Um objeto presente com hash divergente interrompe a operação. Com o endpoint habilitado, o serviço de arquivos grava e lê objetos do MinIO. Os blobs permanecem no PostgreSQL para o backup integral e a reconstrução de objetos ausentes. O cofre A1 e o controle local de backups têm armazenamento próprio.
+
+## Gerenciador PostgreSQL
+
+Abra **Sistema → Bases de dados** com uma conta administradora do Escritura.
+Informe um login PostgreSQL próprio. O painel conecta ao servidor já configurado
+na instalação e usa as permissões desse login. A autenticação do PostgreSQL deve
+usar SCRAM. É possível consultar o catálogo e as bases com permissão CONNECT.
+A criação de bases exige CREATEDB. Alterações de estruturas, dados e papéis
+seguem as permissões PostgreSQL correspondentes.
+
+Um administrador do PostgreSQL pode preparar um login de consulta no psql.
+Ajuste o nome do banco, do schema e das tabelas conforme a instalação.
+
+```sql
+CREATE ROLE escritura_operador LOGIN;
+\password escritura_operador
+GRANT CONNECT ON DATABASE escritura TO escritura_operador;
+\connect escritura
+GRANT USAGE ON SCHEMA public TO escritura_operador;
+GRANT SELECT ON public.companies TO escritura_operador;
+```
+
+Conceda CREATEDB ao operador que gerenciar bases próprias. Para administrar
+objetos em bases existentes, conceda os privilégios de forma explícita. Os logins
+com superusuário, replicação ou acesso aos arquivos e comandos do servidor ficam
+reservados a clientes administrativos fora do Escritura. O painel preserva a base
+operacional nas ações de renomear e excluir pelo catálogo. O editor SQL executa
+com os privilégios PostgreSQL do operador.
+
+A grade permite abrir tabelas, inspecionar índices e restrições, inserir registros
+e exportar as linhas exibidas em CSV. Tabelas com chave primária permitem editar
+e excluir registros com conferência da versão da linha. O editor executa uma
+instrução por vez e oferece os modos
+**Somente leitura**, **Gravação em transação** e **Manutenção (autocommit)**,
+adequado para comandos como VACUUM. Use Ctrl+Enter ou ⌘+Enter para executar
+a seleção do editor. A auditoria registra o operador, o login PostgreSQL, o
+destino, o resultado e a impressão digital de instruções de gravação e manutenção.
+
+Prepare tabelas auxiliares em schema próprio ou em outra base. O schema
+operacional do Escritura é validado no início do aplicativo e segue o histórico
+de migrações. Operações SQL administrativas executam diretamente no PostgreSQL.
+Os lançamentos de rotina continuam nas telas do Escritura.
+
+O painel administra as bases visíveis no servidor. O vínculo entre empresa e
+conexão operacional do ERP continua no banco central. **Backups remotos** gerencia
+a cópia do ambiente operacional. As ferramentas nativas de dump e restauração
+seguem disponíveis no terminal PostgreSQL.

@@ -93,6 +93,8 @@ def create_app(data_dir=None, demo=False):
     register_docker_updates(application, core)
     from .backups import register as register_backups
     register_backups(application, core)
+    from .postgres_manager import register as register_postgres_manager
+    register_postgres_manager(application, database)
     from .integrations import register as register_integrations
     register_integrations(application, database)
     frontend = Path(__file__).resolve().parents[1] / "frontend" / "dist"
