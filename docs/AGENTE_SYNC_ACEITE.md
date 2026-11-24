@@ -1,6 +1,6 @@
 # Escritura Sync: critérios de aceite da correção
 
-**Status:** escopo de revisão, não implementação ou homologação.
+O código do agente, o arquivo original do template, o mapa de derivação e as instruções estão em [agent/README.md](../agent/README.md). Os jobs “Validação do agente Tauri” e “Instaladores do Escritura Sync” registram a execução dos critérios por revisão e plataforma.
 
 ## Base e interface
 

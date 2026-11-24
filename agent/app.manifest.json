@@ -1,0 +1,11 @@
+{
+  "appName": "Escritura Sync",
+  "shortName": "ES",
+  "productName": "Escritura Sync",
+  "identifier": "br.com.codisplan.escritura.sync",
+  "packageName": "escritura-sync-ui",
+  "version": "0.2.0",
+  "developer": "Codisplan",
+  "localDataDir": "EscrituraSync",
+  "storagePrefix": "escritura-sync"
+}

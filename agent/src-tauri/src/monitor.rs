@@ -1,0 +1,229 @@
+//! Observações locais. A classificação definitiva pertence ao recibo do Escritura.
+use crate::queue::{now, LIMIT};
+use anyhow::{ensure, Context, Result};
+use quick_xml::{events::Event, Reader};
+use rusqlite::{params, Connection, OptionalExtension};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::Read,
+    path::Path,
+    time::{Duration, UNIX_EPOCH},
+};
+use walkdir::WalkDir;
+
+pub const SCHEMA:&str="
+CREATE TABLE IF NOT EXISTS runtime(id INTEGER PRIMARY KEY,paused INTEGER NOT NULL DEFAULT 0,recursive INTEGER NOT NULL DEFAULT 0,heartbeat INTEGER DEFAULT 0,worker INTEGER DEFAULT 0,scanned INTEGER DEFAULT 0,contact INTEGER DEFAULT 0,net TEXT DEFAULT '',net_until INTEGER DEFAULT 0);
+INSERT OR IGNORE INTO runtime(id) VALUES(1);
+CREATE TABLE IF NOT EXISTS observed(path TEXT PRIMARY KEY,size INTEGER NOT NULL,mtime TEXT NOT NULL,verified INTEGER NOT NULL,sha TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS metadata(sha TEXT PRIMARY KEY,kind TEXT NOT NULL,doc TEXT NOT NULL,path TEXT NOT NULL,size INTEGER NOT NULL,noticed INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS folders(path TEXT PRIMARY KEY,checked INTEGER,count INTEGER,added INTEGER,detail TEXT);
+CREATE TABLE IF NOT EXISTS file_holds(sha TEXT PRIMARY KEY,reason TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS processing(sha TEXT PRIMARY KEY,state TEXT NOT NULL,detail TEXT NOT NULL,due INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS processing_due ON processing(due) WHERE due>0;
+CREATE INDEX IF NOT EXISTS queue_pending ON queue(next) WHERE receipt IS NULL;
+CREATE INDEX IF NOT EXISTS queue_delivered ON queue(delivered) WHERE receipt IS NOT NULL;
+CREATE TABLE IF NOT EXISTS frontend(id INTEGER PRIMARY KEY,pid INTEGER);
+CREATE TABLE IF NOT EXISTS panel(id INTEGER PRIMARY KEY,pid INTEGER,visible INTEGER,activations INTEGER DEFAULT 0);
+";
+
+fn identify(raw: &[u8]) -> (String, String) {
+    let mut reader = Reader::from_reader(raw);
+    let mut kind = String::new();
+    let mut target = false;
+    let mut key = String::new();
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
+                let name = e.local_name();
+                let tag = name.as_ref();
+                if kind.is_empty() {
+                    kind = match tag {
+                        b"nfeProc" | b"NFe" => "NF-e / NFC-e",
+                        b"cteProc" | b"CTe" => "CT-e",
+                        b"nf3eProc" => "NF3e",
+                        b"nfcomProc" => "NFCom",
+                        b"NFSe" => "NFS-e",
+                        b"procEventoNFe" | b"procEventoCTe" => "Evento fiscal",
+                        _ => "XML para revisão",
+                    }
+                    .into()
+                }
+                target = matches!(
+                    tag,
+                    b"chNFe" | b"chCTe" | b"chNFCom" | b"chNF3e" | b"mod" | b"tpEvento"
+                );
+                if tag == b"infNFSe" {
+                    for a in e.attributes().flatten() {
+                        if a.key.as_ref() == b"Id" {
+                            key = String::from_utf8_lossy(&a.value).chars().take(56).collect()
+                        }
+                    }
+                }
+            }
+            Ok(Event::Text(e)) if target => {
+                let s = e.as_ref();
+                if s.len() == 44 && s.iter().all(u8::is_ascii_alphanumeric) {
+                    key = String::from_utf8_lossy(s).into_owned()
+                } else if kind == "NF-e / NFC-e" {
+                    kind = match s {
+                        b"65" => "NFC-e",
+                        b"55" => "NF-e",
+                        _ => &kind,
+                    }
+                    .to_owned()
+                } else if kind == "Evento fiscal" && matches!(s, b"110111" | b"110112") {
+                    kind = "Cancelamento".into()
+                }
+                target = false;
+            }
+            Ok(Event::End(_)) => target = false,
+            Ok(Event::Eof) => break,
+            Err(_) | Ok(Event::DocType(_)) => return ("XML para revisão".into(), String::new()),
+            _ => {}
+        }
+    }
+    if kind.is_empty() {
+        kind = "XML para revisão".into()
+    }
+    (kind, key)
+}
+
+fn observe(db: &Connection, path: &Path) -> Result<bool> {
+    let source = path
+        .to_str()
+        .context("Nome de arquivo incompatível com UTF-8")?;
+    let initial = path.symlink_metadata()?;
+    if !initial.is_file() {
+        return Ok(false);
+    }
+    ensure!(initial.len() <= LIMIT, "{} excede 8 MiB", path.display());
+    let modified = initial.modified()?;
+    if modified.elapsed().unwrap_or_default() < Duration::from_secs(2) {
+        return Ok(false);
+    }
+    let stamp = modified.duration_since(UNIX_EPOCH)?.as_nanos().to_string();
+    let cached = db
+        .query_row(
+            "SELECT 1 FROM observed WHERE path=? AND size=? AND mtime=? AND verified>?",
+            params![source, initial.len(), stamp, now() - 86400],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    if cached {
+        return Ok(false);
+    }
+    let mut raw = Vec::with_capacity(initial.len() as usize);
+    fs::File::open(path)?
+        .take(LIMIT + 1)
+        .read_to_end(&mut raw)?;
+    let after = path.symlink_metadata()?;
+    if !after.is_file() || raw.len() as u64 != initial.len() || after.modified()? != modified {
+        return Ok(false);
+    }
+    let sha = format!("{:x}", Sha256::digest(&raw));
+    let (kind, key) = identify(&raw);
+    let tx = db.unchecked_transaction()?;
+    let added = tx.execute(
+        "INSERT OR IGNORE INTO queue(sha,name,raw) VALUES(?,?,?)",
+        params![
+            sha,
+            path.file_name().unwrap_or_default().to_string_lossy(),
+            raw
+        ],
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO metadata VALUES(?,?,?,?,?,?)",
+        params![sha, kind, key, source, raw.len(), now()],
+    )?;
+    tx.execute("INSERT INTO observed VALUES(?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime=excluded.mtime,verified=excluded.verified,sha=excluded.sha",params![source,initial.len(),stamp,now(),sha])?;
+    tx.commit()?;
+    Ok(added > 0)
+}
+
+pub fn scan(db: &Connection, dir: &Path, recursive: bool) -> Result<()> {
+    let folder = dir.to_string_lossy();
+    let mut seen = 0;
+    let mut added = 0;
+    let mut errors: Vec<String> = Vec::new();
+    let mut walker = WalkDir::new(dir)
+        .follow_links(false)
+        .follow_root_links(false)
+        .min_depth(1);
+    if !recursive {
+        walker = walker.max_depth(1)
+    }
+    for item in walker {
+        let result = (|| -> Result<()> {
+            let entry = item?;
+            let path = entry.path();
+            if entry.file_type().is_file()
+                && path
+                    .extension()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("xml"))
+            {
+                seen += 1;
+                if observe(db, path).with_context(|| path.display().to_string())? {
+                    added += 1
+                }
+            }
+            Ok(())
+        })();
+        if let Err(e) = result {
+            if errors.len() < 4 {
+                errors.push(format!("{e:#}"));
+            }
+        }
+    }
+    let detail = errors.join(" · ");
+    db.execute("INSERT INTO folders VALUES(?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET checked=excluded.checked,count=excluded.count,added=excluded.added,detail=excluded.detail",params![folder,now(),seen,added,detail])?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn models_and_events_are_local_observations() {
+        assert_eq!(
+            identify(b"<nfeProc><NFe><ide><mod>65</mod></ide></NFe></nfeProc>").0,
+            "NFC-e"
+        );
+        assert_eq!(
+            identify(
+                b"<procEventoNFe><evento><tpEvento>110111</tpEvento></evento></procEventoNFe>"
+            )
+            .0,
+            "Cancelamento"
+        );
+        assert_eq!(identify(b"<!DOCTYPE x><x/>").0, "XML para revisão");
+    }
+    #[test]
+    fn unchanged_bytes_and_duplicate_sources_keep_one_queue_entry() {
+        let dir = std::env::temp_dir().join(format!("escritura-scan-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("sub")).unwrap();
+        let time = std::fs::FileTimes::new()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(10));
+        for name in ["um.xml", "sub/dois.xml"] {
+            let p = dir.join(name);
+            fs::write(&p, b"<NFe/>").unwrap();
+            fs::File::options()
+                .write(true)
+                .open(p)
+                .unwrap()
+                .set_times(time)
+                .unwrap();
+        }
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE queue(sha TEXT PRIMARY KEY,name TEXT,raw BLOB,receipt TEXT,next INTEGER,delivered INTEGER);").unwrap();
+        db.execute_batch(SCHEMA).unwrap();
+        scan(&db, &dir, false).unwrap();
+        scan(&db, &dir, true).unwrap();
+        scan(&db, &dir, true).unwrap();
+        assert_eq!(db.query_row("SELECT (SELECT count(*) FROM queue),(SELECT count(*) FROM observed),added FROM folders",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?))).unwrap(),(1,2,0));
+        assert_eq!(fs::read(dir.join("um.xml")).unwrap(), b"<NFe/>");
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

@@ -1,0 +1,6 @@
+/target/
+/src-tauri/target/
+/src-tauri/gen/
+/node_modules/
+/dist/
+!/template/template-app-tauri-desktop-1.2.0_default.zip

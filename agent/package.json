@@ -1,0 +1,21 @@
+{
+  "name": "escritura-sync-ui",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vue-tsc --noEmit && vite build",
+    "dev": "vite"
+  },
+  "dependencies": {
+    "vue": "3.5.35",
+    "vue-router": "4.6.4",
+    "@tauri-apps/api": "2.11.0"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vue-tsc": "2.2.12",
+    "vite": "5.4.21",
+    "@vitejs/plugin-vue": "5.2.4"
+  }
+}
