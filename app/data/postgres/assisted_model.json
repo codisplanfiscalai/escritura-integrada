@@ -164,6 +164,16 @@
       ],
       "identity": null,
       "source_sql": "CREATE TABLE intake_layouts(\n company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE, signature TEXT NOT NULL, version TEXT NOT NULL, delimiter TEXT NOT NULL, columns_json TEXT NOT NULL,\n PRIMARY KEY(company_id,signature,version))"
+    },
+    "intake_bindings": {
+      "columns": [
+        "credential",
+        "company_id",
+        "unit_id",
+        "tax_id"
+      ],
+      "identity": null,
+      "source_sql": "CREATE TABLE intake_bindings(\n credential TEXT PRIMARY KEY REFERENCES integration_credentials(id) ON DELETE CASCADE,\n company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,\n unit_id INTEGER NOT NULL REFERENCES masters(id), tax_id TEXT NOT NULL)"
     }
   },
   "objects": [
@@ -256,6 +266,12 @@
       "name": "intake_layouts",
       "tbl_name": "intake_layouts",
       "sql": "CREATE TABLE intake_layouts(\n company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE, signature TEXT NOT NULL, version TEXT NOT NULL, delimiter TEXT NOT NULL, columns_json TEXT NOT NULL,\n PRIMARY KEY(company_id,signature,version))"
+    },
+    {
+      "type": "table",
+      "name": "intake_bindings",
+      "tbl_name": "intake_bindings",
+      "sql": "CREATE TABLE intake_bindings(\n credential TEXT PRIMARY KEY REFERENCES integration_credentials(id) ON DELETE CASCADE,\n company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,\n unit_id INTEGER NOT NULL REFERENCES masters(id), tax_id TEXT NOT NULL)"
     }
   ]
 }

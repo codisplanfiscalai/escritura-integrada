@@ -1265,7 +1265,7 @@ class Core:
             raw = decode_import_content(conn, cid, encoded)
         options = payload.get("options", {})
         json_value(options, dict, "Opções de importação")
-        if "intake_protocol" in options or "intake_layouts" in options:
+        if any(str(k).startswith("intake_") for k in options):
             raise DomainError("Os metadados de recepção são definidos pelo servidor.",422)
         if intake_options is not None:
             options = options | intake_options
@@ -1285,7 +1285,15 @@ class Core:
                 from .permissions import import_access
                 import_access(conn,cid,json.loads(existing["parsed_json"]),"import")
                 return classify(conn,cid,self._import_result(existing),competence[:4])
-        parsed = parse_file(filename, raw, company | {"import_options": options})
+        parser_company=company | {"import_options":options}
+        if intake_options:
+            parser_company["tax_id"]=options["intake_establishment"]
+        parsed = parse_file(filename,raw,parser_company)
+        if intake_options and parser_company["tax_id"]!=company["tax_id"]:
+            with self.db.read() as conn:
+                unit=conn.execute("SELECT id FROM masters WHERE company_id=? AND kind='establishment' AND tax_id=? AND active=1",(cid,parser_company["tax_id"])).fetchone()
+            if not unit: raise DomainError("Estabelecimento indisponível para escrituração.",409)
+            for doc in parsed.get("documents",[]):doc["establishment_id"]=unit[0]
         if not isinstance(parsed, dict):
             raise DomainError("O leitor não retornou uma prévia válida.", 422, "parser_invalid_result")
         for key in ("documents", "transactions", "issues", "sources"):

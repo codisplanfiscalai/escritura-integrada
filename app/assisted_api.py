@@ -67,6 +67,15 @@ def register_ingestion(app, db, service, bearer):
         def save():
             with db.transaction() as conn:
                 cred = service.authenticate(conn, token, cid, "assisted:ingest")
+                from .intake import authorized_unit
+
+                if (
+                    authorized_unit(conn, cid, cred["id"])
+                    != company_row(conn, cid)["tax_id"]
+                ):
+                    raise DomainError(
+                        "Use a recepção por protocolo para este estabelecimento.", 403
+                    )
                 return ingest(
                     conn,
                     cid,
@@ -250,7 +259,7 @@ def register_batches(app, db, service, bearer):
             )
             return {
                 "company_id": cid,
-                "establishment": company_row(conn, cid)["tax_id"],
+                "establishment": intake.authorized_unit(conn, cid, cred["id"]),
                 "credential": cred["id"],
             }
 
@@ -290,6 +299,7 @@ def register_batches(app, db, service, bearer):
             cred = service.authenticate(
                 conn, bearer(request), cid, "assisted:ingest", limited=True
             )
+            intake.authorized_unit(conn, cid, cred["id"])
             return intake.status(conn, cid, key, cred["id"])
 
 
@@ -312,6 +322,31 @@ def register_inbox(app, core, actor, check_period):
     def files(cid: int, key: str):
         with core.db.read() as conn:
             return intake.status(conn, cid, key)
+
+    @app.get(path + "/{key}/original")
+    def download(cid: int, key: str, position: int | None = None):
+        with core.db.read() as conn:
+            if position is None:
+                row = conn.execute(
+                    "SELECT raw,sha FROM intake_batches WHERE company_id=? AND protocol=?",
+                    (cid, key),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    """SELECT f.raw,f.sha FROM intake_files f JOIN intake_batches b ON b.protocol=f.protocol
+                    WHERE b.company_id=? AND f.protocol=? AND f.position=?""",
+                    (cid, key, position),
+                ).fetchone()
+            if not row:
+                raise DomainError("Original não encontrado.", 404)
+            return Response(
+                bytes(row["raw"]),
+                media_type="application/octet-stream",
+                headers={
+                    "Content-Disposition": f'attachment; filename="{row["sha"]}.bin"',
+                    "Cache-Control": "no-store",
+                },
+            )
 
     @app.post(path + "/{key}/preview")
     def preview(cid: int, key: str, request: Request, payload: dict = Body(...)):

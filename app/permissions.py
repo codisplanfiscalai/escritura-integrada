@@ -171,7 +171,7 @@ def route_policy(path, method, query, payload, session):
     if root == 'assisted' and '/parameters' in tail:
         return 'fiscal.parameters', 'edit' if write else 'read', False
     if root == 'assisted' and '/inbox' in tail:
-        return 'fiscal.imports', 'import' if write else 'read', False
+        return 'fiscal.imports', 'export' if tail.endswith('/original') else 'import' if write else 'read', False
     if root == 'assisted':
         return 'fiscal.assessments', ('export' if tail.endswith('/original') else 'create' if write else 'read'), False
     if root == 'reception':

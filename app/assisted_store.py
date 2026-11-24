@@ -194,7 +194,7 @@ IBS_FIELDS = (
 
 
 def ibs_file(conn, cid, env, raw, actor, origin="arquivo"):
-    target = company_row(conn, cid)["tax_id"]
+    target = target or company_row(conn, cid)["tax_id"]
     try:
         header = json.loads(raw, parse_float=Decimal)["header"]
         ops = header["operacoes"]
@@ -236,7 +236,7 @@ def ibs_file(conn, cid, env, raw, actor, origin="arquivo"):
         ) from None
 
 
-def xml_file(conn, cid, env, raw, actor, origin, receipt=""):
+def xml_file(conn, cid, env, raw, actor, origin, receipt="", *, target=None, linked_key=None):
     """Totais documentais do grupo regular. A recepção do arquivo não confere crédito."""
     root = _xml_tree(raw)
     ns, _, tag = root.tag.rpartition("}")
@@ -251,7 +251,7 @@ def xml_file(conn, cid, env, raw, actor, origin, receipt=""):
         value = field(root, path)
         return cents(value) if value else None
 
-    target = company_row(conn, cid)["tax_id"]
+    target = target or company_row(conn, cid)["tax_id"]
     expected = "1" if environment(env) == BETA else "2"
     layouts = {
         "nfeProc": ("nfe", "NFe", "protNFe", "infNFe"),
@@ -330,6 +330,7 @@ def xml_file(conn, cid, env, raw, actor, origin, receipt=""):
         if (
             origin not in ("recepção",)
             and target != key[6:20]
+            and linked_key != key
             and not conn.execute(
                 "SELECT 1 FROM rtc_rows r JOIN rtc_files f ON f.id=r.file_id WHERE f.company_id=? AND f.env=? AND r.doc=?",
                 (cid, env, key),

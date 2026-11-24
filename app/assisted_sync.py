@@ -318,10 +318,8 @@ async def run(db):
 
     while True:
         try:
-            from .intake import process
-            ingested = await asyncio.to_thread(process, db)
             await asyncio.to_thread(schedule, db)
-            busy = await asyncio.to_thread(step, db) or ingested
+            busy = await asyncio.to_thread(step, db)
             indexed = await asyncio.to_thread(backfill, db)
             busy = await asyncio.to_thread(ibs_step, db) or busy
         except Exception:

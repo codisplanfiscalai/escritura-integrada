@@ -2,7 +2,7 @@
 
 ## Fluxo do escritório
 
-Cadastre um CNPJ na empresa ativa e uma credencial por origem no menu Integrações. O Escritura associa essa credencial à empresa, ao CNPJ do cadastro, ao usuário delegante, às permissões vigentes e à validade. Com esta versão, estabelecimentos com CNPJs diferentes usam cadastros e credenciais distintos. O rótulo ERP/Agente é informativo; a autoria auditável é o ID da credencial.
+Cadastre um CNPJ na empresa ativa e uma credencial por origem no menu Integrações. O Escritura associa essa credencial à empresa, ao CNPJ do cadastro, ao usuário delegante, às permissões vigentes e à validade. Para uma filial, use um estabelecimento ativo do cadastro de mestres. Na criação da credencial, informe `establishment_id` e o escopo exclusivo `assisted:ingest`. O pareamento retorna o CNPJ dessa filial. A desativação impede novos envios; a prévia grava o vínculo do estabelecimento no documento. O rótulo ERP/Agente é informativo; a autoria auditável é o ID da credencial.
 
 Em **Fiscal → Apuração assistida → Recepção de integrações**, abra o protocolo. Confira cada arquivo, a versão do leiaute, o motivo de revisão e a competência. A publicação interna dá acesso ao acervo somente a usuários autorizados. Selecione arquivos disponíveis e gere a prévia. Em **Importações fiscais**, confira os itens, ajuste o CFOP e as datas e confirme a escrituração em lote. A confirmação revalida competência, cancelamentos e versões em transação. Documentos recebidos em ambiente de teste não são encaminhados por essa tela à escrituração.
 

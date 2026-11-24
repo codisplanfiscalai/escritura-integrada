@@ -91,7 +91,8 @@ class Connection:
 def migrations():
     # Single multi-statement native script is trusted versioned application code.
     return (Migration(1,'operational_schema',((DATA/'001.sql').read_text(), (DATA/'002_triggers.sql').read_text())),
-            Migration(2,'assisted_intake',((DATA/'003_assisted_intake.sql').read_text(),)))
+            Migration(2,'assisted_intake',((DATA/'003_assisted_intake.sql').read_text(),)),
+            Migration(3,'intake_bindings',((DATA/'004_intake_bindings.sql').read_text(),)))
 
 
 def reset_sequences(conn, reservations=None):

@@ -25,7 +25,7 @@
  sum(CASE WHEN role='ibs' THEN (data::jsonb ->> 'DEBITO_EM_ABERTO')::bigint END) ibs_change,
  sum(CASE WHEN role='pagamento' THEN (data::jsonb ->> 'principal')::bigint END) payments,
  sum(CASE WHEN role='recolhimento' THEN (data::jsonb ->> 'principal')::bigint END) collections,
- bool_or(role='ibs') has_ibs,bool_or(conflict) conflict,
+ bool_or(role='ibs') has_ibs,(bool_or(conflict) OR count(DISTINCT CASE WHEN role IN ('emitido','recebido') THEN role END)>1) conflict,
  bool_or(cancels.doc IS NOT NULL) cancelled,
  max(acquired) acquired,string_agg(DISTINCT origin,',') origin
  FROM current LEFT JOIN cancels ON current.doc=cancels.doc GROUP BY current.doc

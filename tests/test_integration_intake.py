@@ -124,6 +124,57 @@ class IntakeTests(unittest.TestCase):
             self.core.documents(self.a["id"], "2026-11")[0]["status"], "booked"
         )
 
+    def test_credential_limited_to_registered_establishment(self):
+        cid = self.a["id"]
+        base = self.a["tax_id"][:8] + "0002"
+        tax = base + fixtures.cnpj_digits(base)
+        master = self.core.save_master(
+            cid,
+            "establishment",
+            {"code": "FILIAL", "name": "Filial", "tax_id": tax, "data": {}},
+            "Teste",
+        )
+        response = self.client.post(
+            self.scope("/integrations/credentials"),
+            json={"scopes": ["assisted:ingest"], "establishment_id": master["id"]},
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        auth = {"Authorization": "Bearer " + response.json()["token"]}
+        url = f"/integrations/v1/companies/{cid}/batches"
+        self.assertEqual(
+            self.client.get(url + "/binding", headers=auth).json()["establishment"], tax
+        )
+        opts = {"env": BETA, "filename": "nota.xml", "establishment": self.a["tax_id"]}
+        xml = (
+            (Path(__file__).parent / "fixtures/nfe_ficticia.xml")
+            .read_bytes()
+            .replace(b"12345678000195", tax.encode())
+            .replace(b"<tpAmb>2", b"<tpAmb>1")
+        )
+        self.assertEqual(
+            self.client.post(url, headers=auth, params=opts, content=xml).status_code,
+            403,
+        )
+        opts["establishment"] = tax
+        result = self.client.post(url, headers=auth, params=opts, content=xml)
+        self.assertEqual(result.status_code, 202, result.text)
+        intake.process(self.core.db)
+        key = result.json()["protocol"]
+        result = self.client.post(
+            self.scope("/assisted/inbox/" + key + "/preview"),
+            json={"period": "2026-11", "positions": [1]},
+        )
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(
+            result.json()["documents"][0]["establishment_id"], master["id"]
+        )
+        with self.core.db.transaction() as conn:
+            conn.execute("UPDATE masters SET active=0 WHERE id=?", (master["id"],))
+        self.assertEqual(
+            self.client.post(url, headers=auth, params=opts, content=xml).status_code,
+            403,
+        )
+
     def test_event_before_recipient_xml_and_closed_period(self):
         self.a = self.create_company("EVENTO", "123456780001")
         cid = self.a["id"]

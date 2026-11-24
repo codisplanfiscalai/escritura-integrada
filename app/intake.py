@@ -29,10 +29,32 @@ CREATE INDEX IF NOT EXISTS intake_pending ON intake_batches(state,created);
 
 
 DDL += SCHEMA
+DDL += """
+CREATE TABLE IF NOT EXISTS intake_bindings(
+ credential TEXT PRIMARY KEY REFERENCES integration_credentials(id) ON DELETE CASCADE,
+ company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+ unit_id INTEGER NOT NULL REFERENCES masters(id), tax_id TEXT NOT NULL);
+"""
+
+
+def authorized_unit(conn, cid, credential):
+    row = conn.execute(
+        "SELECT unit_id,tax_id FROM intake_bindings WHERE company_id=? AND credential=?",
+        (cid, credential),
+    ).fetchone()
+    if not row:
+        return company_row(conn, cid)["tax_id"]
+    unit = conn.execute(
+        "SELECT tax_id FROM masters WHERE company_id=? AND id=? AND kind='establishment' AND active=1",
+        (cid, row["unit_id"]),
+    ).fetchone()
+    if not unit or unit[0] != row["tax_id"]:
+        raise DomainError("Estabelecimento desativado.", 403)
+    return unit[0]
 
 
 def receive(conn, cid, cred, establishment, env, origin, name, raw):
-    if company_row(conn, cid)["tax_id"] != establishment:
+    if authorized_unit(conn, cid, cred) != establishment:
         raise DomainError("Estabelecimento fora da autorização.", 403)
     if (
         origin not in ("ERP", "Agente")
@@ -87,8 +109,8 @@ def classify(conn, batch, raw):
         ):
             key = root.findtext("{*}retEvento/{*}infEvento/{*}chNFe", "")
             known = conn.execute(
-                "SELECT 1 FROM rtc_files f JOIN rtc_rows r ON r.file_id=f.id WHERE f.company_id=? AND f.env=? AND r.doc=? AND r.role IN ('emitido','recebido')",
-                (cid, batch["env"], key),
+                "SELECT 1 FROM intake_files f JOIN intake_batches b ON b.protocol=f.protocol WHERE b.company_id=? AND b.env=? AND b.establishment=? AND f.doc=? AND f.state='disponivel'",
+                (cid, batch["env"], batch["establishment"], key),
             ).fetchone()
             if len(key) == 44 and key[6:20] != batch["establishment"] and not known:
                 return (
@@ -99,14 +121,21 @@ def classify(conn, batch, raw):
                     "",
                     key,
                 )
+        company_tax = company_row(conn, cid)["tax_id"]
+        origin = (
+            batch["origin"]
+            if batch["establishment"] == company_tax
+            else batch["origin"] + " · " + batch["establishment"]
+        )
         fid = xml_file(
             conn,
             cid,
             batch["env"],
             raw,
             batch["credential"],
-            batch["origin"],
+            origin,
             batch["protocol"],
+            target=batch["establishment"],
         )
         row = conn.execute(
             "SELECT doc,period,role FROM rtc_rows WHERE file_id=?", (fid,)
@@ -115,8 +144,8 @@ def classify(conn, batch, raw):
             evaluate(conn, cid, batch["env"], digest(raw), root, row["role"])
             pending = conn.execute(
                 """SELECT f.protocol,f.position,f.raw,b.origin,b.credential FROM intake_files f JOIN intake_batches b ON b.protocol=f.protocol
-                WHERE b.company_id=? AND b.env=? AND f.doc=? AND f.state='aguardando_xml'""",
-                (cid, batch["env"], row["doc"]),
+                WHERE b.company_id=? AND b.env=? AND b.establishment=? AND f.doc=? AND f.state='aguardando_xml'""",
+                (cid, batch["env"], batch["establishment"], row["doc"]),
             ).fetchall()
             for event in pending:
                 try:
@@ -128,6 +157,8 @@ def classify(conn, batch, raw):
                         event["credential"],
                         event["origin"],
                         event["protocol"],
+                        target=batch["establishment"],
+                        linked_key=row["doc"],
                     )
                 except (ValueError, DomainError):
                     state, detail = (
@@ -171,7 +202,7 @@ def classify(conn, batch, raw):
 
         docs = intake_txt.documents(
             raw,
-            dict(company_row(conn, cid)),
+            dict(company_row(conn, cid)) | {"tax_id": batch["establishment"]},
             "origem.txt",
             digest(raw),
             json.loads(layout["columns_json"]),
@@ -179,7 +210,11 @@ def classify(conn, batch, raw):
         )
         return "TXT/" + sig, ver, "disponivel", "", docs[0]["issue_date"][:7], ""
     if sample.startswith(b"|0000|"):
-        result = parse_file("arquivo.sped", raw, dict(company_row(conn, cid)))
+        result = parse_file(
+            "arquivo.sped",
+            raw,
+            dict(company_row(conn, cid)) | {"tax_id": batch["establishment"]},
+        )
         version = sample.split(b"|", 3)[2][:12].decode("ascii", "replace")
         errors = [
             issue["message"]
@@ -362,5 +397,24 @@ def preview(core, cid, uid, actor, key, positions, competence):
             "content_base64": b64encode(stream.getvalue()).decode("ascii"),
         },
         actor,
-        intake_options={"intake_protocol": key, "intake_layouts": layouts},
+        intake_options={
+            "intake_protocol": key,
+            "intake_establishment": batch["establishment"],
+            "intake_layouts": layouts,
+        },
     )
+
+
+async def run(db):
+    import asyncio
+    import logging
+
+    while True:
+        try:
+            active = await asyncio.to_thread(process, db)
+        except Exception:
+            logging.getLogger(__name__).exception(
+                "Não foi possível processar a caixa de entrada."
+            )
+            active = False
+        await asyncio.sleep(0 if active else 2)

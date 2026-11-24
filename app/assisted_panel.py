@@ -31,7 +31,7 @@ POSITIONS = """
  sum(CASE WHEN role='ibs' THEN json_extract(data,'$.DEBITO_EM_ABERTO') END) ibs_change,
  sum(CASE WHEN role='pagamento' THEN json_extract(data,'$.principal') END) payments,
  sum(CASE WHEN role='recolhimento' THEN json_extract(data,'$.principal') END) collections,
- max(role='ibs') has_ibs,max(conflict) conflict,
+ max(role='ibs') has_ibs,(max(conflict) OR count(DISTINCT CASE WHEN role IN ('emitido','recebido') THEN role END)>1) conflict,
  max(cancels.doc IS NOT NULL) cancelled,
  max(acquired) acquired,group_concat(DISTINCT origin) origin
  FROM current LEFT JOIN cancels ON current.doc=cancels.doc GROUP BY current.doc
