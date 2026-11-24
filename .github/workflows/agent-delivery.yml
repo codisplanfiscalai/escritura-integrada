@@ -4,6 +4,9 @@ on:
   push:
     branches: [main, 'entregas/agente-sync/**']
     paths: ['agent/**', '.github/workflows/agent-delivery.yml']
+concurrency:
+  group: instaladores-agente-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:

@@ -64,7 +64,8 @@ impl SharedState {
                 ),
             });
         }
-        crate::identity::import_legacy(&db_path, &data_dir).map_err(|e| e.to_string())?;
+        storage_contract::legacy_accounts::import_legacy(&db_path, &data_dir)
+            .map_err(|e| e.to_string())?;
         if preserved_legacy_credentials || legacy_credential_restored {
             if let Err(error) = bootstrap::remove_legacy_file(&db_path) {
                 eprintln!(

@@ -2,6 +2,9 @@ name: Validação do agente Tauri
 on:
   pull_request:
     paths: ['agent/**', '.github/workflows/agent-*.yml']
+concurrency:
+  group: validar-agente-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -42,6 +45,7 @@ jobs:
         run: |
           cargo fmt --check --manifest-path src-tauri/Cargo.toml
           cargo test --locked --manifest-path src-tauri/Cargo.toml
+          cargo run --manifest-path tests/legacy-migration-harness/Cargo.toml --locked
           python -m pip install cryptography
           python packaging/test-upgrade.py
       - name: Parear e entregar à API real por HTTPS com PostgreSQL de teste
