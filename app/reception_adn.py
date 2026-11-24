@@ -8,7 +8,7 @@ import json
 import re
 from datetime import datetime
 
-from .importers import ImportProblem, MAX_ARCHIVE_MEMBERS, MAX_FILE_BYTES, _xml_tree
+from .importers import ImportProblem, MAX_FILE_BYTES, _xml_tree
 from .reception import _inflate, adn_nsu
 
 PROFILE = 'adn-contribuintes-json-v1-recovered-271e9577'
@@ -85,7 +85,7 @@ def read_adn_distribution(payload, cursor, environment, expected_mode):
     processed=_date(payload.get('DataHoraProcessamento'))
     _optional_text(payload.get('VersaoAplicativo'))
     packets=payload.get('LoteDFe')
-    if not isinstance(packets,list) or not 1 <= len(packets) <= MAX_ARCHIVE_MEMBERS:
+    if not isinstance(packets,list) or not packets:
         _invalid('ADN_LOT_INVALID')
     old=int(adn_nsu(cursor))
     seen,entries=set(),[]

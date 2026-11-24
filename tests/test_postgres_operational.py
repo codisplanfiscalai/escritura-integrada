@@ -257,4 +257,6 @@ class PostgresVaultTests(PostgresFixture,_vault.VaultTests): pass
 # Avoid discovery of the imported SQLite superclass under a second name.
 del _CoreApiTests
 
-if __name__=='__main__':unittest.main()
+if __name__=='__main__':
+    from test_service_register_postgres import ServiceRegisterTests, ServiceCursorTests, ServiceGoodsTests, ServiceMigrationTests
+    unittest.main()

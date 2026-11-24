@@ -224,6 +224,8 @@ def create_app(data_dir=None, demo=False):
             raise DomainError("A data de escrituração pertence a outro exercício. Selecione o ano correto e reabra a operação.", 409, "stale_context")
         return competence
 
+    from .service_api import register as register_services
+    register_services(application,core,actor,check_period)
     from .reception_api import register as register_reception
     register_reception(application,core,actor,check_period)
     from .assisted_api import register as register_assisted
@@ -476,7 +478,9 @@ def create_app(data_dir=None, demo=False):
     @application.post("/api/companies/{cid}/imports/preview")
     def preview_import(cid: int, request: Request, payload: dict[str, Any] = Body(...)):
         check_period(request, payload.get("period"))
-        return core.preview_import(cid, payload, actor(request))
+        origin=payload.get("origin","api")
+        if origin not in ("api","xml"): raise DomainError("Origem da importação inválida.")
+        return core.preview_import(cid, payload, actor(request), service_origin=origin)
 
     @application.get("/api/companies/{cid}/imports/{item_id}")
     def import_detail(cid: int, item_id: int):

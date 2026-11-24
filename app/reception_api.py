@@ -61,21 +61,21 @@ def register(app,core,actor,check_period):
             'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Document-Renderer':renderer})
 
     @app.get('/api/companies/{cid}/reception/{provider}')
-    def overview(cid:int,provider:str,request:Request,year:int,environment:str|None=None,query:str='',offset:int=0,direction:str='',competence:str=''):
-        return workspace().overview(cid,request.state.session['user']['id'],provider,environment,year,query,offset,direction,competence)
+    def overview(cid:int,provider:str,request:Request,year:int,environment:str|None=None,query:str='',offset:int=0,direction:str='',competence:str='',target:str=''):
+        return workspace().overview(cid,request.state.session['user']['id'],provider,environment,year,query,offset,direction,competence,target)
 
     @app.get('/api/companies/{cid}/reception/{provider}/receipts')
-    def receipt_history(cid:int,provider:str,request:Request,environment:str,year:int,offset:int=0):
-        return workspace().receipt_history(cid,request.state.session['user']['id'],provider,environment,year,offset)
+    def receipt_history(cid:int,provider:str,request:Request,environment:str,year:int,offset:int=0,target:str=''):
+        return workspace().receipt_history(cid,request.state.session['user']['id'],provider,environment,year,offset,target)
 
     @app.get('/api/companies/{cid}/reception/{provider}/report')
-    def report(cid:int,provider:str,request:Request,environment:str,year:int,query:str='',direction:str='',competence:str='',view:str='documents'):
-        raw=workspace().report(cid,request.state.session['user']['id'],provider,environment,year,query,direction,competence,view)
+    def report(cid:int,provider:str,request:Request,environment:str,year:int,query:str='',direction:str='',competence:str='',view:str='documents',target:str=''):
+        raw=workspace().report(cid,request.state.session['user']['id'],provider,environment,year,query,direction,competence,view,target)
         return Response(raw,media_type='text/csv; charset=utf-8',headers={'Content-Disposition':'attachment; filename="acervo-'+provider+'-'+str(year)+'.csv"'})
 
     @app.get('/api/companies/{cid}/reception/{provider}/documents/{rid}')
-    def versions(cid:int,provider:str,rid:str,request:Request,environment:str,year:int,offset:int=0):
-        return workspace().versions(cid,request.state.session['user']['id'],provider,environment,year,rid,offset)
+    def versions(cid:int,provider:str,rid:str,request:Request,environment:str,year:int,offset:int=0,target:str=''):
+        return workspace().versions(cid,request.state.session['user']['id'],provider,environment,year,rid,offset,target)
 
     @app.post('/api/companies/{cid}/reception/{provider}/check')
     def check(cid:int,provider:str,request:Request,payload:dict=Body(...)):
@@ -95,8 +95,8 @@ def register(app,core,actor,check_period):
         return app.state.reception_automation.save(cid,request.state.session['user']['id'],actor(request),provider,payload)
 
     @app.get('/api/companies/{cid}/reception-settings')
-    def settings(cid:int,request:Request):
-        return workspace().settings(cid,request.state.session['user']['id'])
+    def settings(cid:int,request:Request,target:str=''):
+        return workspace().settings(cid,request.state.session['user']['id'],target)
 
     @app.put('/api/companies/{cid}/reception-settings')
     def save_settings(cid:int,request:Request,payload:dict=Body(...)):

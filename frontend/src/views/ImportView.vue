@@ -141,7 +141,7 @@ async function analyze(){
     const content=await encode(selectedFile);
     if(seq!==sequence)return;
     processingStage.value='Analisando documentos e preparando a prévia…';
-    const data=await api(scope('/imports/preview',ctx.id),{method:'POST',body:{filename:selectedFile.name,content_base64:content,period:ctx.period,options:settings,bank_account:bank}});
+    const data=await api(scope('/imports/preview',ctx.id),{method:'POST',body:{origin:"xml",filename:selectedFile.name,content_base64:content,period:ctx.period,options:settings,bank_account:bank}});
     if(seq!==sequence||ctx.id!==state.companyId||(ctx.period.slice(0,4)!==state.period.slice(0,4)||ctx.module!==state.module))return;
     postingSequence++;postingPreview.value=null;cfopOverrides.value={};documentOverrides.value={};wholeDocumentCfop.value={};purchaseDestination.value='';batchTotalReview.value=null;createPayables.value=false;generatedPayables.value=emptyGeneratedPlan();supplierTaxIds.value='';visualPreview.value=null;result.value=null;preview.value=data;selected.value=[...(data.documents||[]),...(data.transactions||[])].filter(r=>r._eligibility?.status==='eligible').map(r=>r._selection);previewContext.value=ctx;await reload();if(seq!==sequence||ctx.id!==state.companyId||ctx.module!==state.module)return;busy.value=false;if(directPosting.value)await preparePosting();if(seq===sequence){rememberReview();showHistory.value=false;await focusPanel(previewPanel);}
   }catch(e){if(seq===sequence)error.value=e.message;}finally{if(seq===sequence)busy.value=false;}

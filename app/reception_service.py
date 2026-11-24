@@ -20,13 +20,13 @@ from .reception import (ADN_ENDPOINTS, NFE_ENDPOINTS, adn_rejection, adn_request
                         nfe_request, read_nfe_distribution)
 from .reception_credentials import _cnpj, query_cnpj
 from .reception_vault import CompanyA1Vault
-from .reception_configuration import require_configuration
+from .reception_configuration import require_configuration, target_company
 from .reception_transport import MtlsTransport
 
 STATE_SCOPE = 'fiscal-reception-state-v1'
 RUN_SCOPE = 'fiscal-reception-run-v1'
 LEASE_SECONDS = 600
-# End-of-stream only, matching the national module's conservative policy.
+# Manual da API do ADN, distribuição: uma hora após a indicação de fim da sequência.
 # Positive pages continue immediately unless the server supplies Retry-After.
 ADN_EMPTY_COOLDOWN_SECONDS = 3600
 UF_CODES = dict(zip(['RO','AC','AM','RR','PA','AP','TO','MA','PI','CE','RN','PB','PE','AL','SE','BA','MG','ES','RJ','SP','PR','SC','RS','MS','MT','GO','DF'],
@@ -85,13 +85,14 @@ class ReceptionService:
         return credential,mode
 
     def query(self, cid, payload, actor, uid, *, expected_configuration=None):
-        if not isinstance(payload, dict) or set(payload) - {'provider','environment','period','idempotency_key'}:
+        if not isinstance(payload, dict) or set(payload) - {'provider','environment','period','idempotency_key','target'}:
             raise DomainError('Informe somente provedor, ambiente, competência e chave idempotente; certificados e URLs não são aceitos pela API.')
         provider, environment = payload.get('provider'), payload.get('environment')
         self._spec(provider, environment)
         competence, key = period(payload.get('period')), self._key(payload.get('idempotency_key'))
         with self.db.read() as conn:
             company = self._access(conn, uid, cid, 'import')
+            company=target_company(conn,cid,payload.get('target'))
             target = query_cnpj(company['tax_id'],provider)
             revision=self.credentials.revision(conn,cid) if hasattr(self.credentials,'revision') else None
             identity = digest({'provider':provider,'environment':environment,'period':competence,'target':target})
@@ -99,7 +100,7 @@ class ReceptionService:
             if old:
                 return self._repeat(old, identity)
             if expected_configuration is not None:
-                require_configuration(conn,cid,provider,self.credentials,expected_configuration,environment)
+                require_configuration(conn,cid,provider,self.credentials,expected_configuration,environment,target)
         credential,mode=self.local_identity(cid,company,provider,environment)
         state_key = provider + ':' + environment + ':' + target
         lease = uuid.uuid4().hex
@@ -108,7 +109,8 @@ class ReceptionService:
             if hasattr(self.credentials,'revision') and self.credentials.revision(conn,cid)!=revision:
                 raise DomainError('A configuração A1 mudou. Reabra a consulta.',409,'stale_credential')
             if expected_configuration is not None:
-                require_configuration(conn,cid,provider,self.credentials,expected_configuration,environment)
+                require_configuration(conn,cid,provider,self.credentials,expected_configuration,environment,target)
+            current=target_company(conn,cid,payload.get('target'))
             if current['tax_id'] != target or current['state'] != company['state']:
                 raise DomainError('Cadastro da empresa mudou; consulta não executada.',409,'stale_company')
             from .operational_settings import ensure_import_allowed
@@ -119,13 +121,18 @@ class ReceptionService:
             state = self._state(conn,cid,state_key)
             stamp = self.clock()
             if state['lease_until'] > stamp:
-                raise DomainError('Já existe consulta desta inscrição/provedor/ambiente em andamento ou aguardando recuperação.',409,'reception_busy')
+                active_key=state.get('active_receipt')
+                if active_key and expected_configuration is not None:
+                    run=self._operation(conn,cid,RUN_SCOPE,active_key)
+                    if run and run['request_hash']==identity:
+                        return dict(json.loads(run['result_json']),receipt_key=active_key,reused=True)
+                raise DomainError('Consulta em execução para este estabelecimento e ambiente.',409,'reception_busy')
             if state['next_allowed_at'] > stamp:
                 raise DomainError('Aguarde o intervalo de consulta compartilhado desta empresa.',429,'reception_cooldown')
             cursor = state['cursor']
             # Reserve the external attempt before sending. An interrupted process
             # leaves a lease and idempotent uncertain run, never an advanced cursor.
-            state.update(lease_id=lease,lease_until=stamp+LEASE_SECONDS,next_allowed_at=stamp+(3600 if provider=='nfe_distribution' else 0))
+            state.update(lease_id=lease,active_receipt=key,lease_until=stamp+LEASE_SECONDS,next_allowed_at=stamp+(3600 if provider=='nfe_distribution' else 0))
             self._save_state(conn,cid,state_key,state)
             conn.execute('INSERT INTO operations(company_id,scope,key,request_hash,result_json,created_at) VALUES(?,?,?,?,?,?)',
                          (cid,RUN_SCOPE,key,identity,pack({'state':'in_progress','provider':provider,'environment':environment,'period':competence,'cursor_before':cursor}),now()))
@@ -184,9 +191,9 @@ class ReceptionService:
                                  'review_pending':True,'has_more':proposed<response['reported_max_nsu'],
                                  'reported_max_nsu':response['reported_max_nsu']},proposed,max(response['cooldown_seconds'],reply.retry_after)
             if response['status_code']=='656' and proposed is not None and proposed>cursor:
-                return metadata|{'state':'cursor_synchronized','status_code':'656','has_more':False,
+                return metadata|{'state':'cursor_review','status_code':'656','has_more':False,
                                  'documents_downloaded':False,'missing_documents_review':True,
-                                 'synchronized_from':cursor,'synchronized_to':proposed},proposed,3600
+                                 'reported_last_nsu':proposed},cursor,3600
             return metadata|{'state':'rejected','status_code':response['status_code']},cursor,max(3600,response['cooldown_seconds'])
         if provider == 'nfse_adn':
             try:
@@ -217,6 +224,7 @@ class ReceptionService:
     def _finish(self,cid,uid,actor,key,identity,state_key,lease,target,competence,result,proposed,cooldown,raw):
         with self.db.transaction() as conn:
             company = self._access(conn,uid,cid,'import')
+            company=target_company(conn,cid,target)
             if company['tax_id'] != target:
                 raise DomainError('Empresa alterada durante a consulta; cursor preservado.',409,'stale_company')
             state = self._state(conn,cid,state_key)
@@ -248,9 +256,14 @@ class ReceptionService:
                 if xml is not None:
                     entry['file_id'] = store_file(self.db,conn,cid,int(competence[:4]),'originals',
                         'adn-'+key+'-'+entry['nsu']+'.xml',xml,actor)
+                    if provider == 'nfse_adn' and entry.get('document_type') in {'NFSE','EVENTO'}:
+                        from .service_register import capture_source
+                        capture_source(self.db,conn,cid,xml,'adn-'+entry['nsu']+'.xml',competence,actor,
+                                       'adn',key+':'+entry['nsu'],file_id=entry['file_id'],
+                                       transport_environment=environment,transport_key=entry.get('access_key'),selected=target)
                 if provider == 'nfse_adn' and proposed != state['cursor'] and not entry.get('file_id'):
                     raise DomainError('XML íntegro obrigatório antes de avançar NSU ADN.',409,'reception_original_required')
-            state.update(cursor=proposed,lease_id=None,lease_until=0,next_allowed_at=self.clock()+max(0,cooldown),last_receipt=key)
+            state.update(cursor=proposed,active_receipt=None,lease_id=None,lease_until=0,next_allowed_at=self.clock()+max(0,cooldown),last_receipt=key)
             self._save_state(conn,cid,state_key,state)
             conn.execute('UPDATE operations SET result_json=? WHERE company_id=? AND scope=? AND key=? AND request_hash=?',
                          (pack(result),cid,RUN_SCOPE,key,identity))

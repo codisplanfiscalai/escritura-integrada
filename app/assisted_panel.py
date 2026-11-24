@@ -1,6 +1,7 @@
 from datetime import datetime, timezone, timedelta
 import json
 from .assisted_store import environment
+from .sql_support import dialect
 from .core import DomainError, now, period
 
 # Latest version per operation; simultaneous, contradictory evidence is explicit.
@@ -13,7 +14,7 @@ POSITIONS = """
  (f.kind='xml' OR f.origin IN ('API RFB','API CGIBS') OR ?='all')
  ), current AS (
  SELECT doc,role,identity,min(data) data,COUNT(DISTINCT fingerprint)>1 conflict,
- max(acquired) acquired, group_concat(DISTINCT origin) origin
+ max(acquired) acquired, {origins} origin
  FROM ranked WHERE ranking=1 GROUP BY doc,role,identity
  ), cancels AS (
  SELECT DISTINCT r.doc FROM rtc_files f JOIN rtc_rows r ON r.file_id=f.id
@@ -21,19 +22,19 @@ POSITIONS = """
  ), positions AS (
  SELECT current.doc,
  max(CASE WHEN role IN ('emitido','recebido') THEN role END) direction,
- max(CASE WHEN role IN ('emitido','recebido') THEN json_extract(data,'$.number') END) number,
- max(CASE WHEN role IN ('emitido','recebido') THEN json_extract(data,'$.cbs') END) xml_cbs,
- max(CASE WHEN role IN ('emitido','recebido') THEN json_extract(data,'$.ibs') END) xml_ibs,
- sum(CASE WHEN role='debito' THEN json_extract(data,'$."cbs.apurado"') END) debit,
- sum(CASE WHEN role='debito' THEN json_extract(data,'$."cbs.saldoDevedor"') END) due,
- sum(CASE WHEN role='credito' THEN json_extract(data,'$."cbs.apurado"') END) credit,
- sum(CASE WHEN role='credito' THEN json_extract(data,'$."cbs.apropriacao.apropriado"') END) appropriated,
- sum(CASE WHEN role='ibs' THEN json_extract(data,'$.DEBITO_EM_ABERTO') END) ibs_change,
- sum(CASE WHEN role='pagamento' THEN json_extract(data,'$.principal') END) payments,
- sum(CASE WHEN role='recolhimento' THEN json_extract(data,'$.principal') END) collections,
- max(role='ibs') has_ibs,max(conflict) conflict,
- max(cancels.doc IS NOT NULL) cancelled,
- max(acquired) acquired,group_concat(DISTINCT origin) origin
+ max(CASE WHEN role IN ('emitido','recebido') THEN {number} END) number,
+ max(CASE WHEN role IN ('emitido','recebido') THEN {cbs} END) xml_cbs,
+ max(CASE WHEN role IN ('emitido','recebido') THEN {ibs} END) xml_ibs,
+ sum(CASE WHEN role='debito' THEN {cbs_apurado} END) debit,
+ sum(CASE WHEN role='debito' THEN {cbs_saldoDevedor} END) due,
+ sum(CASE WHEN role='credito' THEN {cbs_apurado} END) credit,
+ sum(CASE WHEN role='credito' THEN {cbs_apropriacao_apropriado} END) appropriated,
+ sum(CASE WHEN role='ibs' THEN {DEBITO_EM_ABERTO} END) ibs_change,
+ sum(CASE WHEN role='pagamento' THEN {principal} END) payments,
+ sum(CASE WHEN role='recolhimento' THEN {principal} END) collections,
+ {any_flag}(role='ibs') has_ibs,{any_flag}(conflict) conflict,
+ {any_flag}(cancels.doc IS NOT NULL) cancelled,
+ max(acquired) acquired,{origins} origin
  FROM current LEFT JOIN cancels ON current.doc=cancels.doc GROUP BY current.doc
  ), compared AS (
  SELECT *,CASE WHEN conflict THEN 'Conflito de versões' WHEN cancelled THEN 'Cancelamento recebido'
@@ -46,15 +47,26 @@ POSITIONS = """
 """
 
 
+def positions_sql(conn):
+    fields={}
+    for key in ('number','cbs','ibs','cbs.apurado','cbs.saldoDevedor','cbs.apropriacao.apropriado','DEBITO_EM_ABERTO','principal'):
+        path=json.dumps(key) if '.' in key else key
+        pg="(data::jsonb ->> '"+key+"')"
+        fields[key.replace('.','_')]=dialect(conn,"json_extract(data,'$."+path+"')",pg if key=='number' else pg+'::bigint')
+    return POSITIONS.format(**fields,origins=dialect(conn,'group_concat(DISTINCT origin)',"string_agg(DISTINCT origin,',')"),
+                            any_flag=dialect(conn,'max','bool_or'))
+
+
 def panel(conn, cid, env, pa, page=1, query="", status="", source="api"):
     if source not in ("api", "all"):
         raise DomainError("Fonte de posição inválida.")
     params = (cid, environment(env), period(pa), source, cid, env)
     if page < 1 or page > 1000000 or len(query) > 120 or len(status) > 40:
         raise DomainError("Filtro inválido.")
+    positions=positions_sql(conn)
     totals = dict(
         conn.execute(
-            POSITIONS
+            positions
             + """
       SELECT COUNT(*) documents,
       SUM(CASE WHEN NOT conflict THEN payments END) payments,
@@ -71,12 +83,13 @@ def panel(conn, cid, env, pa, page=1, query="", status="", source="api"):
         ).fetchone()
     )
     where = " FROM compared WHERE (instr(doc,?)>0 OR instr(coalesce(number,''),?)>0) AND (?='' OR status=?)"
+    if getattr(conn,"backend","")=="postgresql": where=where.replace("instr(","strpos(")
     args = params + (query, query, status, status)
-    count = conn.execute(POSITIONS + "SELECT count(*)" + where, args).fetchone()[0]
+    count = conn.execute(positions + "SELECT count(*)" + where, args).fetchone()[0]
     rows = [
         dict(r)
         for r in conn.execute(
-            POSITIONS
+            positions
             + "SELECT *"
             + where
             + " ORDER BY acquired DESC,doc LIMIT 50 OFFSET ?",
@@ -118,9 +131,9 @@ def panel(conn, cid, env, pa, page=1, query="", status="", source="api"):
     incomplete = [
         dict(r)
         for r in conn.execute(
-            """SELECT request_id,count(*) total,sum(state='recebida') received,
+            """SELECT request_id,count(*) total,sum(CASE WHEN state='recebida' THEN 1 ELSE 0 END) received,
               max(detail) detail FROM rtc_ibs_parts WHERE company_id=? AND env=? GROUP BY request_id
-              HAVING sum(state='recebida')<count(*) ORDER BY max(created) DESC""",
+              HAVING sum(CASE WHEN state='recebida' THEN 1 ELSE 0 END)<count(*) ORDER BY max(created) DESC""",
             (cid, env),
         )
     ]

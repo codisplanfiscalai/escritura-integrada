@@ -61,6 +61,6 @@ def classify(raw,provider,target):
         if len(emitters) == 1 and identity(emitters[0], NFSE) == parties['issuer']:
             result['issuer_name'] = text(emitters[0], 'xNome', NFSE)
     emitted='issuer' in result['company_roles']
-    received=bool(set(result['company_roles'])&{'recipient','intermediary'})
+    received='recipient' in result['company_roles']
     result['direction']='both' if emitted and received else 'issued' if emitted else 'received' if received else 'unknown'
     return result

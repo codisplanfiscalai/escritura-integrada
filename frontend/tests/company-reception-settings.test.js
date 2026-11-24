@@ -48,8 +48,8 @@ test('NSU por ambiente acompanha estado salvo, confirma ajuste e preserva rascun
   assert.equal(v.cursorValues.value['nfse_adn:production'],'9007199254740993');assert.equal(v.dirty.value,false);
   v.cursorValues.value['nfe_distribution:production']='123';assert.equal(v.dirty.value,true);assert.equal(v.settingsDirty.value,false);
   const before=calls.length;await v.saveCursor('nfe_distribution','production');assert.equal(calls.length,before);
-  v.cursorConfirmed.value['nfe_distribution:production']=true;const saving=v.saveCursor('nfe_distribution','production');
-  assert.deepEqual(calls.at(-1).options.body,{provider:'nfe_distribution',environment:'production',cursor:'123',expected_revision:'revision-000000000000002',confirmed:true});
+  v.cursorConfirmed.value['nfe_distribution:production']=true;v.cursorReasons.value['nfe_distribution:production']='Conferência do NSU';const saving=v.saveCursor('nfe_distribution','production');
+  assert.deepEqual(calls.at(-1).options.body,{provider:'nfe_distribution',environment:'production',cursor:'123',expected_revision:'revision-000000000000002',confirmed:true,reason:'Conferência do NSU'});
   pending.shift().resolve(snap('000000000000123'));await saving;assert.equal(v.dirty.value,false);assert.equal(v.cursorConfirmed.value['nfe_distribution:production'],false);
   v.cursorValues.value['nfse_adn:production']='9223372036854775808';v.cursorConfirmed.value['nfse_adn:production']=true;
   const count=calls.length;await v.saveCursor('nfse_adn','production');assert.equal(calls.length,count);assert.match(v.error.value,/NSU inválido/);

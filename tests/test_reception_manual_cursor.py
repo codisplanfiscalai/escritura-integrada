@@ -22,7 +22,7 @@ class ManualCursorTests(unittest.TestCase):
         return r.json()
     def body(self,provider='nfe_distribution',environment='homologation',cursor='12'):
         snapshot=self.settings()['cursors'][provider][environment]
-        return {'provider':provider,'environment':environment,'cursor':cursor,'expected_revision':snapshot['revision'],'confirmed':True}
+        return {'provider':provider,'environment':environment,'cursor':cursor,'expected_revision':snapshot['revision'],'confirmed':True,'reason':'Conferência sintética da sequência'}
     def adjust(self,body,status=200):
         r=self.client.put(self.scope('/reception-settings/cursor'),json=body)
         self.assertEqual(status,r.status_code,r.text)
@@ -94,7 +94,7 @@ class ManualCursorTests(unittest.TestCase):
         self.adjust(base|{'environment':'restricted_production'},400)
         with self.core.db.transaction() as conn:
             conn.execute("UPDATE users SET role='operator' WHERE id=?",(self.uid,))
-            conn.execute('INSERT OR IGNORE INTO user_companies(user_id,company_id) VALUES(?,?)',(self.uid,self.a['id']))
+            conn.execute('INSERT INTO user_companies(user_id,company_id) VALUES(?,?) ON CONFLICT DO NOTHING',(self.uid,self.a['id']))
             conn.execute("INSERT INTO user_permissions VALUES(?,?,'system.companies','edit','deny')",(self.uid,self.a['id']))
         self.adjust(base,403)
     def test_adn_automatic_cursor_remains_precise_after_manual_seed(self):

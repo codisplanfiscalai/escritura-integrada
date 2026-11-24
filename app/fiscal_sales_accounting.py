@@ -172,6 +172,8 @@ class FiscalSalesAccountingMixin:
                 doc = self._document(conn, cid, item_id)
                 if ctx.get('year') and doc['period'][:4] != ctx['year']:
                     raise DomainError('Selecione o exercício da escrituração antes de integrar.', 409, 'stale_context')
+                if doc['model'] == 'NFSE':
+                    raise DomainError('Use a integração de serviços prestados ou tomados.',409,'service_book_only')
                 if doc['direction'] != direction:
                     raise DomainError('A seleção deve conter somente entradas fiscais.' if incoming else 'A integração selecionada aceita somente saídas fiscais.')
                 if doc['journal_id']:
