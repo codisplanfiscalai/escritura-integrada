@@ -14,7 +14,7 @@ import re
 import subprocess
 from urllib.parse import quote
 
-from .delivery_policy import delivery_mode, desktop_enabled, validate_delivery
+from .delivery_policy import delivery_mode, validate_delivery
 from .github_api import GitHub, GitHubError
 from .merge import MergeError, fetch_commits, merge_local, push_develop
 from .versioning import MANIFESTS, OPTIONAL_MANIFESTS, SemVer, choose_version, develop_version_after_main, manifest_versions, read_manifests, release_version, set_local, transform
@@ -473,7 +473,7 @@ def plan_pr(output):
     commit = subprocess.run(['git', 'rev-parse', 'HEAD'], check=True, capture_output=True, text=True).stdout.strip()
     plan = {'schema': 'escritura-ci-plan/1', 'branch': 'pr', 'channel': 'ci', 'version': version, 'source_sha': sha(commit), 'repository': os.environ.get('GITHUB_REPOSITORY', ''), 'publish': False}
     write_json(output, plan)
-    outputs({'version': version, 'source_sha': commit, 'channel': 'ci', 'desktop_enabled': desktop_enabled(os.environ.get('PR_BASE_BRANCH', ''))})
+    outputs({'version': version, 'source_sha': commit, 'channel': 'ci'})
     return plan
 
 

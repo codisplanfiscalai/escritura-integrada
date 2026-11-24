@@ -6,7 +6,7 @@ O repositório usa `main` para versões estáveis e `develop` para entregas de d
 
 | Arquivo | Disparo | Resultado | Permissões de escrita |
 |---|---|---|---|
-| `ci.yml` | PR para `main` ou `develop` | Testes, frontend/navegador e validação das seis imagens; Windows/macOS somente fora da pausa de develop; sem publicação | Nenhuma permissão de escrita no repositório ou no GHCR |
+| `ci.yml` | PR para `main` ou `develop` | Testes, frontend/navegador e validação das seis imagens; empacotamento desktop reservado à release; sem publicação | Nenhuma permissão de escrita no repositório ou no GHCR |
 | `release.yml` | Push em `main`/`develop` ou execução manual | Commit de versão, gates e GHCR; bundles/release completos em main ou com desktop retomado; sincronização após main | `contents: write` nos jobs que alteram refs/releases; `packages: write` somente em publicação; `actions: write` somente para dispatch e limpeza de caches em job separado |
 | `cache-cleanup.yml` | Diariamente às 04:23 UTC na branch padrão; manual em `main`/`develop`; também ao terminar release confiável | Plano ou exclusão limitada de caches elegíveis, com relatório | `actions: write`; não exclui releases |
 
@@ -14,13 +14,13 @@ As actions externas estão fixadas por SHA, com a versão correspondente em come
 
 ## Pausa temporária de desktop em develop
 
-`scripts/ci/delivery_policy.py` mantém `DEVELOP_DESKTOP_ENABLED = False`. PRs cuja **base** é `develop` não iniciam jobs Windows/macOS, não compilam instaladores e não executam seus smokes. PRs para `main` e outras bases continuam com a cobertura nativa completa. Linux, suite Python, testes de frontend/navegador, PostgreSQL de teste e smokes Docker continuam nas PRs conforme seus jobs existentes.
+`scripts/ci/delivery_policy.py` mantém `DEVELOP_DESKTOP_ENABLED = False`. PRs para qualquer base executam os testes de código, navegador e imagens sem empacotar o aplicativo desktop. Docker e Linux validam em paralelo o mesmo commit de integração e a mesma SemVer de teste.
 
 No push de `develop`, o plano grava `delivery_mode=ghcr_only`. A publicação exige Linux e Docker aprovados e os jobs nativos explicitamente `skipped`; falha/cancelamento nativo nunca equivale a sucesso. Não baixa/distribui ZIP, EXE ou PKG, não monta bundles offline e não cria/atualiza a pré-release GitHub. Publica as seis imagens por versão/digest, mantém seus smokes e promove somente o alias OCI `develop`. O recibo `escritura-ghcr-publication/1` identifica versão, SHA, run/tentativa e hash integral do manifesto de imagens. A promoção revalida contexto confiável, gates da mesma execução, head atual, leitura pública/digest/config da imagem e preservação de main/latest. Releases e assets históricos existentes não são removidos por essa pausa; nenhuma nova versão nativa é disponibilizada.
 
 `main` sempre usa `delivery_mode=full`: exige Windows x64 instalado, macOS arm64/x64 instalado/atualizado, Linux e Docker, inventário/hashes, carga offline e publicação estável; a pausa não autoriza pular nenhum desses gates. Retomar develop exige mudar a constante para `True` em PR revisada e validar o fluxo completo. Não há flag de execução manual que contorne essa política.
 
-**Limite temporário de cobertura:** PRs para develop deixam de provar empacotamento, instalação, integração gráfica e encerramento nativos Windows/macOS. Sucesso em Linux/Docker não atesta essas plataformas. As PRs abertas devem integrar esta alteração sequencialmente após sua aprovação/merge, para usar o novo workflow; execuções antigas continuam com o código antigo. Não cancelar nem repetir publicação de resultado incerto.
+Após a integração, a release constrói a interface uma vez para Linux, Windows e macOS. Docker inicia assim que a versão é reservada e reaproveita as bases GHCR por conteúdo. A suíte completa roda em Linux. Windows executa seus testes específicos e verifica o executável e o instalador. macOS verifica A1, instalação e interface nas duas arquiteturas. A publicação estável aguarda todos esses resultados.
 
 ## Política SemVer
 

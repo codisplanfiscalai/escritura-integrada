@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 import build_images as builds
 from image_handoff import archive_names, verify_handoff
 from image_tools import image_plan, sha256_file, write_json
-from scripts.ci.delivery_policy import delivery_mode, desktop_enabled
+from scripts.ci.delivery_policy import delivery_mode
 from scripts.ci.ghcr_publication import receipt
 from scripts.ci.release import validate_plan, publish, ReleaseError
 from scripts.ci.cleanup_actions import cleanup, select_caches
@@ -123,11 +123,10 @@ class DeliveryTests(unittest.TestCase):
         return value
 
     def test_pause_applies_only_develop_and_resume_is_explicit(self):
-        self.assertFalse(desktop_enabled('develop'))
-        for base in ('main', 'feature/chained', ''): self.assertTrue(desktop_enabled(base))
+        self.assertEqual(delivery_mode('develop'), 'ghcr_only')
+        self.assertEqual(delivery_mode('main'), 'full')
         with patch('scripts.ci.delivery_policy.DEVELOP_DESKTOP_ENABLED', True):
             self.assertEqual(delivery_mode('develop'), 'full')
-            self.assertTrue(desktop_enabled('develop'))
         value = self.fixture(); value.ci.update(branch='main', channel='production', tag='v1.0.0', version='1.0.0')
         with self.assertRaises(ValueError): validate_plan(value.ci)
 

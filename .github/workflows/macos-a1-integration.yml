@@ -38,15 +38,13 @@ jobs:
           cache-dependency-path: |
             docker/runtime.lock
             requirements-test.txt
-      - name: Compilar e verificar helper de produção sem dependência PyCA
-        run: python scripts/build_native_a1.py
+      - name: Verificar tipos do helper Swift
+        run: xcrun swiftc -typecheck -swift-version 5 -target "$(uname -m)-apple-macosx15.0" native/EscrituraA1.swift
       - name: Instalar runtime travado e dependências declaradas de teste
         run: |
           python -m scripts.ci.dependencies
           python -m pip install --only-binary=:all: --require-hashes -r docker/runtime.lock
           python -m pip install -c build/runtime-constraints.txt -r requirements-test.txt
           python -m pip check
-      - name: Validar helper assinado, CNPJ, validade, políticas e API com TLS local
-        run: |
-          python -m unittest discover -s tests -p test_reception_native.py -v
-          python -m unittest discover -s tests -p test_reception_native_macos.py -v
+      - name: Validar contrato Python do helper A1
+        run: python -m unittest discover -s tests -p test_reception_native.py -v
