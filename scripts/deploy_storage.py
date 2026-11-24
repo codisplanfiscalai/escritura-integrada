@@ -350,8 +350,14 @@ def make_plan(directory, project, reference, compose_file=None):
         raise StorageError("O Compose antigo deve estar no diretório da stack.")
     config = json.loads(docker("compose", "--project-directory", directory, "-p", project,
                                "-f", compose, "--profile", "*", "config", "--format", "json"))
-    if config.get("name") != project or set(config.get("services", {})) != set(TARGETS):
+    service_names = set(config.get('services', {}))
+    if config.get("name") != project or service_names not in (set(TARGETS), set(TARGETS) | {'app-data-init'}):
         raise StorageError("O Compose antigo não corresponde aos cinco serviços/projeto esperados.")
+    if 'app-data-init' in service_names:
+        app_mounts = [m for m in config['services']['app'].get('volumes', []) if m.get('target') == '/data']
+        init_mounts = config['services']['app-data-init'].get('volumes', [])
+        if len(app_mounts) != 1 or init_mounts != app_mounts:
+            raise StorageError('O preparador precisa usar somente o mesmo volume /data do app.')
     plan["compose_file"] = str(compose)
     for name, target in TARGETS.items():
         mounts = config["services"][name].get("volumes", [])
@@ -404,6 +410,8 @@ def make_plan(directory, project, reference, compose_file=None):
             plan["sources"][name] = info
         elif name == "app":
             raise StorageError("O volume original da aplicação não existe; nenhuma cópia foi iniciada.")
+    if 'app-data-init' in service_names:
+        plan['images']['app-data-init'] = plan['images']['app']
     return plan
 
 

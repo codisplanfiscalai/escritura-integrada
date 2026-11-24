@@ -95,6 +95,8 @@ def smoke(manifest):
     run(["docker", "network", "create", "--internal", network])
     run(["docker", "network", "create", application_network])
     try:
+        from smoke_container_data import smoke as smoke_container_data
+        results['checks'].extend(smoke_container_data(images['app']['reference']))
         run(["docker", "run", "--rm", "--pull", "never", "--network", "none", images["base"]["reference"], "python", "-m", "pip", "check"])
         results["checks"].append("base: dependências Python consistentes")
         pg_name=prefix+'-operational-postgres'

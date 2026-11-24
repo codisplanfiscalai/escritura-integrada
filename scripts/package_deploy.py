@@ -38,10 +38,12 @@ def deployment_env(manifest, environment):
 
 def release_compose(manifest):
     """Override explícito: só imagens/pull policy, nunca dados ou configuração privada."""
-    return {"services": {
+    services = {
         name: {"image": manifest["images"][name]["reference"], "pull_policy": "missing"}
         for name in ("app", *OPTIONAL_NAMES)
-    }}
+    }
+    services['app-data-init'] = dict(services['app'])
+    return {"services": services}
 
 
 def readme(manifest, environment):

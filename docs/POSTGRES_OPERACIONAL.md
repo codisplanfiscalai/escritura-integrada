@@ -227,6 +227,24 @@ sintéticos descartáveis, além dos ensaios preparatórios e da suíte agregada
 Consulte os resultados do SHA da PR: ausência de resultado, falha ou skip não é
 homologação. Sem merge, deploy ou migração de dados reais nesta tarefa.
 
+## Preparação automática dos diretórios do app
+
+O Compose inicia `app-data-init` antes de liberar o serviço `app`. O preparador
+usa a mesma imagem e o mesmo volume `/data`, cria `backup-control`, `work` e
+`restores` quando ausentes e ajusta o proprietário para `10001:10001`.
+Diretórios privados usam `0700`; arquivos da fila de backups usam `0600`.
+Os bytes e o histórico existente são preservados. Links e arquivos especiais
+na fila são recusados, e o preparador não percorre o restante do acervo do app.
+
+O preparador é um contêiner temporário sem rede, porta, senha PostgreSQL ou
+acesso aos volumes do cofre A1, PostgreSQL e MinIO. A API continua executando
+como `10001:10001`. Se a preparação falhar, o Compose bloqueia a subida do app
+e mostra o erro em `docker compose logs app-data-init`.
+
+Para receber essa automação, atualize tanto a imagem quanto o `compose.yaml`
+da release e preserve os valores do `.env` e o volume existente. Na próxima
+execução de `docker compose up -d`, a preparação ocorre automaticamente.
+
 ## Arquivos por empresa no MinIO
 
 Na stack que usará armazenamento de objetos, habilite o perfil `minio` em `COMPOSE_PROFILES`. Preserve os perfis já ativos e o diretório persistente de MinIO configurado no Compose. No serviço app, configure `ESCRITURA_MINIO_ENDPOINT=http://minio:9000` para a rede interna, `ESCRITURA_MINIO_BUCKET=escritura-arquivos`, `ESCRITURA_MINIO_ACCESS_KEY` e `ESCRITURA_MINIO_SECRET_KEY`. Para um serviço externo use HTTPS. Use um bucket exclusivo por instalação e uma credencial com acesso a seus objetos. O par `MINIO_ROOT_USER` e `MINIO_ROOT_PASSWORD` configura o servidor, e pode ser diferente da credencial do app.

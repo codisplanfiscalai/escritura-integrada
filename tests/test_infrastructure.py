@@ -153,12 +153,28 @@ class InfrastructureTests(unittest.TestCase):
         for environment in ("production", "develop"):
             path = ROOT / "deploy" / environment / "compose.yaml"
             data = json.loads(path.read_text())
-            self.assertEqual(set(data["services"]), {"app", *OPTIONAL_NAMES})
+            self.assertEqual(set(data["services"]), {"app", "app-data-init", *OPTIONAL_NAMES})
             self.assertTrue(data["networks"]["internal"]["internal"])
             self.assertEqual(data["services"]["app"]["networks"], ["application", "internal"])
             count = 0
             for name, service in data["services"].items():
                 self.assertNotIn("build", service)
+                if name == 'app-data-init':
+                    self.assertEqual(service['network_mode'], 'none')
+                    self.assertEqual(service['user'], '0:0')
+                    self.assertEqual(service['entrypoint'], ['python','-m','app.container_data'])
+                    self.assertEqual(service['volumes'], data['services']['app']['volumes'][:1])
+                    self.assertEqual(service['image'], data['services']['app']['image'])
+                    self.assertTrue(service['read_only'])
+                    self.assertEqual(service['cap_drop'], ['ALL'])
+                    self.assertEqual(set(service['cap_add']), {'CHOWN','DAC_OVERRIDE','FOWNER'})
+                    self.assertEqual(service['restart'], 'no')
+                    self.assertEqual(service['healthcheck'], {'disable':True})
+                    self.assertNotIn('ports', service)
+                    self.assertNotIn('environment', service)
+                    self.assertEqual(data['services']['app']['depends_on']['app-data-init']['condition'],
+                                     'service_completed_successfully')
+                    continue
                 self.assertNotIn("network_mode", service)
                 self.assertNotIn("privileged", service)
                 self.assertEqual(service["pull_policy"], "always" if name == "app" else "missing")
@@ -222,7 +238,7 @@ class InfrastructureTests(unittest.TestCase):
         for environment in ("production", "develop"):
             text = (ROOT / "deploy" / environment / "compose.yaml").read_text()
             required = re.findall(r"\$\{([A-Z_]+):?\?", text)
-            self.assertEqual(required, ["ESCRITURA_IMAGE", "POSTGRES_PASSWORD", "POSTGRES_PASSWORD"])
+            self.assertEqual(required, ["ESCRITURA_IMAGE", "POSTGRES_PASSWORD", "POSTGRES_PASSWORD", "ESCRITURA_IMAGE"])
             for name in ("REDIS_PASSWORD", "MYSQL_PASSWORD", "MYSQL_ROOT_PASSWORD", "MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD"):
                 self.assertIn("${" + name + ":-}", text)
 
@@ -296,9 +312,9 @@ class InfrastructureTests(unittest.TestCase):
         data = published_fixture()
         override = release_compose(data)
         self.assertEqual(set(override), {"services"})
-        self.assertEqual(set(override["services"]), {"app", *OPTIONAL_NAMES})
+        self.assertEqual(set(override["services"]), {"app", "app-data-init", *OPTIONAL_NAMES})
         for name, service in override["services"].items():
-            self.assertEqual(service, {"image": data["images"][name]["reference"], "pull_policy": "missing"})
+            self.assertEqual(service, {"image": data["images"]['app' if name=='app-data-init' else name]["reference"], "pull_policy": "missing"})
             self.assertNotIn(":develop", service["image"])
             self.assertNotIn("@", service["image"])
         # Release file is explicit, never an auto-loaded compose.override.yaml.
@@ -394,7 +410,7 @@ class InfrastructureTests(unittest.TestCase):
                     self.assertIn(b'COFRE A1', archive.read(next(n for n in archive.namelist() if Path(n).name == 'LEIA-ME.txt')))
                     # Assert the shipped bytes, not just equality to a possibly stale template.
                     for service_name, service in bundled_compose["services"].items():
-                        self.assertEqual(service["pull_policy"], "always" if service_name == "app" else "missing")
+                        self.assertEqual(service["pull_policy"], "always" if service_name in {"app","app-data-init"} else "missing")
                     self.assertEqual(['compose.yaml'], sorted(Path(n).name for n in archive.namelist() if Path(n).suffix in {'.yaml','.yml'}))
                     env_text = archive.read(next(n for n in archive.namelist() if Path(n).name == '.env')).decode()
                     env_values = dict(line.split('=',1) for line in env_text.splitlines() if line and not line.startswith('#'))

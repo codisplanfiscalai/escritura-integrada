@@ -66,6 +66,9 @@
       "depends_on": {
         "postgres": {
           "condition": "service_healthy"
+        },
+        "app-data-init": {
+          "condition": "service_completed_successfully"
         }
       }
     },
@@ -230,6 +233,37 @@
       "cap_drop": [
         "ALL"
       ]
+    },
+    "app-data-init": {
+      "image": "${ESCRITURA_IMAGE:?Use a imagem publicada ou o pacote de deploy da release}",
+      "pull_policy": "always",
+      "platform": "linux/amd64",
+      "user": "0:0",
+      "entrypoint": [
+        "python",
+        "-m",
+        "app.container_data"
+      ],
+      "volumes": [
+        "${ESCRITURA_APP_DATA_BIND:-app_data}:/data"
+      ],
+      "network_mode": "none",
+      "read_only": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "cap_add": [
+        "CHOWN",
+        "DAC_OVERRIDE",
+        "FOWNER"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "restart": "no",
+      "healthcheck": {
+        "disable": true
+      }
     }
   },
   "networks": {
