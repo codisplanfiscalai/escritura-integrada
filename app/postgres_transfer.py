@@ -21,12 +21,12 @@ FORMAT='escritura-postgresql-operational-1'
 MAX_BYTES=512*1024*1024
 
 
-def native_schema(conn):
+def native_schema(conn, versions=None):
     conn.execute('SELECT pg_advisory_xact_lock(1163084626,hashtext(current_schema()))')
     if conn.execute('SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() LIMIT 1').fetchone():
         raise ValueError('Destino não vazio. Nenhum dado existente será substituído.')
     conn.execute('CREATE TABLE _escritura_migrations(version integer PRIMARY KEY,name text NOT NULL,checksum text NOT NULL,applied_at timestamptz NOT NULL DEFAULT now())')
-    for m in migrations():
+    for m in migrations()[:versions]:
         for statement in m.statements: conn.execute(statement)
         conn.execute('INSERT INTO _escritura_migrations(version,name,checksum) VALUES(%s,%s,%s)',(m.version,m.name,m.checksum))
 
@@ -159,14 +159,15 @@ def restore_new(database,archive_path, *, verify_only=False):
         if {i.filename for i in infos}!=expected_names or len(infos)!=len(expected_names) or sum(i.file_size for i in infos)>MAX_BYTES:
             raise ValueError('Conteúdo/tamanho de backup inválido.')
         manifest=json.loads(archive.read('manifest.json'))
-        if manifest.get('format')!=FORMAT or manifest.get('migration_checksums')!=[m.checksum for m in migrations()] or set(manifest.get('tables',{}))!=set(MODEL['tables']):
+        history=manifest.get('migration_checksums',[])
+        if not isinstance(history,list) or not history or manifest.get('format')!=FORMAT or history!=[m.checksum for m in migrations()[:len(history)]] or set(manifest.get('tables',{}))!=set(MODEL['tables']):
             raise ValueError('Backup/schema incompatível.')
         # CREATE SCHEMA and all contents commit atomically. Random destination is
         # never accepted from an HTTP payload; a collision fails without overwrite.
         with PostgresDatabase(database.settings).transaction() as conn:
             conn.execute(sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(schema)))
             conn.execute(sql.SQL('SET LOCAL search_path TO {}, pg_catalog').format(sql.Identifier(schema)))
-            native_schema(conn);conn.execute('SET CONSTRAINTS ALL DEFERRED');suppress_events(conn,False)
+            native_schema(conn,len(history));conn.execute('SET CONSTRAINTS ALL DEFERRED');suppress_events(conn,False)
             for table in MODEL['tables']:
                 def rows():
                     with archive.open(table+'.jsonl') as stream:
@@ -183,6 +184,9 @@ def restore_new(database,archive_path, *, verify_only=False):
                     raise ValueError('Marcador de migração inválido.')
                 conn.execute('CREATE TABLE _escritura_import(source_sha256 text NOT NULL,imported_at timestamptz NOT NULL DEFAULT now())')
                 conn.execute('INSERT INTO _escritura_import VALUES(%s,%s)',(imported[0]['source_sha256'],imported[0]['imported_at']))
+            for m in migrations()[len(history):]:
+                for statement in m.statements: conn.execute(statement)
+                conn.execute('INSERT INTO _escritura_migrations(version,name,checksum) VALUES(%s,%s,%s)',(m.version,m.name,m.checksum))
             # Authentication sessions are invalidated only after exact reconciliation.
             for table in ('session_contexts','sessions','login_attempts'):
                 conn.execute(sql.SQL('DELETE FROM {}').format(sql.Identifier(table)))

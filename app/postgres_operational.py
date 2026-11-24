@@ -87,7 +87,8 @@ class Connection:
 
 def migrations():
     # Single multi-statement native script is trusted versioned application code.
-    return (Migration(1,'operational_schema',((DATA/'001.sql').read_text(), (DATA/'002_triggers.sql').read_text())),)
+    return (Migration(1,'operational_schema',((DATA/'001.sql').read_text(), (DATA/'002_triggers.sql').read_text())),
+            Migration(2,'service_register',((DATA/'003_service_register.sql').read_text(),)))
 
 
 def reset_sequences(conn, reservations=None):
@@ -113,7 +114,7 @@ def seed(conn):
 
 
 class OperationalDatabase(PostgresDatabase):
-    def __init__(self, settings, data_dir, *, initialize=False):
+    def __init__(self, settings, data_dir, *, initialize=False, upgrade=True):
         super().__init__(settings)
         self.data_dir=Path(data_dir).expanduser().resolve()
         self.data_dir.mkdir(parents=True,exist_ok=True)
@@ -134,6 +135,8 @@ class OperationalDatabase(PostgresDatabase):
             available=migrations()
             if history != [dict(version=m.version,name=m.name,checksum=m.checksum) for m in available[:len(history)]]:
                 raise MigrationHistoryError('Histórico operacional incompatível; atualização recusada.')
+            if not upgrade and len(history)!=len(available):
+                raise MigrationHistoryError("Aplique as migrações da aplicação antes da conferência.")
             for m in available[len(history):]:
                 for statement in m.statements:conn.execute(statement)
                 conn.execute('INSERT INTO _escritura_migrations(version,name,checksum) VALUES(%s,%s,%s)',(m.version,m.name,m.checksum))

@@ -696,9 +696,13 @@ class Core:
                 same = cancellation == prior and all((canonical(candidate[k]) == canonical(v)) if k == "series" else candidate[k] == v for k, v in values.items())
                 if not same:
                     raise DomainError('Identidade já registrada; o livro não altera documento existente. Confira a origem.', 409, 'document_conflict')
-        business_key = series_business_key(values)
+        identity_values = {**payload, **values}
+        business_key = series_business_key(identity_values)
         hashed = series_payload_hash(values,json.loads(taxes),json.loads(items),{"book_cancellation":cancellation},bool(source_hash and isinstance(payload.get("issuer"),dict)))
-        existing = find_series_document(conn,cid,values)
+        existing = find_series_document(conn,cid,identity_values)
+        if values["model"] == "NFSE":
+            from .fiscal_sales_accounting import ensure_sales_open
+            ensure_sales_open(conn, cid, values["posting_date"][:7], "fiscal")
         if existing:
             if stored_payload_hash(existing) != hashed:
                 raise DomainError("Já existe documento com a mesma identidade e conteúdo diferente. Confira antes de escriturar.", 409, "document_conflict")
@@ -751,6 +755,8 @@ class Core:
                 raise DomainError('Registro cancelado pelo livro é imutável; não converte documentos existentes.', 409, 'document_immutable')
             if hasattr(self, "_validate_document_links"):
                 self._validate_document_links(conn, cid, {**self._document(conn,cid,item_id),**payload}, _existing_document_id=item_id)
+            if old['model']=='NFSE':
+                raise DomainError('Revise os valores pelo registro de serviços para preservar o XML.',409,'service_book_only')
             if old["status"] == "booked":
                 if not hasattr(self, '_validate_booked_edit'):
                     raise DomainError("Documento escriturado não pode ser editado por esta rotina.", 409, "document_booked")
@@ -861,9 +867,15 @@ class Core:
             environment={'1':'production','2':'restricted_production'}.get(json.loads(doc['extra_json']).get('environment'))
             related=service_events.get(environment,set()) if service_events is not None and environment else event_keys(conn,cid,environment)
             if doc['key'] in related: raise DomainError('Há evento relacionado a esta NFS-e. Confira sua situação antes de escriturar.',409,'service_event_review_required')
-            service=apply_service(self._document_values(doc),service_settings(conn,cid))
+            from .service_profiles import resolve
+            from .service_workflow import assert_bookable
+            service=self._document_values(doc)
+            assert_bookable(conn,cid,service)
+            service=apply_service(service,resolve(conn,cid,service))
             extra=json.loads(doc['extra_json']);extra['service_bookkeeping']=service['service_bookkeeping']
             conn.execute('UPDATE documents SET extra_json=? WHERE company_id=? AND id=?',(pack(extra),cid,item_id))
+        if doc['model']=='NFSE' and any(payload.get(k) for k in ('lines','model_id','generate_titles','installments','use_document_installments')):
+            raise DomainError('Use a integração contábil de serviços após escriturar.',409,'service_book_only')
         if cancelled and any(payload.get(k) for k in ('lines', 'model_id', 'generate_titles', 'installments', 'use_document_installments')):
             raise DomainError('Documento cancelado não gera efeitos contábeis ou financeiros.')
         if not cancelled and doc["model"] in {"55", "65", "57"}:
@@ -1252,7 +1264,7 @@ class Core:
             from .import_scope import classify
             return classify(conn,cid,parsed,row['period'][:4])
 
-    def preview_import(self, cid, payload, actor):
+    def preview_import(self, cid, payload, actor, *, service_origin="xml"):
         from .importers import parse_file
         from .import_scope import classify
         filename = text(payload.get("filename"), "Arquivo", True, 255)
@@ -1268,7 +1280,11 @@ class Core:
         bank_account = text(payload.get("bank_account"), "Conta bancária", False, 200)
         with self.db.read() as conn:
             company = company_row(conn, cid)
-        identity = digest({"parser_revision": 5, "sha256": digest(raw), "filename": filename, "period": competence, "options": options, "company_tax_id": company["tax_id"]})
+        from .service_register import establishments, capture_source
+        with self.db.read() as conn:
+            targets = establishments(conn,cid)
+        sources = []
+        identity = digest({"parser_revision": 6, "service_origin": service_origin, "establishments": targets, "sha256": digest(raw), "filename": filename, "period": competence, "options": options, "company_tax_id": company["tax_id"]})
         with self.db.transaction() as conn:
             ensure_import_allowed(conn, cid, len(raw))
             from .import_package_cleanup import restore_upload
@@ -1280,7 +1296,8 @@ class Core:
                 from .permissions import import_access
                 import_access(conn,cid,json.loads(existing["parsed_json"]),"import")
                 return classify(conn,cid,self._import_result(existing),competence[:4])
-        parsed = parse_file(filename, raw, company | {"import_options": options})
+        parsed = parse_file(filename, raw, company | {"import_options": options, "service_targets": targets,
+            "_service_sources": lambda name, data: sources.append((name,data))})
         if not isinstance(parsed, dict):
             raise DomainError("O leitor não retornou uma prévia válida.", 422, "parser_invalid_result")
         for key in ("documents", "transactions", "issues", "sources"):
@@ -1315,6 +1332,10 @@ class Core:
             from .file_store import store_file
             store_file(self.db,conn,cid,int(competence[:4]),'originals',filename,raw,actor)
             iid = insert_id(conn,"INSERT INTO imports(company_id,filename,sha256,identity_hash,preview_hash,period,company_tax_id,options_json,original,parsed_json,status,bank_account,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",(cid, filename, digest(raw), identity, preview_hash, competence, company["tax_id"], pack(options), raw, pack(parsed), status, bank_account, now(), actor))
+            if service_origin:
+                for name, original in sources:
+                    capture_source(self.db, conn, cid, original, name, competence, actor,
+                                   service_origin, str(iid)+':'+name, selected=options.get('service_establishment'))
             audit(conn, cid, actor, "preview", "import", iid, {"sha256": digest(raw), "filename": filename, "status": status, "period": competence})
             return self._import_result(select_one(conn, "imports", cid, iid))
 
@@ -1410,7 +1431,7 @@ class Core:
                 doc = self._existing_fiscal_import(conn, cid, source_doc, existing_imports) if posting_mode == 'book' else None
                 if doc is None:
                     doc = self._create_document(conn, cid, {k:v for k,v in source_doc.items() if not k.startswith('_')}, actor)
-                if posting_mode == 'book' and not doc.get('duplicate'):
+                if posting_mode == 'book' and (not doc.get('duplicate') or doc['model']=='NFSE' and doc['status']!='booked'):
                     doc = self._post_fiscal_import(conn, cid, doc, actor, posting_reason,service_events=service_events)
                     result['documents_booked'] += 1
                 result["documents_duplicate" if doc.get("duplicate") else "documents_created"] += 1

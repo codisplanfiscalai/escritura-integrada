@@ -52,6 +52,8 @@ class BusinessCore(SharedRegistrationsMixin, ProsoftSettingsMixin, ProsoftFiscal
 
     def create_document(self,cid,payload,actor):
         payload = dict(payload)
+        if str(payload.get('model','')).upper()=='NFSE':
+            raise DomainError('Importe o XML da NFS-e para identificar o estabelecimento e as partes.',409,'service_original_required')
         payload.pop('import_posting', None)  # Only the immutable import flow may set this provenance.
         with self.db.transaction() as conn:
             if payload.get('idempotency_key'):
@@ -96,6 +98,7 @@ class BusinessCore(SharedRegistrationsMixin, ProsoftSettingsMixin, ProsoftFiscal
             if previous:
                 return previous
             doc = self._document(conn, cid, item_id)
+            if doc['model']=='NFSE': raise DomainError('Use a integração contábil de serviços.',409,'service_book_only')
             check_version(doc, payload)
             if doc['status'] != 'booked' or doc.get('book_cancellation') or doc.get('document_state') == 'cancelled':
                 raise DomainError('Contabilização posterior exige documento escriturado e não cancelado.', 409)

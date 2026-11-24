@@ -209,11 +209,11 @@ class CaptureApiTests(unittest.TestCase):
         self.assertIn(b'000000000000002',self.transport.plans[-1]['body'])
         self.query(key='synthetic-after-empty',status=429)
 
-    def test_656_synchronizes_only_an_explicit_higher_remote_cursor_and_keeps_wait(self):
+    def test_656_records_remote_cursor_and_holds_local_sequence_until_review(self):
         self.transport.reply=RemoteReply(200,response(status='656',last='123',maximum='123'))
         result=self.query()
-        self.assertEqual('cursor_synchronized',result['state'])
-        self.assertEqual('000000000000123',self.state()['cursor'])
+        self.assertEqual('cursor_review',result['state'])
+        self.assertEqual('000000000000000',self.state()['cursor'])
         self.assertFalse(result['documents_downloaded'])
         self.assertTrue(result['missing_documents_review'])
         self.assertEqual(self.clock[0]+3600,self.state()['next_allowed_at'])
@@ -222,7 +222,7 @@ class CaptureApiTests(unittest.TestCase):
         self.clock[0]+=3601
         self.transport.reply=RemoteReply(200,response(status='656',last='12',maximum='123'))
         result=self.query(key='after-sync-lower')
-        self.assertEqual('000000000000123',self.state()['cursor'])
+        self.assertEqual('000000000000000',self.state()['cursor'])
         self.assertFalse(result['cursor_advanced'])
 
     def test_matrix_branch_queries_share_certificate_without_sharing_cursor(self):

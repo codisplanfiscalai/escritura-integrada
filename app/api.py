@@ -224,6 +224,8 @@ def create_app(data_dir=None, demo=False):
             raise DomainError("A data de escrituração pertence a outro exercício. Selecione o ano correto e reabra a operação.", 409, "stale_context")
         return competence
 
+    from .service_api import register as register_services
+    register_services(application,core,actor,check_period)
     from .reception_api import register as register_reception
     register_reception(application,core,actor,check_period)
     from .assisted_api import register as register_assisted

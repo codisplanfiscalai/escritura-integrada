@@ -28,6 +28,11 @@ def presentation(document,digits):
 
 def business_key(document):
     from .core import digest
+    if document.get('model') == 'NFSE' and document.get('key') and document.get('environment'):
+        party = 'issuer' if document['direction'] == 'outgoing' else 'recipient'
+        target = (document.get(party) or {}).get('tax_id')
+        if target:
+            return ':'.join(('nfse', document['environment'], target, document['direction'], document['key']))
     if document.get('key'):return 'key:'+document['key']
     identity={k:document.get(k,'') for k in IDENTITY_FIELDS}
     identity['series']=canonical_series(identity['series'])
@@ -35,7 +40,14 @@ def business_key(document):
 
 def find_document(conn,cid,document,exclude_id=None):
     from .core import DomainError
-    if document.get('key'):
+    if document.get('model') == 'NFSE' and document.get('environment') and document.get('key'):
+        # Legacy desktop and restored v1 archives can still carry the former key.
+        party = 'issuer' if document['direction'] == 'outgoing' else 'recipient'
+        found = [r for r in conn.execute("SELECT * FROM documents WHERE company_id=? AND model='NFSE' AND key=? AND direction=? AND id<>?",
+                 (cid, document['key'], document['direction'], exclude_id or 0))
+                 if all(json.loads(r['extra_json']).get(k) == document.get(k) for k in ('environment',))
+                 and json.loads(r['extra_json']).get(party, {}).get('tax_id') == document.get(party, {}).get('tax_id')]
+    elif document.get('key'):
         found=conn.execute('SELECT * FROM documents WHERE company_id=? AND business_key=? AND id<>?',(cid,'key:'+document['key'],exclude_id or 0)).fetchall()
     else:
         fields=[k for k in IDENTITY_FIELDS if k!='series']

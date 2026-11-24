@@ -22,7 +22,7 @@ class ManualCursorTests(unittest.TestCase):
         return r.json()
     def body(self,provider='nfe_distribution',environment='homologation',cursor='12'):
         snapshot=self.settings()['cursors'][provider][environment]
-        return {'provider':provider,'environment':environment,'cursor':cursor,'expected_revision':snapshot['revision'],'confirmed':True}
+        return {'provider':provider,'environment':environment,'cursor':cursor,'expected_revision':snapshot['revision'],'confirmed':True,'reason':'Conferência sintética da sequência'}
     def adjust(self,body,status=200):
         r=self.client.put(self.scope('/reception-settings/cursor'),json=body)
         self.assertEqual(status,r.status_code,r.text)

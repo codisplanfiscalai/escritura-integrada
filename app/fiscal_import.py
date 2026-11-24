@@ -140,7 +140,8 @@ class FiscalImportMixin:
                 rows = doc.get('items') if doc.get('items') and doc['model'] in {'55', '65'} else doc.get('analytics') or [doc]
                 if doc['model'] == 'NFSE':
                     if doc.get('key') in service_events.get('production' if doc.get('environment')=='1' else 'restricted_production',set()): raise DomainError('Há evento relacionado a esta NFS-e. Confira sua situação antes de escriturar.',409,'service_event_review_required')
-                    apply_service(doc,service_profile)
+                    from .service_profiles import resolve
+                    apply_service(doc,resolve(conn,cid,doc))
                     rows = []  # Municipal service book: never invent a goods CFOP.
                 for item in rows:
                     source = item.get('source_cfop') or item.get('cfop') or (doc.get('source_cfops') or [''])[0]
@@ -262,7 +263,7 @@ class FiscalImportMixin:
         return None
 
     def _post_fiscal_import(self, conn, cid, document, actor, reason, *, service_events=None):
-        if document.get('duplicate'): return document
+        if document.get('duplicate') and (document['model']!='NFSE' or document['status']=='booked'): return document
         effect(conn, cid, 'fiscal.documents', 'book')
         # No assertion that a human reviewed the source: the import consent is
         # recorded separately and the document remains flagged for later review.

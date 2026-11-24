@@ -19,7 +19,7 @@ class MetadataTests(unittest.TestCase):
             (remote.MATRIX,remote.BRANCH,'',remote.MATRIX,'issued'),
             (remote.MATRIX,remote.BRANCH,'',remote.BRANCH,'received'),
             (remote.MATRIX,remote.MATRIX,'',remote.MATRIX,'both'),
-            (remote.MATRIX,remote.BRANCH,remote.THIRD,remote.THIRD,'received'),
+            (remote.MATRIX,remote.BRANCH,remote.THIRD,remote.THIRD,'unknown'),
             (remote.MATRIX,remote.MATRIX,'',remote.BRANCH,'unknown')]:
             raw=nfse(issuer,taker,intermediary);result=classify(raw,'nfse_adn',target)
             self.assertEqual(direction,result['direction'])

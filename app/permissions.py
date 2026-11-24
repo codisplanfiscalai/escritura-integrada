@@ -172,6 +172,14 @@ def route_policy(path, method, query, payload, session):
         return 'fiscal.assessments', ('export' if tail.endswith('/original') else 'create' if write else 'read'), False
     if root == 'reception':
         return 'fiscal.imports', 'export' if tail.endswith('/report') else 'import' if write else 'read', False
+    if root == 'service-books':
+        if '/reports/' in tail: return 'fiscal.reports','export' if query.get('format','json')!='json' else 'read',False
+        if '/journals/' in tail: return 'accounting.journals','read',False
+        if '/sources/' in tail: return 'fiscal.documents','export',False
+        if '/accounting/' in tail: return 'accounting.journals','create' if tail.endswith('/confirm') else 'read',False
+        if tail.endswith('/profiles') and write: return 'fiscal.parameters','edit',False
+        if tail.endswith(('/versions','/adjust')): return 'fiscal.documents','edit',False
+        return 'fiscal.documents','book' if write else 'read',False
     if root == 'service-bookkeeping-profile':
         if tail.endswith('/report'): return 'fiscal.reports','export',False
         return ('fiscal.parameters','edit',False) if write else ('fiscal.imports','read',False)

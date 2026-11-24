@@ -9,7 +9,7 @@ from .reception_archive import select
 
 
 def prepare(core,reception,cid,uid,actor,provider,payload):
-    allowed={'period','environment','posting_date','documents','filters'}
+    allowed={'period','environment','posting_date','documents','filters','target'}
     if not isinstance(payload,dict) or set(payload)-allowed or ('documents' in payload)==('filters' in payload):
         raise DomainError('Informe seleção ou filtros, ambiente, competência e data de escrituração.')
     competence=period(payload.get('period')); day=iso_date(payload.get('posting_date'),'Escrituração')
@@ -18,7 +18,8 @@ def prepare(core,reception,cid,uid,actor,provider,payload):
     with core.db.read(snapshot=True) as conn:
         require(conn,uid,cid,'fiscal.imports','import')
         require(conn,uid,cid,'fiscal.documents','book')
-        company=company_row(conn,cid)
+        from .reception_configuration import target_company
+        company=target_company(conn,cid,payload.get('target'))
         if 'filters' in payload:
             f=payload['filters']
             if not isinstance(f,dict) or set(f)-{'query','direction','competence'}: raise DomainError('Filtros do acervo inválidos.')
@@ -55,5 +56,5 @@ def prepare(core,reception,cid,uid,actor,provider,payload):
     # Reuse parser limits, canonical original storage, review and transactional
     # confirmation. This operation prepares a batch; it never books implicitly.
     batch=core.preview_import(cid,{'filename':'recepcao-'+provider+'-'+digest(raw)[:20]+'.zip',
-        'period':competence,'options':{'posting_date':day,'reception_provider':provider,'reception_environment':environment},'content_base64':base64.b64encode(raw).decode()},actor)
+        'period':competence,'options':{'posting_date':day,'reception_provider':provider,'reception_environment':environment,'service_establishment':company['tax_id']},'content_base64':base64.b64encode(raw).decode()},actor,service_origin=None)
     return {'import_id':batch['id'],'period':competence,'documents':len(files),'sources':sources,'batch':batch}
