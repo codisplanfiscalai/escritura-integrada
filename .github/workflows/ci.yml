@@ -59,6 +59,7 @@ jobs:
           ESCRITURA_DATA_DIR: /tmp/escritura-pg-ci
           ESCRITURA_POSTGRES_TEST_DSN: host=127.0.0.1 port=5432 dbname=escritura_backend_test user=fixture password=Fixture-only-postgres-test
         run: |
+          python tests/test_accounting_offices.py
           python tests/test_postgres_backend.py
           python tests/test_postgres_migration_stage.py
           python tests/test_postgres_operational.py

@@ -16,6 +16,7 @@ from .consolidation import _tax_id
 
 GUIDE_URL = 'https://www.gov.br/sped/pt-br/assuntos/escrituracoes-digitais/efd-icms-ipi/manuais-e-documentos-tecnicos/guia-pratico-efd-versao-3-2-4.pdf/@@download/file'
 HEADER = 'COD_VER COD_FIN DT_INI DT_FIN NOME CNPJ CPF UF IE COD_MUN IM SUFRAMA IND_PERFIL IND_ATIV'.split()
+ACCOUNTANT = 'NOME CPF CRC CNPJ CEP END NUM COMPL BAIRRO FONE FAX EMAIL COD_MUN'.split()
 C100 = 'IND_OPER IND_EMIT COD_PART COD_MOD COD_SIT SER NUM_DOC CHV_NFE DT_DOC DT_E_S VL_DOC IND_PGTO VL_DESC VL_ABAT_NT VL_MERC IND_FRT VL_FRT VL_SEG VL_OUT_DA VL_BC_ICMS VL_ICMS VL_BC_ICMS_ST VL_ICMS_ST VL_IPI VL_PIS VL_COFINS VL_PIS_ST VL_COFINS_ST'.split()
 C190 = 'CST_ICMS CFOP ALIQ_ICMS VL_OPR VL_BC_ICMS VL_ICMS VL_BC_ICMS_ST VL_ICMS_ST VL_RED_BC VL_IPI COD_OBS'.split()
 AMOUNTS = C190[3:10]
@@ -25,6 +26,7 @@ WARNING_MESSAGES = {
     'OTHER_MODELS_ADJUSTMENTS_FCP_AND_ASSESSMENTS_NOT_COVERED': 'Cobertura inicial: NFC-e próprias escrituradas. Outros modelos, ajustes, FCP e apuração não estão cobertos.',
     'DOCUMENTS_NOT_EXPORTED': 'Os documentos listados em skipped não foram incluídos neste arquivo parcial.',
     'HEADER_VALUE_MISSING': 'Há campo obrigatório do cabeçalho não informado; a exportação permanece disponível.',
+    'ACCOUNTANT_FIELD_INVALID': 'Confira os dados do contador e do escritório no cadastro. O registro 0100 requer os campos obrigatórios válidos.',
     'BOOK_VALUE_MISSING': 'Valor da escrituração não informado: campo mantido em branco, sem presumir zero ou crédito.',
     'BOOK_VALUE_INVALID': 'Valor não representável neste campo: mantido em branco, sem alterar a escrituração.',
     'FIELD_NOT_REPRESENTABLE': 'Campo com caractere não representável foi deixado em branco; o valor original permanece no cadastro/documento.',
@@ -264,7 +266,42 @@ def _document_records(document, company, competence, writer):
     return records, len(lines)
 
 
-def generate_nfce_block_c(documents, *, company, competence, options=None):
+def _accountant_record(responsibility, company, writer):
+    if not responsibility:
+        return None
+    accountant = responsibility['accountant'] or {}
+    office = responsibility['office'] or {}
+    values = dict(NOME=accountant.get('name'), CPF=accountant.get('cpf'), CRC=accountant.get('crc'),
+                  CNPJ=office.get('tax_id'), CEP=office.get('postal_code'), END=office.get('address'),
+                  NUM=office.get('number'), BAIRRO=office.get('district'),
+                  FONE=re.sub(r'\D', '', accountant.get('phone') or office.get('phone') or ''),
+                  EMAIL=accountant.get('email') or office.get('email'),
+                  COD_MUN=office.get('ibge') if office else accountant.get('ibge'))
+    lengths = {'NOME': 100, 'CRC': 15, 'END': 60, 'NUM': 10, 'BAIRRO': 60, 'FONE': 11}
+    invalid = set()
+    if not accountant.get('active'):
+        invalid.add('CPF')
+    if company.get('state') and accountant.get('crc_state') != company['state']:
+        invalid.add('CRC')
+    for field in ('NOME', 'CPF', 'CRC', 'EMAIL', 'COD_MUN'):
+        if not values.get(field):
+            invalid.add(field)
+    for field, pattern in {'CPF': r'[0-9]{11}', 'CNPJ': r'[A-Z0-9]{12}[0-9]{2}', 'CEP': r'[0-9]{8}',
+                           'COD_MUN': r'[0-9]{7}', 'FONE': r'[0-9]{10,11}', 'EMAIL': r'[^\s@]+@[^\s@]+'}.items():
+        if values.get(field) and not re.fullmatch(pattern, values[field]):
+            invalid.add(field)
+    for field, value in values.items():
+        if value and (len(value) > lengths.get(field, 500) or '|' in value
+                      or any(ord(c) < 32 or ord(c) == 127 or ord(c) > 255 for c in value)):
+            invalid.add(field)
+    for field in sorted(invalid):
+        writer.warn('ACCOUNTANT_FIELD_INVALID', record='0100', field=field)
+    if invalid & {'NOME', 'CPF', 'CRC', 'EMAIL', 'COD_MUN', 'CNPJ'}:
+        return None
+    return writer.record('0100', ACCOUNTANT, {key: value for key, value in values.items() if key not in invalid})
+
+
+def generate_nfce_block_c(documents, *, company, competence, options=None, responsibility=None):
     """Return a partial block and trace from current booked values, without writes."""
     competence = period(competence)
     options = options or {}
@@ -289,7 +326,13 @@ def generate_nfce_block_c(documents, *, company, competence, options=None):
     entries.sort(key=lambda x: (x[0]['issue_date'], x[0].get('series', ''), x[0].get('number', ''), x[0]['id']))
     identities = Counter((d['series'], d['number']) for d, _, _ in entries)
     keys = Counter(d.get('key', '') for d, _, _ in entries)
-    output = [header, '|C001|' + ('0' if entries else '1') + '|']
+    output = [header]
+    if responsibility and competence.startswith('2026-') and header.split('|')[2] == '020':
+        accountant = _accountant_record(responsibility, company, writer)
+        if accountant:
+            output.extend(['|0001|0|', accountant, '|0990|4|'])
+    block_c_start = len(output)
+    output.append('|C001|' + ('0' if entries else '1') + '|')
     trace = []
     for document, records, posting_lines in entries:
         did = document['id']
@@ -300,7 +343,7 @@ def generate_nfce_block_c(documents, *, company, competence, options=None):
             issue_date=document['issue_date'], c100_line=len(output) + 1, c190_count=len(records) - 1,
             posting_line_count=posting_lines))
         output.extend(records)
-    output.append('|C990|' + str(len(output)) + '|')  # len before append includes 0000, excludes C990.
+    output.append('|C990|' + str(len(output) - block_c_start + 1) + '|')
     payload = ('\r\n'.join(output) + '\r\n').encode('latin-1')
     skipped.sort(key=lambda x: x['document_id'])
     for item in skipped:

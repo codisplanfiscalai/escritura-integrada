@@ -222,6 +222,10 @@ def accounting_snapshot(core, cid, start, end):
         for routine, action in [('accounting.journals', 'read'), ('accounting.journals', 'export'), ('accounting.accounts', 'read')]:
             effect(conn, cid, routine, action)
         snapshot = _snapshot(conn, cid, start, end)
+        from ..accounting_responsibility import responsibility_snapshot
+        responsibility = responsibility_snapshot(conn, cid)
+        if responsibility:
+            snapshot['accounting_responsibility'] = responsibility
         from .ecd_contracts import declared_metadata, preparation_review
         snapshot['schema_version'] = 2
         snapshot['preparation_review'] = preparation_review(snapshot, declared_metadata(conn, cid))
