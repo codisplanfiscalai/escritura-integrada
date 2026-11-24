@@ -23,6 +23,29 @@ pub fn acquire_at(directory: &Path, role: &str) -> Result<Option<File>> {
 pub fn acquire(role: &str) -> Result<Option<File>> {
     acquire_at(&directory()?, role)
 }
+#[cfg(feature = "desktop")]
+pub fn acquire_panel_or_restore() -> Result<Option<File>> {
+    let dir = directory()?;
+    if let Some(owner) = acquire_at(&dir, "panel")? {
+        return Ok(Some(owner));
+    }
+
+    let request = dir.join("restore.request");
+    fs::write(&request, [])?;
+    // A janela existente consome o aviso. Se caiu durante a abertura, o novo processo
+    // assume assim que o sistema operacional liberar a trava da instância anterior.
+    for _ in 0..100 {
+        if let Some(owner) = acquire_at(&dir, "panel")? {
+            return Ok(Some(owner));
+        }
+        if !request.try_exists()? {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(None)
+}
+
 pub fn signal(name: &str) -> Result<()> {
     fs::write(directory()?.join(name), []).context("Não foi possível avisar o agente em execução")
 }

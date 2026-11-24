@@ -110,7 +110,8 @@ def main():
             return subprocess.run([exe, *args], env=env, capture_output=True, timeout=14)
 
         def start(*args):
-            p = subprocess.Popen([exe, *args], env=env)
+            with (root / 'processos.log').open('ab') as log:
+                p = subprocess.Popen([exe, *args], env=env, stdout=log, stderr=log)
             children.append(p)
             return p
 
@@ -168,7 +169,16 @@ def main():
             owner=next(p for p in group if p.pid==pid)
             owner.kill(); owner.wait(timeout=12)
             reopened=start()
-            until(lambda: panel().get('pid')==reopened.pid and panel().get('ui_ready'), 'Não recuperou a janela após término anormal')
+            def ready_after_crash():
+                current = panel()
+                if reopened.poll() is not None:
+                    raise RuntimeError(f'Reabertura encerrou com código {reopened.returncode}')
+                return current.get('pid') == reopened.pid and current.get('ui_ready')
+            try:
+                until(ready_after_crash, 'Não recuperou a janela após término anormal')
+            except RuntimeError as error:
+                output = (root / 'processos.log').read_bytes()[-2400:].decode(errors='replace')
+                raise RuntimeError(f'{error}; esperado={reopened.pid}, painel={panel()}. {output}') from error
             assert status()['worker_pid']==worker and status()['counts']['total']==2 and status()['counts']['delivered']==0
             run('--close-panel').check_returncode()
             reopened.wait(timeout=12)

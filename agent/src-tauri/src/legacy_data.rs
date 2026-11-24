@@ -80,7 +80,9 @@ pub fn prepare(data_dir: &Path, target_db: &Path) -> Result<Option<DatabaseRecov
         .map_err(|err| format!("Falha ao preparar diretório de dados: {err}"))?;
 
     if target_db.is_file() {
-        validate_integrity(target_db)?;
+        // O SQLite pode precisar desfazer uma transação interrompida antes da primeira leitura.
+        // Somente a base em uso pode ser recuperada. As origens e os backups são somente leitura.
+        validate_integrity_with_access(target_db, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         if !data_dir.join(MIGRATION_MARKER).is_file() && target_is_unused_bootstrap(target_db)? {
             if let Some(legacy_db) = resolve_legacy_database(target_db)? {
                 return replace_unused_target_with_legacy(data_dir, target_db, &legacy_db)
@@ -660,7 +662,11 @@ pub(crate) fn copy_synced(source: &Path, destination: &Path) -> Result<(), Strin
 }
 
 fn validate_integrity(path: &Path) -> Result<(), String> {
-    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    validate_integrity_with_access(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+}
+
+fn validate_integrity_with_access(path: &Path, access: OpenFlags) -> Result<(), String> {
+    let flags = access | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let conn = Connection::open_with_flags(path, flags).map_err(|err| {
         format!(
             "Falha ao abrir SQLite para validação {}: {err}",
