@@ -13,6 +13,8 @@
 !docker/mirrors/*-entrypoint.sh
 !app/
 !app/*.py
+!app/sped_generator/
+!app/sped_generator/*.py
 !app/cbs_reference/
 !app/cbs_reference/*.json
 !app/data/
