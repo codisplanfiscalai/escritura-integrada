@@ -141,6 +141,8 @@ class FiscalImportMixin:
                 if doc['model'] == 'NFSE':
                     if doc.get('key') in service_events.get('production' if doc.get('environment')=='1' else 'restricted_production',set()): raise DomainError('Há evento relacionado a esta NFS-e. Confira sua situação antes de escriturar.',409,'service_event_review_required')
                     from .service_profiles import resolve
+                    from .service_workflow import assert_bookable
+                    assert_bookable(conn,cid,dict(doc,period=doc['posting_date'][:7]))
                     apply_service(doc,resolve(conn,cid,doc))
                     rows = []  # Municipal service book: never invent a goods CFOP.
                 for item in rows:
@@ -257,6 +259,9 @@ class FiscalImportMixin:
         return found
 
     def _existing_fiscal_import(self, conn, cid, document, existing):
+        # The same original may represent both establishments of one company.
+        # Delegate NFS-e to the canonical environment, establishment and role identity.
+        if document.get('model')=='NFSE': return None
         info = document.get('import_posting', {})
         item_id = existing.get((document.get('source_hash', ''), info.get('original_business_key')))
         if item_id: return self._document(conn, cid, item_id) | {'duplicate': True, 'preserved_revision': True}

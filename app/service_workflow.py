@@ -4,7 +4,7 @@ import base64
 from .core import DomainError, digest, iso_date, money, pack, period, text, audit
 from .permissions import require
 from .fiscal_sales_accounting import ensure_sales_open
-from .service_register import (collect, records, SOURCE, DECISION, fiscal_ref, read_original,
+from .service_register import (collect, classified_sources, records, SOURCE, DECISION, fiscal_ref, read_original,
                                establishments, record)
 
 
@@ -18,7 +18,7 @@ def assert_bookable(conn,cid,doc):
     if target not in establishments(conn,cid):
         raise DomainError('Vínculo com o estabelecimento pendente.',409,'service_role')
     versions=set()
-    for source in records(conn,cid,SOURCE).values():
+    for source in classified_sources(conn,cid,doc.get('environment'),doc['key']).values():
         if source['environment']!=doc.get('environment'): continue
         if source.get('service',{}).get('substituted_key')==doc['key'] or source['kind']=='event' and source['access_key']==doc['key']:
             raise DomainError('Há evento ou substituição relacionado à NFS-e.',409,'service_event_review_required')

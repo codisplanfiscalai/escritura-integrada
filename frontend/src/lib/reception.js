@@ -4,7 +4,10 @@ export const directions={issued:'Emitidas',received:'Recebidas',both:'Emitidas e
 export const receiptStates={received:'Recebido para conferência',no_documents:'Nenhum novo documento',cursor_review:'NSU remoto divergente · ajuste manual em conferência',cursor_synchronized:'NSU sincronizado com a SEFAZ; aguardando intervalo',in_progress:'Tentativa em andamento',uncertain:'Resultado não confirmado',authorization_pending:'Procuração/autorização pendente',received_unparsed:'Retorno preservado, interpretação pendente',unparsed_rejection:'Recusa pendente de interpretação',remote_unavailable:'Serviço indisponível',rejected:'Consulta recusada',redirect_refused:'Redirecionamento recusado',environment_mismatch:'Ambiente divergente',nsu_mismatch:'Sequência divergente'};
 export function receiptDiagnostic(receipt){
  if(!receipt)return '';
- const parts=[];
+ const causes={reception_server_certificate:'Confira o ambiente, o relógio e a cadeia de confiança do servidor.',reception_mtls:'Confira o A1 e a cadeia mTLS habilitada para este serviço.',reception_timeout:'O provedor excedeu o prazo de resposta. Confira o recibo antes de retomar.',reception_endpoint:'Confira a URL oficial do serviço e do ambiente.',reception_transport_uncertain:'A conexão foi interrompida. Confira a disponibilidade do provedor e o recibo.'};
+ const parts=causes[receipt.code]?[causes[receipt.code]]:[];
+ if(receipt.http_status===401||receipt.http_status===403)parts.push('Acesso recusado. Confira o certificado habilitado e a autorização do contribuinte para este serviço.');
+ if(receipt.http_status===404&&receipt.state!=='no_documents')parts.push('Recurso não localizado. Confira o serviço e o ambiente do recibo.');
  if(Number.isInteger(receipt.http_status)&&receipt.http_status>=100&&receipt.http_status<=599)parts.push('HTTP '+receipt.http_status);
  if(receipt.provider==='nfe_distribution'&&typeof receipt.status_code==='string'&&/^[0-9]{3}$/.test(receipt.status_code))parts.push('cStat '+receipt.status_code);
  if(receipt.provider==='nfe_distribution'&&receipt.status_code==='404')parts.push('A SEFAZ rejeitou o XML da consulta por uso de prefixo de namespace. Atualize a aplicação antes de consultar novamente.');

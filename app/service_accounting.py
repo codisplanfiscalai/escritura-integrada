@@ -3,7 +3,7 @@ from .core import DomainError, audit, decimal_text, digest, iso_date, money, tex
 from .permissions import require
 from .fiscal_sales_accounting import ensure_sales_open, journal_lines
 from .service_profiles import RETENTIONS, resolve
-from .service_register import CORRECTION, collect, record, records
+from .service_register import CORRECTION, collect, record, records, payment_status, payments
 from .service_workflow import assert_bookable
 
 
@@ -26,6 +26,13 @@ def plan(core,conn,cid,doc):
         raise DomainError('Responsabilidade pela retenção do ISS ausente. Confira a origem.')
     if service.get('iss_mode')=='3' and doc['direction']=='incoming':
         raise DomainError('ISS retido pelo intermediário. Revise a obrigação e a contraparte antes da integração.')
+    mode=service.get('federal_mode')
+    required=set()
+    if mode in ('1','3','4','5','9'): required.add('pis')
+    if mode in ('1','3','4','6','7'): required.add('cofins')
+    if mode in ('3','7','8','9'): required.add('csll')
+    if any(amounts.get(field) is None for field in required):
+        raise DomainError('O XML indica retenção federal sem discriminar todos os valores. Confira PIS, Cofins e CSLL.')
     withheld={}
     for field in RETENTIONS:
         v=service.get('adjustments',{}).get(field,{}).get('value',amounts.get(field))
@@ -65,7 +72,7 @@ def plan(core,conn,cid,doc):
     normalized,total=core._normalize_lines(conn,cid,lines)
     return dict(document_id=doc['id'],version=doc['version'],lines=lines,debit_cents=total,credit_cents=total,
                 model_id=policy['model_id'],profile_version=policy['version'],
-                financial_pending='Pagamento sem comprovação. Nenhuma baixa gerada.',
+                financial_pending=payment_status(amounts.get('net'),payments(conn,cid).get(doc['id'])),
                 fingerprint=digest([doc['id'],doc['version'],policy,normalized]))
 
 

@@ -32,6 +32,7 @@ def report(core,cid,uid,kind,params):
                     if sign<0: continue
                     issue=r['problem'] or ('Conferir e escriturar' if r['booking']!='booked' else
                         'Integração contábil pendente' if r['accounting']=='pending' else '')
+                    issue=' · '.join(s for s in (issue,r.get('financial_pending'),r.get('assisted_pending')) if s)
                     if not issue: continue
                 elif r['booking']!='booked': continue
                 service=r['service']; declared=service.get('declared',{}); fiscal=r.get('fiscal_values',{})
@@ -40,7 +41,7 @@ def report(core,cid,uid,kind,params):
                 row={'ref':r['ref'],'document':r['number'],'document_id':r['document_id'],'date':adj['date'] if sign<0 else r.get('issue_date'),
                      'partner_name':r['partner'],'estabelecimento':r['target'],'municipio':service.get('municipality'),
                      'movimento':'Correção' if sign<0 else 'Escrituração','situacao':r['situation'],
-                     'total_cents':cents(gross),'base_cents':cents(fiscal.get('base'))}
+                     'total_cents':cents(gross),'base_cents':cents(fiscal.get('base')),'iss_cents':cents(fiscal.get('iss'))}
                 for key in RETENTIONS:
                     val=service.get('adjustments',{}).get(key,{}).get('value',declared.get(key))
                     row[key+'_cents']=cents(val)

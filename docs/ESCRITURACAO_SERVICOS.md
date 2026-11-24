@@ -50,6 +50,17 @@ A simulação lê o acervo e identifica o que seria criado (`created`), vinculad
 
 ### Evidências sintéticas e reprodução
 
+| Cenário | Evidência e resultado |
+| --- | --- |
+| Prestados e tomados | Duas notas de R$ 100,00 por papel. Em cada papel uma tem ISS retido de R$ 2,00, a outra tem líquido de R$ 100,00 e ISS retido não aplicável. O livro soma R$ 200,00 em cada papel. O relatório de retenções soma R$ 4,00. A diferença fiscal × contábil é zero. |
+| Recebimentos concorrentes | Duas threads recebem o mesmo XML por API e transporte ADN simulado. Duas confirmações e duas integrações concorrentes deixam duas origens, um documento e um lançamento no PostgreSQL. |
+| Continuidade da distribuição | Interrupção provocada na gravação do segundo XML. A transação desfaz arquivos e cursor. A retomada começa no mesmo NSU. Outros testes exercitam os cursores da matriz e da filial, os dois ambientes e o ajuste sem permissão. |
+| Eventos e históricos | Evento de substituição chega antes da nota. A chave substituta é rastreável. Evento de cancelamento após contabilização exige correção explícita. O relatório reconhece a contrapartida no mês do estorno. |
+| Regras e competências | Perfil por vigência e por estabelecimento, versão divergente de XML, intermediário, falta de conta, falta de evidência financeira e bloqueio da competência passam pelo fluxo de revisão. |
+| Preservação e isolamento | A atualização parte do schema PostgreSQL v1 com A1 sintético criptografado, XML, documento, histórico e lançamento vinculados. O backup v1 é restaurado em outro schema para verificação. As notas 55, 65 e 57 mantêm o leitor e o destino próprios. |
+| Apuração Assistida | Uma NFS-e com R$ 0,90 de CBS e R$ 0,10 de IBS declarados aparece na posição da empresa. A mera recepção não registra crédito apropriado nem escritura a nota. |
+
+
 - [Prestados](evidence/servicos/prestados.png) · [Tomados](evidence/servicos/tomados.png) · [Conferência do XML](evidence/servicos/conferencia-xml.png) · [Fiscal × contábil](evidence/servicos/fiscal-contabil.png)
 - [Casos de aceite no PostgreSQL](../tests/test_service_register_postgres.py) · [Captura pelo navegador com a API autenticada](../scripts/browser_service_register.py)
 - Banco exigido pelos testes: PostgreSQL 17 descartável, com permissão para criar e remover schemas de teste. Cada caso cria um schema isolado. Em GitHub Actions essa suíte integra o job **PostgreSQL real · backend operacional e migração**.

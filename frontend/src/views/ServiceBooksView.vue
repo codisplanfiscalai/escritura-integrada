@@ -17,6 +17,7 @@ const statuses={received:'Recebida',event_review:'Evento a conferir',cancelled:'
 const labels={gross:'Valor bruto',discount_conditional:'Desconto condicionado',discount_unconditional:'Desconto incondicionado',deductions:'Deduções',base:'Base do ISS',
   rate:'Alíquota aplicada (%)',dps_rate:'Alíquota na DPS (%)',iss:'ISS',iss_withheld:'ISS retido',inss:'INSS retido',irrf:'IRRF retido',csll:'CSLL retida',
   pis:'PIS retido',cofins:'Cofins retida',total_withheld:'Total retido',net:'Valor líquido'};
+const reviewTarget=ref('');
 const retFields=['iss_withheld','inss','irrf','csll','pis','cofins'];
 const filters=computed(()=>({direction:tab.value,target:target.value,partner:partner.value,municipality:municipality.value,situation:situation.value,retention:retention.value}));
 const query=computed(()=>new URLSearchParams({period:period.value,...filters.value}).toString());
@@ -26,7 +27,8 @@ const statusesOf=r=>[statuses[r.situation],statuses[r.booking]||'Recebida',statu
 const eligible=r=>props.integration?r.booking==='booked'&&!r.problem:!r.problem&&r.booking!=='booked';
 const selectAll=computed({get:()=>rows.value.some(eligible)&&rows.value.filter(eligible).every(r=>selected.value.includes(r.ref)),
   set:v=>{selected.value=v?rows.value.filter(eligible).map(r=>r.ref):[];}});
-const reportUrl=format=>'/api'+scope('/service-books/reports/'+reportKind.value+'?'+query.value+'&format='+format);
+const reportQuery=computed(()=>new URLSearchParams({period:period.value,...filters.value,direction:reportKind.value==='provided'?'outgoing':reportKind.value==='taken'?'incoming':tab.value==='review'?'':tab.value}).toString());
+const reportUrl=format=>'/api'+scope('/service-books/reports/'+reportKind.value+'?'+reportQuery.value+'&format='+format);
 const sourceUrl=(id,fmt)=>'/api'+scope('/service-books/sources/'+id+'/'+fmt);
 async function load(){const g=++generation;busy.value=true;error.value='';selected.value=[];detail.value=null;intent.value=null;report.value=null;journal.value=null;
  try{const r=await api(scope('/service-books?'+query.value));if(g===generation){rows.value=r.rows;targets.value=r.establishments;}}
@@ -48,8 +50,17 @@ watch(()=>[state.serviceDocument?.id,state.companyId],async()=>{
  await load();
  if(link.companyId===state.companyId)await showReport({document_id:link.id});
 },{immediate:true});
+watch(()=>[state.receptionServices,state.tab],async()=>{
+ const link=state.receptionServices;
+ if(!link||props.integration||state.tab!=='service-books'||link.companyId!==state.companyId||link.uid!==state.session.user.id)return;
+ state.receptionServices=null;
+ tab.value=link.rows[0]?.direction||'review';period.value=link.period;
+ await load();
+ if(link.companyId!==state.companyId)return;
+ day.value=link.day;results.value=link.pending.map(r=>({number:r.nsu,result:'review',reason:r.reason}));await prepare(link.rows);
+},{immediate:true});
 watch(period,v=>{day.value=v+'-01';});
-function show(r){if(!r)return;detail.value=r;reason.value='';chosen.value=r.sources?.[0]?.sha256||'';amount.value='';}
+function show(r){if(!r)return;detail.value=r;reviewTarget.value=r.target||'';reason.value='';chosen.value=r.sources?.[0]?.sha256||'';amount.value='';}
 async function run(path,body){const g=generation;busy.value=true;error.value='';
  try{const r=await api(scope('/service-books/'+path),{method:'POST',body});return g===generation?r:null;}
  catch(e){if(g===generation)error.value=e.message;return null;}finally{if(g===generation)busy.value=false;}}
@@ -65,7 +76,7 @@ async function prepare(items,all=false){
 async function confirm(){const r=await run(props.integration?'accounting/confirm':'confirm',intent.value.body);if(r){await load();results.value=r.results;}}
 async function apply(path,extra){const r=await run(path,{period:period.value,ref:detail.value.ref,document_id:detail.value.document_id,version:detail.value.version,
  revision:detail.value.revision,reason:reason.value,...extra});if(r)await load();}
-async function getReport(){const g=generation;try{const r=await api(scope('/service-books/reports/'+reportKind.value+'?'+query.value));if(g===generation)report.value=r;}catch(e){if(g===generation)error.value=e.message;}}
+async function getReport(){const g=generation;try{const r=await api(scope('/service-books/reports/'+reportKind.value+'?'+reportQuery.value));if(g===generation)report.value=r;}catch(e){if(g===generation)error.value=e.message;}}
 async function getJournal(id){const g=generation;try{const r=await api(scope('/service-books/journals/'+id));if(g===generation)journal.value=r;}catch(e){if(g===generation)error.value=e.message;}}
 const stateName=s=>statuses[s]||s;
 </script>
@@ -82,7 +93,7 @@ const stateName=s=>statuses[s]||s;
 <button class="button primary" v-if="can(integration?'accounting.journals':'fiscal.documents',integration?'create':'book')" :disabled="busy||!selected.length" @click="prepare(rows.filter(r=>selected.includes(r.ref)))">{{integration?'Prévia contábil':'Escriturar selecionados'}} ({{selected.length}})</button>
 <button v-if="!integration&&tab!=='review'&&can('fiscal.documents','book')" class="button" :disabled="busy||!rows.length" @click="prepare(rows,true)">Escriturar por competência</button></div>
 <p v-if="error" class="message error" role="alert">{{error}}</p>
-<div class="table-scroll"><table><thead><tr><th><input type="checkbox" aria-label="Selecionar aptas" v-model="selectAll"/></th><th>Nota</th><th>Contraparte</th><th>Bruto</th><th>ISS retido</th><th>Nota</th><th>Escrituração</th><th>Contábil</th><th></th></tr></thead>
+<div class="table-scroll"><table><thead><tr><th><input type="checkbox" aria-label="Selecionar aptas" v-model="selectAll"/></th><th>Nota</th><th>Contraparte</th><th>Bruto</th><th>ISS retido</th><th>Situação da nota</th><th>Escrituração</th><th>Contábil</th><th></th></tr></thead>
 <tbody><tr v-for="r in rows" :key="r.ref"><td><input type="checkbox" v-model="selected" :value="r.ref" :disabled="!eligible(r)" :aria-label="'Selecionar '+r.number"/></td>
 <td>{{r.number||'Evento'}}</td><td>{{r.partner||'A identificar'}}</td><td>{{format(r.service?.declared?.gross)}}</td><td>{{r.service?.iss_mode==='1'?'Não aplicável':format(r.service?.declared?.iss_withheld)}}</td>
 <td v-for="(s,i) in statusesOf(r)" :key="i">{{s}}</td><td><button class="button small" @click="show(r)">Conferir</button></td></tr></tbody></table></div>
@@ -91,10 +102,10 @@ const stateName=s=>statuses[s]||s;
 <section v-if="can('fiscal.reports','read')" class="panel book-panel"><h2>Relatórios de serviços</h2><div class="actions">
 <select v-model="reportKind" aria-label="Relatório"><option value="provided">Prestados</option><option value="taken">Tomados</option><option value="retentions">Retenções</option><option value="pending">Pendências</option><option v-if="can('accounting.journals','read')" value="reconciliation">Fiscal × contábil</option></select>
 <button class="button" @click="getReport">Conferir relatório</button><template v-if="can('fiscal.reports','export')"><a v-for="fmt in ['csv','xlsx','pdf']" :key="fmt" class="button small" :href="reportUrl(fmt)">{{fmt.toUpperCase()}}</a></template></div>
-<div v-if="report" class="table-scroll"><h3>{{report.title}}</h3><table><thead><tr><th>Documento</th><th>Contraparte</th><th>Fiscal</th><th v-if="reportKind==='reconciliation'">Contábil</th><th>Conferência</th></tr></thead><tbody><tr v-for="(r,i) in report.rows" :key="i"><td><button class="button small" @click="showReport(r)">{{r.document||'Evento'}}</button></td><td>{{r.partner_name}}</td><td>{{r.total_cents==null?'Ausente':money(r.total_cents)}}</td><td v-if="reportKind==='reconciliation'"><button v-if="r.lancamento" class="button small" @click="getJournal(r.lancamento)">#{{r.lancamento}} · {{money(r.contabil_cents)}}</button><span v-else>Pendente</span></td><td>{{r.pendencia||r.movimento}}</td></tr></tbody></table><strong>Total fiscal {{report.totals.total_cents==null?'Ausente':money(report.totals.total_cents)}}</strong></div></section>
+<div v-if="report" class="table-scroll"><h3>{{report.title}}</h3><table><thead><tr><th>Documento</th><th>Contraparte</th><th>Fiscal</th><template v-if="reportKind==='retentions'"><th v-for="k in retFields" :key="k">{{labels[k]}}</th></template><th v-if="reportKind==='reconciliation'">Contábil</th><th>Conferência</th></tr></thead><tbody><tr v-for="(r,i) in report.rows" :key="i"><td><button class="button small" @click="showReport(r)">{{r.document||'Evento'}}</button></td><td>{{r.partner_name}}</td><td>{{r.total_cents==null?'Ausente':money(r.total_cents)}}</td><template v-if="reportKind==='retentions'"><td v-for="k in retFields" :key="k">{{r[k+'_cents']==null?'—':money(r[k+'_cents'])}}</td></template><td v-if="reportKind==='reconciliation'"><button v-if="r.lancamento" class="button small" @click="getJournal(r.lancamento)">#{{r.lancamento}} · {{money(r.contabil_cents)}}</button><span v-else>Pendente</span></td><td>{{reportKind==='reconciliation'?'Diferença '+(r.diferenca_cents==null?'pendente':money(r.diferenca_cents)):r.pendencia||r.movimento}}</td></tr></tbody></table><strong>Total fiscal {{report.totals.total_cents==null?'Ausente':money(report.totals.total_cents)}}</strong></div></section>
 <BaseModal v-if="detail" wide :title="'Conferência · NFS-e '+(detail.number||'sem número')" @close="detail=null"><p class="mono wrap-anywhere">{{detail.access_key}}</p>
 <p>{{detail.issuer?.name}} {{detail.issuer?.tax_id}} → {{detail.recipient?.name}} {{detail.recipient?.tax_id}}</p><p>{{detail.service?.service_code}} {{detail.service?.description}} · Município {{detail.service?.municipality||'ausente'}} {{detail.service?.municipality_name}}</p><p>Emissão {{detail.issue_date||'ausente'}} · Competência declarada {{detail.declared_competence||'ausente'}} · Responsável pelo ISS retido {{detail.service?.iss_responsible||'ausente'}}</p>
-<p v-if="detail.assisted_pending" class="message warning">{{detail.assisted_pending}}</p><p v-if="detail.problem" class="message warning">{{detail.problem}}</p><table><thead><tr><th>Campo</th><th>Declarado no XML</th><th>Escriturado</th><th>Justificativa</th></tr></thead><tbody><tr v-for="(label,k) in labels" :key="k"><td>{{label}}</td><td>{{k==='iss_withheld'&&detail.service?.iss_mode==='1'?'Não aplicável':format(detail.service?.declared?.[k],k)}}</td><td>{{detail.fiscal_values?.[k==='gross'?'accounting':k]!=null?format(detail.fiscal_values[k==='gross'?'accounting':k]):'—'}}</td><td>{{detail.service?.adjustments?.[k==='gross'?'accounting':k]?.reason||''}}</td></tr></tbody></table>
+<div v-if="detail.direction==='review'&&detail.situation!=='unlinked_event'&&can('fiscal.documents','edit')" class="actions"><label>Estabelecimento da operação<select v-model="reviewTarget"><option value="">Selecione</option><option v-for="t in targets" :key="t">{{t}}</option></select></label><label>Justificativa do vínculo<input v-model="reason"/></label><button class="button" :disabled="busy||!reviewTarget||!reason" @click="apply('classify',{target:reviewTarget})">Conferir vínculo pelo documento</button></div><p v-if="detail.financial_pending">{{detail.financial_pending}}</p><p v-if="detail.assisted_pending" class="message warning">{{detail.assisted_pending}}</p><p v-if="detail.problem" class="message warning">{{detail.problem}}</p><table><thead><tr><th>Campo</th><th>Declarado no XML</th><th>Escriturado</th><th>Justificativa</th></tr></thead><tbody><tr v-for="(label,k) in labels" :key="k"><td>{{label}}</td><td>{{(detail.service?.not_applicable?.includes(k)||k==='iss_withheld'&&detail.service?.iss_mode==='1')?'Não aplicável':format(detail.service?.declared?.[k],k)}}</td><td>{{detail.fiscal_values?.[k==='gross'?'accounting':k]!=null?format(detail.fiscal_values[k==='gross'?'accounting':k]):'—'}}</td><td>{{detail.service?.adjustments?.[k==='gross'?'accounting':k]?.reason||''}}</td></tr></tbody></table>
 <h3>Origens e eventos</h3><p v-if="detail.number">O PDF de conferência é gerado a partir do XML. A API nacional de geração do DANFSe está suspensa.</p><div v-for="s in detail.sources" :key="s.source_id" class="actions"><span>{{s.channel}} · {{s.reference}}</span><template v-if="can('fiscal.documents','export')"><a :href="sourceUrl(s.source_id,'xml')">XML</a><a v-if="detail.number" target="_blank" rel="noopener" :href="sourceUrl(s.source_id,'pdf')">DANFSe de conferência</a></template></div>
 <p v-if="!detail.number">DANFSe indisponível para evento ou documento sem identificação completa.</p>
 <p v-for="e in detail.events" :key="e.source_id">{{stateName(e.event_kind)}} · {{e.event_date||''}} {{e.replacement?' · Substituta '+e.replacement:''}}</p>

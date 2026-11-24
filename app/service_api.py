@@ -27,6 +27,7 @@ def register(app,core,actor,check_period):
             require(conn,uid(request),cid,'fiscal.documents','read')
             row=next((r for r in service_register.collect(core,conn,cid) if r['document_id']==did),None)
             if row is None: raise DomainError('Registro de serviços não encontrado.',404,'not_found')
+            check_period(request,row['period'])
             return row
 
     @app.get(base+'/profiles')
@@ -38,6 +39,11 @@ def register(app,core,actor,check_period):
     @app.post(base+'/profiles')
     def publish(cid:int,request:Request,payload:dict=Body(...)):
         return service_profiles.publish(core,cid,uid(request),actor(request),payload)
+
+    @app.post(base+'/classify')
+    def classify(cid:int,request:Request,payload:dict=Body(...)):
+        check_period(request,payload.get('period'))
+        return service_register.classify_establishment(core,cid,uid(request),actor(request),payload)
 
     @app.post(base+'/versions')
     def select(cid:int,request:Request,payload:dict=Body(...)):
@@ -87,13 +93,19 @@ def register(app,core,actor,check_period):
         data=service_reports.report(core,cid,uid(request),kind,dict(request.query_params))
         if format=='json': return data
         with core.db.read() as conn: require(conn,uid(request),cid,'fiscal.reports','export')
-        if format=='csv':
+        if format=='pdf':
+            from .service_print import render
+            raw,mime=render(data,kind)
+        elif format=='csv':
+            from .service_print import LABELS
+            from .report_exports import display
             stream=io.StringIO(newline='')
             rows=data['rows']; keys=list(dict.fromkeys(k for r in rows for k in r)) or ['document','total_cents']
-            writer=csv.writer(stream,delimiter=';');writer.writerow(keys)
+            keys=[k for k in keys if k!='ref']
+            writer=csv.writer(stream,delimiter=';');writer.writerow([LABELS.get(k,k) for k in keys])
             for r in rows:
                 writer.writerow(["'"+v if isinstance(v,str) and v.lstrip().startswith(('=','+','-','@')) else v
-                                 for v in (r.get(k) for k in keys)])
+                                 for v in (display(k,r.get(k)) if k.endswith('_cents') else r.get(k) for k in keys)])
             raw=stream.getvalue().encode('utf-8-sig');mime='text/csv'
         else:
             from .report_exports import export_report

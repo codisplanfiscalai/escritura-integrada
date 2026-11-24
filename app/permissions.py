@@ -178,7 +178,7 @@ def route_policy(path, method, query, payload, session):
         if '/sources/' in tail: return 'fiscal.documents','export',False
         if '/accounting/' in tail: return 'accounting.journals','create' if tail.endswith('/confirm') else 'read',False
         if tail.endswith('/profiles') and write: return 'fiscal.parameters','edit',False
-        if tail.endswith(('/versions','/adjust')): return 'fiscal.documents','edit',False
+        if tail.endswith(('/versions','/adjust','/classify')): return 'fiscal.documents','edit',False
         return 'fiscal.documents','book' if write else 'read',False
     if root == 'service-bookkeeping-profile':
         if tail.endswith('/report'): return 'fiscal.reports','export',False

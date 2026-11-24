@@ -79,5 +79,11 @@ def prepare(core,reception,cid,uid,actor,provider,payload):
     if not batches:
         raise DomainError(pending[0]['reason'] if pending else 'Nenhum XML completo na seleção.',409,'reception_not_full_xml')
     first=batches[0]
-    return {'import_id':first['import_id'],'period':competence,'documents':len(seen),'sources':sources,
+    services=[]
+    if provider=='nfse_adn':
+        from .service_register import collect
+        refs={s['receipt_key']+':'+s['nsu'] for s in sources}
+        with core.db.read(snapshot=True) as conn:
+            services=[r for r in collect(core,conn,cid) if any(s.get('channel')=='adn' and s.get('reference') in refs for s in r['sources'])]
+    return {'services':services,'import_id':first['import_id'],'period':competence,'documents':len(seen),'sources':sources,
             'batch':first['batch'],'imports':[{k:v for k,v in b.items() if k!='batch'} for b in batches],'pending':pending}

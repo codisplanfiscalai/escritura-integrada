@@ -10,6 +10,7 @@ from .importers import ImportProblem, _xml_tree
 from .nfse_import import NS, node, read_document, value
 
 SOURCE = 'service-source-v2'
+CLASSIFICATION = 'service-source-classification'
 DECISION = 'service-version-selection'
 CORRECTION = 'service-event-correction'
 ENV = {'production': '1', 'restricted_production': '2'}
@@ -112,6 +113,48 @@ def capture_source(db,conn,cid,raw,name,competence,actor,channel,reference,*,fil
     return 'review' if data['problem'] else 'linked'
 
 
+def classified_sources(conn,cid,environment=None,access_key=None):
+    if access_key:
+        from .sql_support import dialect
+        predicate=dialect(conn,
+            "json_extract(result_json,'$.environment')=? AND (json_extract(result_json,'$.access_key')=? OR json_extract(result_json,'$.service.substituted_key')=?)",
+            "(result_json::jsonb ->> 'environment')=? AND ((result_json::jsonb ->> 'access_key')=? OR (result_json::jsonb #>> '{service,substituted_key}')=?)")
+        sources={r['key']:json.loads(r['result_json']) for r in conn.execute(
+            'SELECT key,result_json FROM operations WHERE company_id=? AND scope=? AND '+predicate,(cid,SOURCE,environment,access_key,access_key))}
+    else:
+        sources=records(conn,cid,SOURCE)
+    for sid,decision in records(conn,cid,CLASSIFICATION).items():
+        if sid in sources: sources[sid].update(decision['classification'])
+    return sources
+
+
+def classify_establishment(core,cid,uid,actor,payload):
+    from .permissions import require
+    from .fiscal_sales_accounting import ensure_sales_open
+    with core.db.transaction() as conn:
+        require(conn,uid,cid,'fiscal.documents','edit')
+        row=next((r for r in collect(core,conn,cid) if r['ref']==payload.get('ref')),None)
+        if not row or row['direction']!='review' or row.get('situation')=='unlinked_event' or row['revision']!=payload.get('revision'):
+            raise DomainError('Reabra a pendência de vínculo da nota.',409,'stale_version')
+        if row['period']!=payload.get('period'): raise DomainError('Competência divergente.')
+        ensure_sales_open(conn,cid,row['period'],'fiscal')
+        target=payload.get('target')
+        if target not in establishments(conn,cid): raise DomainError('Selecione um estabelecimento ativo da empresa.')
+        reason=text(payload.get('reason'),'Justificativa',True,1000)
+        originals=records(conn,cid,SOURCE)
+        for item in row['sources']:
+            sid=item['source_id'];s=originals[sid]
+            if s.get('target') and s['target']!=target: raise DomainError('Estabelecimento divergente do recebimento.')
+            info=describe(conn,cid,read_original(conn,cid,s),'original.xml',s['period'],selected=target)
+            if info['problem'] or info.get('environment')!=s['environment'] or info.get('access_key')!=s['access_key']:
+                raise DomainError(info['problem'] or 'Identidade fiscal divergente.')
+            ensure_sales_open(conn,cid,info['declared_competence'][:7],'fiscal')
+            decision=dict(classification=info,reason=reason,actor=actor)
+            record(conn,cid,CLASSIFICATION,sid,decision)
+            audit(conn,cid,actor,'classify-service',SOURCE,sid,dict(target=target,reason=reason))
+        return {'direction':info['direction'],'target':target}
+
+
 def fiscal_ref(env,key,target,role):
     return digest([env,key,target,role])
 
@@ -123,10 +166,26 @@ def read_original(conn,cid,source):
     return row['content']
 
 
+def payments(conn,cid):
+    return {r['document_id']:r['paid'] for r in conn.execute(
+        '''SELECT t.document_id,SUM(s.amount_cents) paid FROM titles t
+           JOIN settlements s ON s.company_id=t.company_id AND s.title_id=t.id
+           JOIN documents d ON d.id=t.document_id AND d.company_id=t.company_id
+           WHERE d.model='NFSE' AND t.company_id=? AND t.cancelled=0 AND s.reversed_at IS NULL
+           GROUP BY t.document_id''',(cid,))}
+
+
+def payment_status(net,paid):
+    from .core import money
+    if paid is None: return 'Pagamento sem comprovação. Nenhuma baixa gerada.'
+    if net is None or money(net)!=paid: return 'Baixas vinculadas pendentes de conciliação com o líquido da nota.'
+    return ''
+
+
 def collect(core,conn,cid):
     grouped=defaultdict(list)
     events=defaultdict(list)
-    for sid,s in records(conn,cid,SOURCE).items():
+    for sid,s in classified_sources(conn,cid).items():
         s['source_id']=sid
         identity=(s['environment'],s['access_key'])
         if s['kind']=='event':
@@ -143,6 +202,7 @@ def collect(core,conn,cid):
         ref=fiscal_ref(doc.get('environment',''),doc['key'],party.get('tax_id',''),doc['direction'])
         booked[ref]=doc
         grouped.setdefault(ref,[])
+    paid=payments(conn,cid)
     corrections=records(conn,cid,CORRECTION)
     choices=records(conn,cid,DECISION)
     results=[]
@@ -181,6 +241,7 @@ def collect(core,conn,cid):
                  booking=doc.get('status','received'),journal_id=doc.get('journal_id'),correction=correction,
                  accounting='reversed' if correction.get('reversal_id') else 'integrated' if doc.get('journal_id') else 'pending',
                  fiscal_values=doc.get('service_bookkeeping',{}).get('values',{}))
+        row['financial_pending']=payment_status(service.get('declared',{}).get('net'),paid.get(doc.get('id'))) if doc.get('status')=='booked' and not correction else ''
         row['revision']=digest([ref,versions,selection,row['events'],row['version'],correction])
         results.append(row)
     for event_list in events.values():

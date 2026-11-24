@@ -95,9 +95,15 @@ def read_document(root, filename, company, result, sha256):
                     net=taxes.get('ISS.vLiq'), total_withheld=taxes.get('ISS.vTotalRet'),
                     iss_withheld=taxes.get('ISS.vISSRetido') if retained != '1' else None)
     mode = value(dps, federal+'tpRetPisCofins')
+    not_applicable=[]
+    if retained=='1': not_applicable.append('iss_withheld')
+    if mode is not None and mode not in tuple('0123456789'):
+        raise ImportProblem('NFSE_WITHHOLDING','Código de retenção federal não reconhecido. Confira o XML.')
     for field, codes, key_name in [('pis','13459','PIS.vPIS'),('cofins','13467','COFINS.vCOFINS')]:
-        if mode and mode in codes:
-            declared[field] = taxes.get(key_name)
+        if mode is not None:
+            if mode in codes: declared[field] = taxes.get(key_name)
+            else: not_applicable.append(field)
+    if mode in ('0','4','5','6') and declared.get('csll') is None: not_applicable.append('csll')
     options = company.get('import_options', {})
     posting_date = options.get('posting_date') or emitted
     doc = {'model':'NFSE','document_type':'NFSE','number':value(info,'nNFSe',True),
@@ -114,7 +120,7 @@ def read_document(root, filename, company, result, sha256):
                'municipality':value(info,'cLocIncid') or '', 'municipality_name':value(info,'xLocIncid') or '',
                'service_code':value(dps,'serv/cServ/cTribNac') or '', 'description':value(dps,'serv/cServ/xDescServ') or '',
                'intermediary':intermediary, 'iss_responsible':{'1':'não aplicável','2':'tomador','3':'intermediário'}.get(retained),
-               'iss_mode':retained,'federal_mode':mode,'processed_at':value(info,'dhProc'),
+               'iss_mode':retained,'federal_mode':mode,'not_applicable':not_applicable,'processed_at':value(info,'dhProc'),
                'substituted_key':value(dps,'subst/chSubstda')}}
     result['documents'].append(doc)
     _issue(result,'DOCUMENT_REVIEW_REQUIRED','Confira as partes, competência, retenção e perfil de serviços antes de escriturar.',doc['source'],'warning')

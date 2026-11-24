@@ -47,7 +47,7 @@ async function saveCursor(provider,environment){
  try{
   const result=await api('/companies/'+cid+'/reception-settings/cursor',{method:'PUT',body:{provider,environment,cursor:value,expected_revision:snapshot.revision,confirmed:true,reason:cursorReasons.value[key],...(cursorTarget.value?{target:cursorTarget.value}:{})}});
   if(g!==generation)return;
-  data.value.cursors[provider][environment]=result;cursorValues.value[key]=result.cursor;cursorConfirmed.value[key]=false;
+  data.value.cursors[provider][environment]=result;cursorValues.value[key]=result.cursor;cursorConfirmed.value[key]=false;delete cursorReasons.value[key];
   changed();notify('NSU ajustado. Originais e intervalo preservados. Revise o agendamento se houver automação habilitada.');
  }catch(e){if(g===generation)error.value=e.message;}
  finally{if(g===generation)busy.value=false;}

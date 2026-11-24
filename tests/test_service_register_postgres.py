@@ -110,6 +110,7 @@ class ServiceRegisterTests(PostgresFixture,Harness):
         self.assertEqual(20000,self.report('taken')['totals']['total_cents'])
         self.assertEqual(400,self.report('retentions')['totals']['iss_withheld_cents'])
         self.assertEqual(0,self.report('reconciliation')['totals']['diferenca_cents'])
+        self.assertTrue(all('sem comprovação' in row['pendencia'] for row in self.report('pending')['rows']))
         self.assertEqual(old,goods_books())
         with self.core.db.read() as conn:
             self.assertEqual(0,conn.execute('SELECT count(*) FROM titles WHERE company_id=?',(self.a['id'],)).fetchone()[0])
@@ -165,6 +166,73 @@ class ServiceRegisterTests(PostgresFixture,Harness):
         self.assertEqual(0,self.report('provided')['totals']['total_cents'])
         self.assertEqual(0,self.report('reconciliation')['totals']['diferenca_cents'])
 
+    def test_correction_moves_only_in_next_open_period(self):
+        self.configure('outgoing');self.upload(note(52),'original.xml')
+        did=self.confirm(self.rows())[0]['document_id']; self.integrate([did])
+        for module in ('fiscal','accounting'):
+            self.post('/periods/close',dict(period='2026-11',module=module,reason='Encerramento de teste'))
+        self.upload(event(52),'evento-recebido.xml')
+        row,=self.rows();body=dict(document_id=did,revision=row['revision'],reason='Cancelamento apurado em dezembro')
+        self.post('/service-books/correct',dict(body,date='2026-11-28'),409)
+        self.post('/service-books/correct',dict(body,date='2026-12-02'))
+        self.assertEqual(10000,self.report('provided')['totals']['total_cents'])
+        r=self.client.get(self.scope('/service-books/reports/reconciliation?period=2026-12')).json()
+        self.assertEqual((-10000,-10000,0),(r['totals']['total_cents'],r['totals']['contabil_cents'],r['totals']['diferenca_cents']))
+
+    def test_versioned_profiles_permissions_and_non_mutating_script_default(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from app.service_reprocess import main
+        from app.service_profiles import resolve
+        from app.core import DomainError
+        import sys
+        cid=self.a['id']; self.upload(note(63),'validacao.xml')
+        common=dict(valid_from='2025-01-01',base=False,iss=False,iss_withheld=True,expected_version=0,source='Teste de vigência')
+        self.post('/service-books/profiles',dict(common,scope='global'))
+        self.post('/service-books/profiles',dict(common,scope='company',base=True,valid_from='2026-01-01'))
+        self.post('/service-books/profiles',dict(common,scope='company',target=MATRIX,direction='outgoing',iss=True))
+        doc=dict(direction='outgoing',service_bookkeeping={'target':MATRIX},posting_date='2026-11-15')
+        with self.core.db.read() as c:
+            self.assertTrue(resolve(c,cid,doc)['iss'])
+            self.assertTrue(resolve(c,cid,dict(doc,direction='incoming'))['base'])
+            self.assertEqual('global',resolve(c,cid,dict(doc,direction='incoming',posting_date='2025-05-01'))['scope'])
+        with patch.object(sys,'argv',['service_reprocess','--empresa',str(cid),'--estabelecimento',MATRIX,'--usuario',str(self.uid),'--competencia','2026-11']), redirect_stdout(StringIO()) as output:
+            main()
+        self.assertEqual('simulation',json.loads(output.getvalue())['mode'])
+        with self.core.db.transaction() as conn:
+            conn.execute("UPDATE users SET role='operator' WHERE id=?",(self.uid,))
+            conn.execute('INSERT INTO user_companies(user_id,company_id) VALUES(?,?) ON CONFLICT DO NOTHING',(self.uid,cid))
+            conn.execute("INSERT INTO user_permissions VALUES(?,?,'fiscal.documents','book','deny')",(self.uid,cid))
+        self.post('/service-books/confirm',dict(period='2026-11',posting_date='2026-11-15',selection={}),403)
+        self.assertEqual([],self.core.documents(cid))
+
+    def test_conflicting_xml_versions_and_establishment_classification(self):
+        from test_reception_remote import BRANCH
+        self.configure('outgoing')
+        raw=note(73)
+        self.upload(raw,'origem.xml');self.upload(raw.replace(b'100.00',b'110.00'), 'revisao.xml')
+        row,=self.rows()
+        self.assertEqual(2,len(row['versions']));self.assertEqual('review',self.confirm([row])[0]['result'])
+        from hashlib import sha256
+        self.post('/service-books/versions',dict(ref=row['ref'],period=row['period'],revision=row['revision'],sha256=sha256(raw).hexdigest(),reason='Conferência do original'))
+        posted=self.confirm(self.rows())
+        self.assertEqual('booked',posted[0]['result'],posted)
+        self.post('/masters/establishment',dict(code='FILIAL',name='Filial de teste',tax_id=BRANCH,data={'state':'SP'}),201)
+        self.upload(note(74),'entre-estabelecimentos.xml')
+        ambiguous=next(r for r in self.rows() if r['number']=='74')
+        self.assertEqual('review',ambiguous['direction'])
+        self.post('/service-books/classify',dict(ref=ambiguous['ref'],period=ambiguous['period'],revision=ambiguous['revision'],target=MATRIX,reason='Serviço prestado pela matriz'))
+        classified=next(r for r in self.rows() if r['number']=='74')
+        self.assertEqual(('outgoing',MATRIX),(classified['direction'],classified['target']))
+        self.assertEqual('booked',self.confirm([classified])[0]['result'])
+        self.configure('incoming')
+        self.post('/imports/preview',dict(period='2026-11',filename='xml-filial.xml',
+            content_base64=base64.b64encode(note(74)).decode(),options={'posting_date':'2026-11-15','service_establishment':BRANCH}))
+        incoming=next(r for r in self.rows() if r['number']=='74' and r['direction']=='incoming')
+        self.assertEqual(BRANCH,incoming['target'])
+        self.assertEqual('booked',self.confirm([incoming])[0]['result'])
+        self.assertEqual(2,len({r['document_id'] for r in self.rows() if r['number']=='74'}))
+
     def test_national_totals_reach_assisted_without_book_or_tax_credit(self):
         from app.assisted_store import BETA
         raw=note(16).replace(b'</infNFSe>',b'<IBSCBS><totCIBS><gIBS><vIBSTot>0.10</vIBSTot></gIBS><gCBS><vCBS>0.90</vCBS></gCBS></totCIBS></IBSCBS></infNFSe>')
@@ -196,6 +264,18 @@ from unittest.mock import patch
 
 @unittest.skipUnless(DSN,'Requer PostgreSQL 17 de teste')
 class ServiceCursorTests(PostgresFixture,_Cursor):
+    def test_two_establishments_in_the_same_company_have_independent_cursors(self):
+        from test_reception_remote import BRANCH
+        result=self.client.post(self.scope('/masters/establishment'),json=dict(code='FILIAL',name='Filial sintética',tax_id=BRANCH,data={'state':'SP'}))
+        self.assertEqual(201,result.status_code,result.text)
+        query=self.scope('/reception-settings')+'?target='+BRANCH
+        branch=self.client.get(query).json()['cursors']['nfse_adn']['production']
+        body=self.body('nfse_adn','production','27')|dict(target=BRANCH,expected_revision=branch['revision'])
+        self.adjust(body)
+        self.assertEqual('000000000000027',self.client.get(query).json()['cursors']['nfse_adn']['production']['cursor'])
+        self.assertEqual('000000000000000',self.settings()['cursors']['nfse_adn']['production']['cursor'])
+        self.assertEqual('000000000000000',self.client.get(query).json()['cursors']['nfse_adn']['restricted_production']['cursor'])
+
     def test_storage_failure_then_resume_same_cursor(self):
         from app.core import DomainError
         import app.reception_service as rs
