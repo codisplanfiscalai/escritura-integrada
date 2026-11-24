@@ -38,8 +38,8 @@ async function save() {
 <template>
   <BasePage title="Pastas monitoradas" eyebrow="Sincronização" icon="docs">
     <div v-if="!snapshot?.config" class="sync-notice">
-      Pareie a empresa para autorizar as pastas.
-      <RouterLink to="/pareamento">Abrir pareamento</RouterLink>
+      Configure a conexão com o Escritura para ativar o monitoramento.
+      <RouterLink to="/conexao">Configurar conexão</RouterLink>
     </div>
     <template v-else
       ><BaseSectionCard title="Pastas autorizadas"
@@ -50,7 +50,7 @@ async function save() {
         <div class="actions">
           <button
             class="primary"
-            :disabled="busy || !paths.length"
+            :disabled="busy"
             @click="save"
           >
             Salvar pastas

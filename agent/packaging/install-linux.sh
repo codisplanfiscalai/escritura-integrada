@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-exe=$(command -v escritura-sync)
+exe=${ESCRITURA_SYNC_EXECUTABLE:-$(command -v escritura-sync)}
 mkdir -p "$HOME/.config/systemd/user"
 case "$exe" in *\"*|*%*) exit 2;; esac
 cat > "$HOME/.config/systemd/user/escritura-sync.service" <<UNIT

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 pub fn folders(db: &mut Connection, dirs: Vec<PathBuf>, recursive: bool) -> Result<()> {
     let prior = queue::load(db)?.ok_or_else(|| anyhow::anyhow!("Conclua o pareamento primeiro"))?;
-    ensure!(!dirs.is_empty(), "Mantenha pelo menos uma pasta autorizada");
+
     let mut cleaned = Vec::new();
     for p in dirs {
         let p = if prior.dirs.contains(&p) {
@@ -116,6 +116,17 @@ pub fn status(db: &Connection) -> Result<Value> {
     out["panel"] = json!(panel);
     out["folders"] = json!(folders);
     out["config"] = json!(config);
+    out["local_analytics"] = queue::load(db)?
+        .is_some()
+        .then(|| crate::access::analytics(db))
+        .transpose()?
+        .unwrap_or(false)
+        .into();
+    out["company_name"] = db
+        .query_row("SELECT company_name FROM sync_options", [], |r| {
+            r.get::<_, String>(0)
+        })?
+        .into();
     out["counts"] = counts;
     out["reviews"] = reviews.into();
     out["version"] = env!("CARGO_PKG_VERSION").into();

@@ -36,7 +36,7 @@ async function verify() {
   if (!config) return
   busy.value = true
   try {
-    const est = await invoke<string>('verify_binding', { config })
+    const {establishment:est} = await invoke<{establishment:string}>('verify_binding', { config })
     result.value = 'Credencial aceita para o CNPJ ' + cnpj(est) + '.'
   } catch (e) {
     result.value = String(e)
@@ -77,7 +77,7 @@ async function verify() {
       <BaseSectionCard title="Integração com o Escritura"
         ><dl class="sync-kv">
           <dt>Servidor</dt>
-          <dd>{{ snapshot.config?.url || 'Aguardando pareamento' }}</dd>
+          <dd>{{ snapshot.config?.url || 'Conexão pendente' }}</dd>
           <dt>CNPJ autorizado</dt>
           <dd>{{ cnpj(snapshot.config?.est || '—') }}</dd>
           <dt>Comunicação</dt>
@@ -100,7 +100,7 @@ async function verify() {
           "
           @click="verify"
         >
-          {{ busy ? 'Verificando…' : 'Testar pareamento' }}
+          {{ busy ? 'Verificando…' : 'Testar conexão' }}
         </button>
         <p v-if="result" role="status">{{ result }}</p></BaseSectionCard
       >

@@ -10,6 +10,7 @@ datas=[(str(root/'frontend/dist'),'frontend/dist'),(str(root/'app/assets'),'app/
 for package in ('PySide6','PySide6_Essentials','PySide6_Addons','shiboken6'):datas+=copy_metadata(package)
 datas += [(str(root/'app/auditor_engine/data'), 'app/auditor_engine/data')]
 datas += [(str(root/'app/data'), 'app/data')]
+datas += [(str(root/'app/cbs_reference'),'app/cbs_reference')]
 datas += collect_data_files('reportlab', includes=['fonts/*'])
 for package in ('BrazilFiscalReport','fpdf2','fonttools','python-barcode','phonenumbers','qrcode','lxml'):datas+=copy_metadata(package)
 if platform.machine() != 'x86_64':

@@ -55,10 +55,13 @@ CREATE TABLE IF NOT EXISTS integration_limits (
 
 
 def envelope(row):
+    from .integration_resources import RESOURCES
+    name=row['resource'] if 'resource' in row.keys() else 'cost-centers'
+    identity=row['resource_id'] if RESOURCES[name].text_key else int(row['resource_id'])
     return {'specversion': '1.0', 'id': row['id'], 'sequence': row['seq'],
             'type': event_type(row['resource'] if 'resource' in row.keys() else 'cost-centers'), 'time': row['created'],
             'company_id': row['company_id'],
-            'data': {'id': row['resource_id'], 'version': row['version'] or None, 'operation': row['operation']}}
+            'data': {'id': identity, 'version': row['version'] or None, 'operation': row['operation']}}
 
 
 def encode(value):
@@ -135,6 +138,8 @@ class Integrations:
         self.sender = deliver_https
         self.sockets = {}
         self.connections = 0
+        if database.backend == 'postgresql':
+            return  # Native versioned schema already contains integration tables/triggers.
         with database.read() as conn:
             conn.executescript(SCHEMA)
             migrate(conn)
@@ -163,19 +168,20 @@ class Integrations:
         if limited:
             window = int(time.time()) // 60
             conn.execute('''INSERT INTO integration_limits VALUES(?,?,1) ON CONFLICT(credential_id)
-                DO UPDATE SET window=excluded.window,requests=CASE WHEN window=excluded.window
-                THEN requests+1 ELSE 1 END''', (row['id'], window))
+                DO UPDATE SET "window"=excluded."window",requests=CASE WHEN integration_limits."window"=excluded."window"
+                THEN integration_limits.requests+1 ELSE 1 END''', (row['id'], window))
             if conn.execute('SELECT requests FROM integration_limits WHERE credential_id=?', (row['id'],)).fetchone()[0] > 120:
                 raise DomainError('Limite de requisições atingido.', 429, 'integration_rate_limit')
         return row
 
-    def issue(self, cid, uid, scopes, expires_in):
+    def issue(self, cid, uid, scopes, expires_in, establishment_id=None, *, connection=None):
+        from contextlib import nullcontext
         if not isinstance(scopes, list) or not scopes or len(scopes) > len(SCOPES) or any(not isinstance(s,str) or s not in SCOPES for s in scopes):
             raise DomainError('Escopos inválidos.', 422, 'invalid_scope')
         if type(expires_in) is not int or not 60 <= expires_in <= 2592000:
             raise DomainError('Validade deve ser de 60 segundos a 30 dias.', 422, 'invalid_expiry')
         token, ident = secrets.token_urlsafe(32), secrets.token_hex(16)
-        with self.db.transaction() as conn:
+        with (nullcontext(connection) if connection is not None else self.db.transaction()) as conn:
             require(conn, uid, cid, 'system.integrations', 'create')
             for scope in scopes:
                 authorize_scope(conn,uid,cid,scope)
@@ -183,6 +189,12 @@ class Integrations:
                 raise DomainError('Limite de credenciais ativas.', 409, 'credential_limit')
             conn.execute('INSERT INTO integration_credentials VALUES(?,?,?,?,?,?,0,?)',
                          (ident, cid, uid, hashlib.sha256(token.encode()).hexdigest(), json.dumps(sorted(set(scopes))), time.time()+expires_in, time.time()))
+            if establishment_id is not None:
+                if type(establishment_id)!=int or scopes!=['assisted:ingest']:
+                    raise DomainError('Use uma credencial exclusiva de recepção para o estabelecimento.',422)
+                unit=conn.execute("SELECT tax_id FROM masters WHERE company_id=? AND id=? AND kind='establishment' AND active=1",(cid,establishment_id)).fetchone()
+                if not unit: raise DomainError('Estabelecimento indisponível nesta empresa.',403)
+                conn.execute("INSERT INTO intake_bindings VALUES(?,?,?,?)",(ident,cid,establishment_id,unit[0]))
             audit(conn, cid, str(uid), 'issue', 'integration', ident, {'scopes': scopes})
         return {'id': ident, 'token': token, 'expires_in': expires_in, 'scopes': scopes}
 
@@ -211,8 +223,7 @@ class Integrations:
                 if pending >= 100:
                     continue
                 last = conn.execute('SELECT coalesce(max(event_seq),?) FROM integration_deliveries WHERE webhook_id=?', (hook['start_seq'], hook['id'])).fetchone()[0]
-                conn.execute('''INSERT OR IGNORE INTO integration_deliveries(webhook_id,event_seq)
-                    SELECT ?,seq FROM integration_events WHERE company_id=? AND seq>? AND resource=? ORDER BY seq LIMIT ?''', (hook['id'], credential['company_id'], last,hook['resource'],100-pending))
+                conn.execute('INSERT INTO integration_deliveries(webhook_id,event_seq)\n                    SELECT ?,seq FROM integration_events WHERE company_id=? AND seq>? AND resource=? ORDER BY seq LIMIT ? ON CONFLICT DO NOTHING', (hook['id'], credential['company_id'], last,hook['resource'],100-pending))
             row = conn.execute('''SELECT d.*,w.url,w.credential_id,w.revoked,w.resource FROM integration_deliveries d
                 JOIN integration_webhooks w ON w.id=d.webhook_id
                 WHERE d.state IN ('pending','inflight') AND d.next_at<=? AND w.revoked=0
@@ -262,7 +273,7 @@ def register(application, database):
 
     @application.post('/api/companies/{cid}/integrations/credentials', status_code=201)
     def issue(cid: int, request: Request, payload: dict = Body(...)):
-        return service.issue(cid,request.state.session['user']['id'],payload.get('scopes'),payload.get('expires_in',86400))
+        return service.issue(cid,request.state.session['user']['id'],payload.get('scopes'),payload.get('expires_in',86400),payload.get('establishment_id'))
 
     @application.get('/api/companies/{cid}/integrations/credentials')
     def credentials(cid: int):

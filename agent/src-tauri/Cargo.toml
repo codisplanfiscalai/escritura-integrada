@@ -1,6 +1,6 @@
 [package]
 name = "escritura-sync"
-version = "0.2.0"
+version = "0.3.0"
 rust-version = "1.89"
 edition = "2021"
 description = "Sincronização de XMLs com o Escritura Integrada"
@@ -11,6 +11,11 @@ default = []
 desktop = ["dep:tauri", "dep:tauri-build", "dep:rfd"]
 
 [dependencies]
+ring = "0.17"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync"] }
 anyhow = "1"
 quick-xml = "0.41"
 walkdir = "2.5"

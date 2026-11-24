@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
+    io::Read,
     path::PathBuf,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -32,11 +33,12 @@ pub fn directory() -> Result<PathBuf> {
 pub fn open() -> Result<Connection> {
     let db = Connection::open(directory()?.join("fila.db"))?;
     db.busy_timeout(Duration::from_secs(10))?;
-    db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+    db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
       CREATE TABLE IF NOT EXISTS binding(id INTEGER PRIMARY KEY CHECK(id=1),url TEXT,company INTEGER,est TEXT,token TEXT,dirs TEXT,env TEXT);
       CREATE TABLE IF NOT EXISTS queue(sha TEXT PRIMARY KEY,name TEXT NOT NULL,raw BLOB,receipt TEXT,error TEXT,tries INTEGER DEFAULT 0,next INTEGER DEFAULT 0,delivered INTEGER);
       CREATE TABLE IF NOT EXISTS health(id INTEGER PRIMARY KEY CHECK(id=1),message TEXT NOT NULL);")?;
     db.execute_batch(crate::monitor::SCHEMA)?;
+    db.execute_batch(crate::access::SCHEMA)?;
     Ok(db)
 }
 pub fn client() -> Result<Client> {
@@ -51,18 +53,56 @@ pub fn client() -> Result<Client> {
 #[derive(Deserialize, Serialize, Clone)]
 pub struct Config {
     pub url: String,
+    #[serde(default)]
     pub company: i64,
+    #[serde(default)]
     pub est: String,
+    #[serde(default)]
     pub token: String,
+    #[serde(default)]
     pub dirs: Vec<PathBuf>,
-    pub env: String,
+    #[serde(skip)]
+    pub env: String, // retained only for reading pre-0.3 SQLite profiles
 }
-#[derive(Deserialize)]
-struct Binding {
-    company_id: i64,
-    establishment: String,
+#[derive(Deserialize, Serialize)]
+pub struct Binding {
+    pub company_id: i64,
+    pub establishment: String,
+    pub company_name: String,
+    pub installation_id: String,
+    pub local_analytics: bool,
+    pub policy_ttl: i64,
 }
-pub fn verify(db: &Connection, c: &mut Config) -> Result<String> {
+fn endpoint(url: &str) -> String {
+    let base = url.trim_end_matches('/');
+    if base.ends_with("/integrations/v1/sync") {
+        base.into()
+    } else {
+        format!("{base}/integrations/v1/sync")
+    }
+}
+fn resolve(http: &Client, c: &Config) -> Result<Binding> {
+    let response = http
+        .get(format!("{}/binding", endpoint(&c.url)))
+        .bearer_auth(&c.token)
+        .send()
+        .context("Não foi possível acessar a API do Escritura")?;
+    if response.status().as_u16() == 429 {
+        return Err(rejection(&response).into());
+    }
+    let result: Binding = response
+        .error_for_status()?
+        .json()
+        .context("O servidor não reconhece a API do sincronizador")?;
+    ensure!(
+        result.company_id > 0
+            && result.establishment.len() == 14
+            && !result.installation_id.is_empty(),
+        "Identificação inválida na resposta do Escritura"
+    );
+    Ok(result)
+}
+pub fn verify(db: &Connection, c: &mut Config) -> Result<Binding> {
     let url = Url::parse(&c.url)?;
     ensure!(
         url.scheme() == "https"
@@ -71,61 +111,66 @@ pub fn verify(db: &Connection, c: &mut Config) -> Result<String> {
             && url.password().is_none()
             && url.query().is_none()
             && url.fragment().is_none(),
-        "Informe a URL HTTPS do Escritura"
+        "Informe a URL HTTPS da API do Escritura"
     );
-    ensure!(
-        c.company > 0 && matches!(c.env.as_str(), "beta-producao" | "piloto-producao-restrita"),
-        "Configuração incompleta"
-    );
-    c.url = url.to_string().trim_end_matches('/').to_string();
-    if let Some(old) = load(db)? {
+    c.url = endpoint(url.as_str());
+    let old = load(db)?;
+    if let Some(old) = &old {
         ensure!(
-            (&c.url, c.company, &c.env) == (&old.url, old.company, &old.env)
-                && (c.est.is_empty() || c.est == old.est),
-            "Esta instalação já está vinculada a outro destino"
+            endpoint(&old.url) == c.url,
+            "O endereço deve corresponder à instalação que possui esta fila"
         );
         if c.token.is_empty() {
-            c.token = old.token;
+            c.token = old.token.clone();
         }
     }
-    ensure!(!c.token.is_empty(), "Informe a credencial desta integração");
-    let binding: Binding = client()?
-        .get(format!(
-            "{}/integrations/v1/companies/{}/batches/binding",
-            c.url, c.company
-        ))
-        .bearer_auth(&c.token)
-        .send()
-        .context("Não foi possível conectar ao servidor do Escritura")?
-        .error_for_status()
-        .map_err(|e| {
-            anyhow::anyhow!(
-                "O servidor recusou a credencial ou a empresa (HTTP {})",
-                e.status().map(|s| s.as_u16()).unwrap_or(0)
-            )
-        })?
-        .json()
-        .context("Resposta de pareamento inválida")?;
     ensure!(
-        binding.company_id == c.company
-            && !binding.establishment.is_empty()
-            && (c.est.is_empty() || binding.establishment == c.est),
-        "Credencial de outro estabelecimento"
+        !c.token.trim().is_empty(),
+        "Informe o token emitido no cadastro da empresa"
     );
-    Ok(binding.establishment)
+    let result = resolve(&client()?, c)?;
+    if let Some(old) = old {
+        ensure!(
+            old.company == result.company_id && old.est == result.establishment,
+            "O token pertence a outra empresa ou estabelecimento"
+        );
+    }
+    Ok(result)
+}
+fn policy(db: &Connection, b: &Binding) -> Result<()> {
+    let prior: bool = db.query_row("SELECT analytics FROM sync_options", [], |r| r.get(0))?;
+    let changed=db.execute("UPDATE sync_options SET company_name=?,installation=?,analytics=?,expires=?,checked=? WHERE id=1 AND (installation='' OR installation=?)",
+        params![b.company_name,b.installation_id,b.local_analytics,now()+b.policy_ttl.clamp(1,900),now(),b.installation_id])?;
+    ensure!(
+        changed == 1,
+        "O token pertence a outra instalação; renove o token existente no Escritura"
+    );
+    if b.local_analytics && !prior {
+        db.execute("DELETE FROM observed", [])?;
+        db.execute("INSERT OR IGNORE INTO processing SELECT sha,'aguardando','',0 FROM queue WHERE receipt IS NOT NULL",[])?;
+        db.execute("UPDATE processing SET due=?", [now()])?;
+    }
+    if !b.local_analytics {
+        db.execute("DELETE FROM document_archive", [])?;
+        db.execute("DELETE FROM archive_jobs", [])?;
+    }
+    Ok(())
 }
 pub fn configure(db: &mut Connection, mut c: Config) -> Result<()> {
     c.dirs = validate_dirs(&c.dirs)?;
-    c.est = verify(db, &mut c)?;
+    let b = verify(db, &mut c)?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if let Some(old) = load(&tx)? {
         ensure!(
-            (old.url, old.company, old.est, old.env)
-                == (c.url.clone(), c.company, c.est.clone(), c.env.clone()),
-            "Esta instalação já está vinculada a outro destino"
+            old.company == b.company_id
+                && old.est == b.establishment
+                && endpoint(&old.url) == c.url,
+            "A fila pertence a outra instalação"
         );
     }
-    tx.execute("INSERT INTO binding VALUES(1,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET token=excluded.token,dirs=excluded.dirs",params![c.url,c.company,c.est,c.token,serde_json::to_string(&c.dirs)?,c.env])?;
+    tx.execute("INSERT INTO binding VALUES(1,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET url=excluded.url,token=excluded.token,dirs=excluded.dirs,env=excluded.env",
+        params![c.url,b.company_id,b.establishment,c.token,serde_json::to_string(&c.dirs)?,"documental"])?;
+    policy(&tx, &b)?;
     tx.execute(
         "UPDATE runtime SET net='',net_until=0,contact=? WHERE net!='limite'",
         [now()],
@@ -133,8 +178,53 @@ pub fn configure(db: &mut Connection, mut c: Config) -> Result<()> {
     tx.commit()?;
     Ok(())
 }
+fn refresh_policy(db: &Connection, http: &Client, c: &Config) -> Result<()> {
+    let limited: bool = db.query_row(
+        "SELECT net='limite' AND net_until>? FROM runtime",
+        [now()],
+        |r| r.get(0),
+    )?;
+    if limited {
+        return Ok(());
+    }
+    let due: bool = db.query_row(
+        "SELECT checked<=? FROM sync_options WHERE id=1",
+        [now() - 120],
+        |r| r.get(0),
+    )?;
+    if !due {
+        return Ok(());
+    }
+    db.execute("UPDATE sync_options SET checked=?", [now()])?;
+    match resolve(http, c) {
+        Ok(b) if b.company_id == c.company && b.establishment == c.est => {
+            let tx = db.unchecked_transaction()?;
+            policy(&tx, &b)?;
+            tx.commit()?;
+        }
+        Err(e)
+            if e.downcast_ref::<reqwest::Error>()
+                .and_then(|e| e.status())
+                .is_some_and(|s| matches!(s.as_u16(), 401 | 403)) =>
+        {
+            let tx = db.unchecked_transaction()?;
+            tx.execute("UPDATE sync_options SET analytics=0,expires=0", [])?;
+            tx.execute("DELETE FROM document_archive", [])?;
+            tx.execute("DELETE FROM archive_jobs", [])?;
+            tx.commit()?;
+        }
+        Err(e) if e.downcast_ref::<Rejection>().is_some_and(|r| r.code == 429) => {
+            let wait = e.downcast_ref::<Rejection>().unwrap().delay;
+            db.execute(
+                "UPDATE runtime SET net='limite',net_until=?",
+                [now().saturating_add(wait)],
+            )?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
 pub fn validate_dirs(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
-    ensure!(!paths.is_empty(), "Selecione pelo menos uma pasta");
     let mut dirs = Vec::new();
     for path in paths {
         let p = path
@@ -188,7 +278,6 @@ struct Receipt {
     sha256: String,
     company_id: i64,
     establishment: String,
-    env: String,
 }
 #[derive(Debug)]
 struct Rejection {
@@ -231,16 +320,8 @@ fn rejection(r: &reqwest::blocking::Response) -> Rejection {
 }
 fn send(http: &Client, c: &Config, name: &str, sha: &str, raw: Vec<u8>) -> Result<String> {
     let r = http
-        .post(format!(
-            "{}/integrations/v1/companies/{}/batches",
-            c.url, c.company
-        ))
-        .query(&[
-            ("establishment", c.est.as_str()),
-            ("env", &c.env),
-            ("filename", name),
-            ("origin", "Agente"),
-        ])
+        .post(format!("{}/files", endpoint(&c.url)))
+        .query(&[("filename", name)])
         .bearer_auth(&c.token)
         .body(raw)
         .send()
@@ -254,8 +335,7 @@ fn send(http: &Client, c: &Config, name: &str, sha: &str, raw: Vec<u8>) -> Resul
             && receipt.protocol.bytes().all(|b| b.is_ascii_hexdigit())
             && receipt.sha256 == sha
             && receipt.company_id == c.company
-            && receipt.establishment == c.est
-            && receipt.env == c.env,
+            && receipt.establishment == c.est,
         "Recibo incompatível"
     );
     Ok(receipt.protocol)
@@ -332,10 +412,7 @@ fn refresh_receipt(db: &Connection, http: &Client, c: &Config) -> Result<()> {
         params![now() + 60, sha],
     )?;
     let response = http
-        .get(format!(
-            "{}/integrations/v1/companies/{}/batches/{}",
-            c.url, c.company, key
-        ))
+        .get(format!("{}/receipts/{}", endpoint(&c.url), key))
         .bearer_auth(&c.token)
         .send()?;
     if !response.status().is_success() {
@@ -365,14 +442,19 @@ fn refresh_receipt(db: &Connection, http: &Client, c: &Config) -> Result<()> {
         report["protocol"].as_str() == Some(&key)
             && report["sha"].as_str() == Some(&sha)
             && report["establishment"].as_str() == Some(&c.est)
-            && report["env"].as_str() == Some(&c.env),
+            && report["company_id"].as_i64() == Some(c.company),
         "Resposta de processamento incompatível"
     );
     db.execute(
         "UPDATE runtime SET contact=?, net='online', net_until=0",
         [now()],
     )?;
-    let file = report["files"].get(0);
+    let files = report["files"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let file = if files.len() == 1 {
+        files.first()
+    } else {
+        None
+    };
     let state = file
         .and_then(|f| f["state"].as_str())
         .or(report["state"].as_str())
@@ -387,6 +469,18 @@ fn refresh_receipt(db: &Connection, http: &Client, c: &Config) -> Result<()> {
         _ => now() + 30,
     };
     let tx = db.unchecked_transaction()?;
+    if crate::access::analytics(&tx)? {
+        for f in files {
+            if !matches!(f["state"].as_str(), Some("disponivel" | "evento"))
+                || f["doc"].as_str().unwrap_or("").is_empty()
+            {
+                continue;
+            }
+            if let (Some(hash), Some(pos)) = (f["sha"].as_str(), f["position"].as_u64()) {
+                tx.execute("INSERT OR IGNORE INTO archive_jobs SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM document_archive WHERE sha=?)",params![hash,key,pos,now(),hash])?;
+            }
+        }
+    }
     tx.execute(
         "UPDATE processing SET state=?,detail=?,due=? WHERE sha=?",
         params![
@@ -409,8 +503,54 @@ fn refresh_receipt(db: &Connection, http: &Client, c: &Config) -> Result<()> {
     tx.commit()?;
     Ok(())
 }
+fn archive_next(db: &Connection, http: &Client, c: &Config) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    if !crate::access::analytics(db)? {
+        return Ok(());
+    }
+    let job: Option<(String, String, u32)> = db
+        .query_row(
+            "SELECT sha,receipt,position FROM archive_jobs WHERE due<=? ORDER BY due LIMIT 1",
+            [now()],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let Some((hash, key, pos)) = job else {
+        return Ok(());
+    };
+    db.execute(
+        "UPDATE archive_jobs SET due=? WHERE sha=?",
+        params![now() + 300, hash],
+    )?;
+    let r = http
+        .get(format!("{}/receipts/{key}/files/{pos}", endpoint(&c.url)))
+        .bearer_auth(&c.token)
+        .send()?;
+    if !r.status().is_success() {
+        let e = rejection(&r);
+        if e.code == 429 {
+            let until = now().saturating_add(e.delay);
+            db.execute("UPDATE runtime SET net='limite',net_until=?", [until])?;
+        }
+        return Ok(());
+    }
+    let mut raw = Vec::new();
+    r.take(LIMIT + 1).read_to_end(&mut raw)?;
+    ensure!(
+        raw.len() as u64 <= LIMIT && format!("{:x}", Sha256::digest(&raw)) == hash,
+        "Original incompatível com o protocolo"
+    );
+    let tx = db.unchecked_transaction()?;
+    if crate::access::analytics(&tx)? {
+        crate::documents::archive(&tx, &hash, &raw)?;
+    }
+    tx.execute("DELETE FROM archive_jobs WHERE sha=?", [hash])?;
+    tx.commit()?;
+    Ok(())
+}
 pub fn cycle(db: &Connection, http: &Client) -> Result<()> {
     if let Some(c) = load(db)? {
+        refresh_policy(db, http, &c)?;
         let (paused, recursive): (bool, bool) =
             db.query_row("SELECT paused,recursive FROM runtime", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
@@ -429,6 +569,9 @@ pub fn cycle(db: &Connection, http: &Client) -> Result<()> {
         }
         if allowed(db)? {
             refresh_receipt(db, http, &c)?;
+            if allowed(db)? {
+                archive_next(db, http, &c)?;
+            }
         }
     }
     Ok(())
@@ -450,6 +593,7 @@ mod tests {
         )
         .unwrap();
         db.execute_batch(crate::monitor::SCHEMA).unwrap();
+        db.execute_batch(crate::access::SCHEMA).unwrap();
         let protocol = "a".repeat(32);
         db.execute(
             "INSERT INTO queue(sha,receipt) VALUES('doc',?)",
@@ -476,7 +620,7 @@ mod tests {
             env: "beta-producao".into(),
             dirs: vec![],
         };
-        let report=serde_json::json!({"protocol":protocol,"sha":"doc","establishment":cfg.est,"env":cfg.env,"files":[{"state":"disponivel"}]}).to_string();
+        let report=serde_json::json!({"protocol":protocol,"sha":"doc","company_id":4,"establishment":cfg.est,"env":cfg.env,"files":[{"state":"disponivel"}]}).to_string();
         let server = thread::spawn(move || {
             let (mut socket, _) = listener.accept().unwrap();
             let mut request = [0; 2048];
@@ -510,6 +654,7 @@ mod tests {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch("CREATE TABLE queue(sha TEXT PRIMARY KEY,name TEXT,raw BLOB,receipt TEXT,error TEXT,tries INTEGER DEFAULT 0,next INTEGER DEFAULT 0,delivered INTEGER);").unwrap();
         db.execute_batch(crate::monitor::SCHEMA).unwrap();
+        db.execute_batch(crate::access::SCHEMA).unwrap();
         db.execute(
             "INSERT INTO queue(sha,name,raw) VALUES(?,'nota.xml',?)",
             params![sha, raw.as_slice()],
@@ -582,6 +727,7 @@ mod tests {
         let db = Connection::open(&path).unwrap();
         db.execute_batch("CREATE TABLE queue(sha TEXT PRIMARY KEY,name TEXT,raw BLOB,receipt TEXT,error TEXT,tries INTEGER DEFAULT 0,next INTEGER DEFAULT 0,delivered INTEGER)").unwrap();
         db.execute_batch(crate::monitor::SCHEMA).unwrap();
+        db.execute_batch(crate::access::SCHEMA).unwrap();
         db.execute(
             "INSERT INTO queue(sha,name,raw) VALUES(?,'nota.xml',?)",
             params![sha, raw.as_slice()],

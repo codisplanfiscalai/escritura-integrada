@@ -44,28 +44,15 @@ jobs:
           cargo test --locked --manifest-path src-tauri/Cargo.toml
           python -m pip install cryptography
           python packaging/test-upgrade.py
-      - id: backend
-        name: Localizar a API de recepção na revisão da PR
-        run: test -f scripts/probes/intake_agent_https.py && echo 'present=true' >> "$GITHUB_OUTPUT" || echo 'present=false' >> "$GITHUB_OUTPUT"
-      - if: steps.backend.outputs.present == 'false'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: fc16b93b508e44afcffe9df7a4f31779264cb6d1
-          path: receptor
-          persist-credentials: false
       - name: Parear e entregar à API real por HTTPS com PostgreSQL de teste
         env:
           ESCRITURA_POSTGRES_TEST_DSN: host=127.0.0.1 port=5432 dbname=aceite user=fixture password=Fixture-only-postgres-test
           PYTHONPATH: .
         run: |
-          if [ -d receptor ]; then
-            cd receptor
-            mkdir -p agent/target/debug
-            cp "$CARGO_TARGET_DIR/debug/escritura-sync" agent/target/debug/escritura-sync
-          fi
           python -m scripts.ci.dependencies
           python -m pip install --only-binary=:all: --require-hashes -r docker/runtime.lock -r docker/postgres.lock
           python -m pip install -c build/runtime-constraints.txt -r requirements-test.txt
+          PYTHONPATH=.:tests python -m unittest discover -s tests -p test_sync_agent.py -v
           python scripts/probes/intake_agent_https.py
       - name: Conferir os comandos e recursos do Tauri sem empacotar instaladores
         working-directory: agent

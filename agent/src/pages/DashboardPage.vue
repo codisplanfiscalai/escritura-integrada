@@ -90,8 +90,8 @@ const max = computed(() => Math.max(1, ...days.value.map((d) => d.count)))
             Sincronizar agora
           </button></template
         >
-        <RouterLink v-else class="sync-primary-link" to="/pareamento"
-          >Parear instalação</RouterLink
+        <RouterLink v-else class="sync-primary-link" to="/conexao"
+          >Configurar conexão</RouterLink
         >
       </template></AppPageTitleBar
     >
@@ -104,9 +104,9 @@ const max = computed(() => Math.max(1, ...days.value.map((d) => d.count)))
       </RouterLink>
     </section>
     <div v-if="s && !s.config" class="sync-notice">
-      <strong>Instalação aguardando pareamento</strong
+      <strong>Instalação aguardando configuração</strong
       ><span>
-        Tenha em mãos a URL do Escritura, o código da empresa e a credencial
+        Tenha em mãos a URL do Escritura, o token de autenticação
         emitida pelo escritório.</span
       >
     </div>

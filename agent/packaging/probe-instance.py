@@ -182,12 +182,22 @@ def main():
             (root/'profile/sync.request').touch()
             until(lambda: status()['counts']['delivered']==2, 'Não retomou os XMLs com a interface fechada', seconds=100)
             assert len(receiver.documents)==2 and len(receiver.attempts)>=3
-            assert len({f['receipt'] for f in status()['files']})==2
+            with sqlite3.connect(root/'profile/fila.db') as evidence:
+                assert evidence.execute('SELECT count(DISTINCT receipt) FROM queue').fetchone()[0]==2
             assert all((source/name).read_bytes()==body for name,body in originals.items())
             if screenshot:
+                credentials={"login":"operador","password":"Senha-ficticia-de-aceite"}
+                subprocess.run([exe,'--create-admin'],input=json.dumps(credentials).encode(),env=env,check=True)
                 final_panel=start()
                 until(lambda: panel().get('pid')==final_panel.pid and panel().get('ui_ready'), 'Painel de evidência indisponível')
-                capture(screenshot)
+                capture(screenshot.with_name('login.png'))
+                if sys.platform == 'linux':
+                    subprocess.run(['xdotool','type','operador'],check=True)
+                    subprocess.run(['xdotool','key','Tab'],check=True)
+                    subprocess.run(['xdotool','type',credentials["password"]],check=True)
+                    subprocess.run(['xdotool','key','Return'],check=True)
+                    time.sleep(2)
+                    capture(screenshot)
                 if sys.platform == 'linux':
                     # Navegação pela busca do template na janela WebKit instalada.
                     subprocess.run(['xdotool','key','ctrl+k'],check=True)

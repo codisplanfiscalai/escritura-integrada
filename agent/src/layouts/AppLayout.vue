@@ -8,6 +8,7 @@ import IconSymbol from "../components/base/IconSymbol.vue";
 import { appConfirm } from "../services/dialog";
 import { projectConfig, sidebarConfig, workspaceConfig } from "../config/projectConfig";
 import { appBranding, storageKey } from "../config/appBranding";
+import {user,lock} from "../services/agent";
 import { findMenuItemByRoute, visibleMenuItems, type MenuSection } from "../config/navigation";
 import {
   applyVisualPreferences,
@@ -159,10 +160,10 @@ const timeLabel = computed(() => new Intl.DateTimeFormat("pt-BR", { timeStyle: "
 const weekdayLabel = computed(() => capitalizePt(new Intl.DateTimeFormat("pt-BR", { weekday: "long" }).format(now.value)));
 const monthLabel = computed(() => capitalizePt(new Intl.DateTimeFormat("pt-BR", { month: "long" }).format(now.value)));
 const fullDateTimeLabel = computed(() => `${longDateLabel.value} às ${timeLabel.value}`);
-const activeCompanyLabel = computed(() => snapshot.value?.config ? cnpj(snapshot.value.config.est) : 'Aguardando pareamento');
+const activeCompanyLabel = computed(() => snapshot.value?.config ? cnpj(snapshot.value.config.est) : 'Conexão pendente');
 const activeTabKey = computed(() => canonicalTabKey(route.path));
 const showWorkspaceTabs = computed(() => route.path !== "/login" && workspaceTabsEnabled.value && (workspaceConfig.mobileTabs || !isMobileViewport.value));
-const userVisualKey = computed(() => 'instalacao');
+const userVisualKey = computed(() => user.value?.login || 'local');
 const activeCustomThemes = computed(() => customThemes.value.filter((item) => item.active !== false).slice(0, MAX_CUSTOM_THEMES_PER_USER));
 const availableThemePresets = computed<VisualThemePreset[]>(() => [...visualThemePresets, ...activeCustomThemes.value]);
 const selectedThemePreset = computed(() => findThemePreset(visualPreset.value, customThemes.value));
@@ -797,7 +798,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="topbar-right professional-topbar-right">
-          <RouterLink class="company-selector topbar-company-selector sync-binding" to="/pareamento"><span>Estabelecimento</span><strong>{{ activeCompanyLabel }}</strong></RouterLink>
+          <RouterLink class="company-selector topbar-company-selector sync-binding" to="/conexao"><span>Estabelecimento</span><strong>{{ activeCompanyLabel }}</strong></RouterLink>
           <div class="topbar-services"><RouterLink to="/diagnostico" class="service-led-pill" :title="workerLabel" :aria-label="workerLabel + ' · diagnóstico'"><span class="service-dot" :class="snapshot?.paused ? 'paused' : snapshot?.worker_running ? 'online' : 'offline'"/><strong>{{ workerLabel }}</strong></RouterLink></div>
 
           <div class="topbar-clock topbar-date-time" :title="fullDateTimeLabel" aria-label="Data e hora completas">
@@ -817,11 +818,12 @@ onBeforeUnmount(() => {
 
           <div ref="userMenuRef" class="topbar-user-menu" :class="{ 'with-workspace-tabs': showWorkspaceTabs }">
             <button class="user-menu-trigger" type="button" @click="toggleUserMenu">
-              <IconSymbol name="settings" :size="17"/><span class="user-menu-copy"><strong>Aparência</strong></span>
+              <IconSymbol name="settings" :size="17"/><span class="user-menu-copy"><strong>{{user?.login}}</strong></span>
               <IconSymbol class="user-menu-caret" name="chevronDown" :size="15" />
             </button>
 
             <div v-if="userMenuOpen" class="user-dropdown-panel" :class="{ 'with-workspace-tabs': showWorkspaceTabs }">
+              <button type="button" class="secondary" @click="lock()">Bloquear sessão</button>
               <div class="appearance-panel">
                 <div class="appearance-title">Aparência do usuário</div>
                 <label class="field compact-field">

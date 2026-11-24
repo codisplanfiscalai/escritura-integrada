@@ -1,3 +1,4 @@
+import { user, snapshot } from '../services/agent'
 export type MenuSection = 'operacao' | 'instalacao'
 interface MenuItem {
   title: string
@@ -29,8 +30,8 @@ const menu: MenuItem[] = [
     description: 'Serviço, pastas e ocorrências',
   },
   {
-    title: 'Pareamento',
-    route: '/pareamento',
+    title: 'Conexão com o Escritura',
+    route: '/conexao',
     icon: 'plug',
     section: 'instalacao',
     description: 'Servidor e estabelecimento autorizado',
@@ -50,6 +51,50 @@ const menu: MenuItem[] = [
     description: 'Versões e assinatura do distribuidor',
   },
 ]
-export const visibleMenuItems = () => menu
+menu.push(
+  {
+    title: 'Relatórios de sincronização',
+    route: '/relatorios',
+    icon: 'docs',
+    section: 'operacao',
+    description: 'Volumes por período, origem e situação',
+  },
+  {
+    title: 'Apuração documental',
+    route: '/apuracao',
+    icon: 'dashboard',
+    section: 'operacao',
+    description: 'CBS e IBS nos documentos desta instalação',
+  },
+  {
+    title: 'API e webhook',
+    route: '/origens',
+    icon: 'plug',
+    section: 'instalacao',
+    description: 'Receber documentos de aplicações locais',
+  },
+  {
+    title: 'Inicialização e serviço',
+    route: '/inicializacao',
+    icon: 'settings',
+    section: 'instalacao',
+    description: 'Execução, intervalo e tipos de arquivo',
+  },
+  {
+    title: 'Usuários e segurança',
+    route: '/usuarios',
+    icon: 'shield',
+    section: 'instalacao',
+    description: 'Acesso ao painel do cliente',
+  },
+)
+export const visibleMenuItems = () =>
+  menu.filter(
+    (i) =>
+      (i.route != '/apuracao' || snapshot.value?.local_analytics) &&
+      (user.value?.admin ||
+        i.section === 'operacao' ||
+        i.route === '/usuarios'),
+  )
 export const findMenuItemByRoute = (route: string) =>
   menu.find((item) => item.route === route)

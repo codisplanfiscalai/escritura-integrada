@@ -1,12 +1,122 @@
-use crate::{instance, operations, queue};
+use crate::{access, instance, operations, queue};
+use serde_json::{json, Value};
 use std::{path::PathBuf, time::Duration};
+use tauri::Emitter;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Manager,
 };
+fn check(admin: bool) -> Result<(), String> {
+    access::guard(admin).map(|_| ()).map_err(|e| e.to_string())
+}
+fn rpc<T>(f: impl FnOnce(&mut rusqlite::Connection) -> anyhow::Result<T>) -> Result<T, String> {
+    queue::open()
+        .and_then(|mut db| f(&mut db))
+        .map_err(|e| e.to_string())
+}
+#[tauri::command]
+fn session_state() -> Result<Value, String> {
+    rpc(|db| access::state(db))
+}
+#[tauri::command]
+async fn sign_in(login: String, password: String, first: bool) -> Result<access::User, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        rpc(|db| {
+            if first {
+                access::create(db, &login, &password, true, true)?;
+            }
+            access::authenticate(db, &login, &password)
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+fn sign_out() {
+    access::lock();
+}
+#[tauri::command]
+async fn accounts(
+    action: String,
+    login: String,
+    password: String,
+    old: String,
+    enabled: bool,
+    admin: bool,
+) -> Result<Value, String> {
+    check(action != "password")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        rpc(|db| {
+            match action.as_str() {
+                "create" => access::create(db, &login, &password, admin, false)?,
+                "enable" => access::enable_user(db, &login, enabled)?,
+                "password" => {
+                    access::change_password(db, &old, &password)?;
+                    return Ok(json!({}));
+                }
+                "list" => {}
+                _ => anyhow::bail!("Ação inválida"),
+            }
+            Ok(json!(access::users(db)?))
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+fn local_settings(options: Option<crate::local_api::Options>) -> Result<Value, String> {
+    check(true)?;
+    rpc(|db| {
+        if let Some(o) = options {
+            crate::local_api::save(db, o)?;
+        }
+        crate::local_api::settings(db)
+    })
+}
+#[tauri::command]
+fn source_token(
+    id: Option<i64>,
+    name: String,
+    channel: String,
+    action: String,
+) -> Result<Value, String> {
+    check(true)?;
+    rpc(|db| crate::local_api::credential(db, id, &name, &channel, &action))
+}
+#[tauri::command]
+async fn native_service(enable: Option<bool>) -> Result<bool, String> {
+    check(true)?;
+    tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<bool> {
+        if let Some(e) = enable {
+            crate::native_service::set(e)?;
+        }
+        crate::native_service::installed()
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+#[tauri::command]
+async fn local_report(
+    period: String,
+    document: Option<String>,
+    analysis: bool,
+) -> Result<Value, String> {
+    check(false)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        rpc(|db| match document {
+            Some(sha) => crate::documents::preview(db, &sha),
+            None if analysis => crate::documents::summary(db, &period),
+            None => crate::documents::report(db, &period),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
 #[tauri::command]
 async fn session_startup(enable: Option<bool>) -> Result<bool, String> {
+    check(enable.is_some())?;
     tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<bool> {
         if let Some(enable) = enable {
             crate::startup::set(enable)?;
@@ -18,7 +128,8 @@ async fn session_startup(enable: Option<bool>) -> Result<bool, String> {
     .map_err(|e| e.to_string())
 }
 #[tauri::command]
-async fn verify_binding(mut config: queue::Config) -> Result<String, String> {
+async fn verify_binding(mut config: queue::Config) -> Result<queue::Binding, String> {
+    check(true)?;
     tauri::async_runtime::spawn_blocking(move || queue::verify(&queue::open()?, &mut config))
         .await
         .map_err(|e| e.to_string())?
@@ -26,6 +137,7 @@ async fn verify_binding(mut config: queue::Config) -> Result<String, String> {
 }
 #[tauri::command]
 async fn configure(config: queue::Config) -> Result<(), String> {
+    check(true)?;
     tauri::async_runtime::spawn_blocking(move || queue::configure(&mut queue::open()?, config))
         .await
         .map_err(|e| e.to_string())?
@@ -33,19 +145,22 @@ async fn configure(config: queue::Config) -> Result<(), String> {
 }
 #[tauri::command]
 fn status() -> Result<serde_json::Value, String> {
+    check(false)?;
     queue::open()
         .and_then(|db| queue::status(&db))
         .map_err(|e| e.to_string())
 }
 #[tauri::command]
-async fn folder() -> Option<String> {
-    rfd::AsyncFileDialog::new()
+async fn folder() -> Result<Option<String>, String> {
+    check(true)?;
+    Ok(rfd::AsyncFileDialog::new()
         .pick_folder()
         .await
-        .map(|p| p.path().to_string_lossy().into_owned())
+        .map(|p| p.path().to_string_lossy().into_owned()))
 }
 #[tauri::command]
 async fn enroll_update_key(fingerprint: String) -> Result<String, String> {
+    check(true)?;
     let Some(file) = rfd::AsyncFileDialog::new()
         .set_title("Selecionar a chave pública Ed25519")
         .pick_file()
@@ -63,6 +178,7 @@ async fn enroll_update_key(fingerprint: String) -> Result<String, String> {
 }
 #[tauri::command]
 async fn install_update() -> Result<String, String> {
+    check(true)?;
     let Some(package) = rfd::AsyncFileDialog::new()
         .set_title("Selecionar executável do agente")
         .pick_file()
@@ -88,6 +204,7 @@ async fn install_update() -> Result<String, String> {
 }
 #[tauri::command]
 async fn configure_folders(dirs: Vec<PathBuf>, recursive: bool) -> Result<(), String> {
+    check(true)?;
     tauri::async_runtime::spawn_blocking(move || {
         operations::folders(&mut queue::open()?, dirs, recursive)
     })
@@ -97,12 +214,14 @@ async fn configure_folders(dirs: Vec<PathBuf>, recursive: bool) -> Result<(), St
 }
 #[tauri::command]
 fn list_files(filter: String, term: String, page: u32) -> Result<serde_json::Value, String> {
+    check(false)?;
     queue::open()
         .and_then(|db| operations::files(&db, &filter, &term, page))
         .map_err(|e| e.to_string())
 }
 #[tauri::command]
 fn control(action: String, sha: Option<String>) -> Result<(), String> {
+    check(true)?;
     queue::open()
         .and_then(|db| operations::control(&db, &action, sha.as_deref()))
         .map_err(|e| e.to_string())
@@ -134,6 +253,8 @@ fn restore(app: &tauri::AppHandle) {
     }
 }
 fn hide(app: &tauri::AppHandle) {
+    access::lock();
+    let _ = app.emit("session-locked", ());
     if let Some(window) = app.get_webview_window("main") {
         if window.hide().is_ok() {
             let _ = queue::open()
@@ -161,6 +282,14 @@ pub fn run(resolve_update: bool) -> anyhow::Result<()> {
     instance::take("hide.request");
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
+            session_state,
+            sign_in,
+            sign_out,
+            accounts,
+            local_settings,
+            source_token,
+            native_service,
+            local_report,
             session_startup,
             verify_binding,
             configure,
@@ -212,7 +341,12 @@ pub fn run(resolve_update: bool) -> anyhow::Result<()> {
                     "restore" => restore(app),
                     "quit" => app.exit(0),
                     cmd => {
-                        let _ = queue::open().and_then(|db| operations::control(&db, cmd, None));
+                        if access::guard(true).is_ok() {
+                            let _ =
+                                queue::open().and_then(|db| operations::control(&db, cmd, None));
+                        } else {
+                            restore(app);
+                        }
                     }
                 });
             if let Some(icon) = app.default_window_icon() {

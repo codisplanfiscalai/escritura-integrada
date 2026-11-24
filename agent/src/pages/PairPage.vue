@@ -19,14 +19,14 @@ const form = ref<Config>(blank())
 const step = ref(0),
   busy = ref(false),
   error = ref('')
-const loginStart = ref(true)
-const steps = ['Servidor e empresa', 'Pastas autorizadas', 'Conferência']
+const loginStart = ref(true),
+  companyName = ref('')
+const steps = ['URL e token', 'Pastas autorizadas', 'Conferência']
 function blank(): Config {
   return {
     url: '',
     company: 0,
     est: '',
-    env: 'piloto-producao-restrita',
     token: '',
     dirs: [],
   }
@@ -49,13 +49,16 @@ async function advance() {
   error.value = ''
   try {
     if (step.value === 0) {
-      form.value.est = await invoke<string>('verify_binding', {
-        config: { ...form.value, est: saved.value?.est || '' },
-      })
+      const binding = await invoke<{
+        company_name: string
+        company_id: number
+        establishment: string
+      }>('verify_binding', { config: form.value })
+      form.value.est = binding.establishment
+      form.value.company = binding.company_id
+      companyName.value = binding.company_name
       step.value++
     } else if (step.value === 1) {
-      if (!form.value.dirs.length)
-        throw Error('Selecione ao menos uma pasta autorizada.')
       step.value++
     } else {
       const wasPaired = !!saved.value
@@ -84,9 +87,9 @@ function cancel() {
 }
 </script>
 <template>
-  <BasePage title="Pareamento" eyebrow="Configuração" icon="plug">
+  <BasePage title="Conexão com o Escritura" eyebrow="Configuração" icon="plug">
     <BaseSectionCard
-      :title="saved ? 'Vínculo desta instalação' : 'Vincular ao Escritura'"
+      :title="saved ? 'Vínculo desta instalação' : 'Configurar a conexão'"
     >
       <ol class="sync-steps">
         <li
@@ -105,36 +108,18 @@ function cancel() {
       >
         <template v-if="step === 0">
           <label
-            >URL HTTPS do Escritura<input
+            >URL da API do Escritura<input
               v-model.trim="form.url"
               type="url"
-              placeholder="https://escriture.suaempresa.com.br"
+              placeholder="https://escriture.suaempresa.com.br/integrations/v1/sync"
               required
               :readonly="!!saved"
           /></label>
-          <div class="sync-pair-fields">
-            <label
-              >Código interno da empresa<input
-                v-model.number="form.company"
-                required
-                type="number"
-                min="1"
-                step="1"
-                :readonly="!!saved" /></label
-            ><label
-              >Ambiente<select v-model="form.env" :disabled="!!saved">
-                <option value="piloto-producao-restrita">
-                  Produção restrita
-                </option>
-                <option value="beta-producao">Beta de produção</option>
-              </select></label
-            >
-          </div>
           <label
             >{{
               saved
-                ? 'Renovar credencial de integração'
-                : 'Credencial de integração'
+                ? 'Substituir token da instalação'
+                : 'Token emitido no cadastro da empresa'
             }}<input
               v-model="form.token"
               type="password"
@@ -145,22 +130,20 @@ function cancel() {
               "
           /></label>
         </template>
-        <FolderPicker v-else-if="step === 1" v-model="form.dirs" />
+        <div v-else-if="step === 1">
+          <FolderPicker v-model="form.dirs" />
+          <p class="muted">
+            Para receber somente por API ou webhook, avance sem selecionar
+            pastas.
+          </p>
+        </div>
         <dl v-else class="sync-kv">
           <dt>Servidor</dt>
           <dd>{{ form.url }}</dd>
           <dt>Empresa</dt>
-          <dd>{{ form.company }}</dd>
+          <dd>{{ companyName || snapshot?.company_name }}</dd>
           <dt>CNPJ autorizado pelo Escritura</dt>
           <dd>{{ cnpj(form.est) }}</dd>
-          <dt>Ambiente</dt>
-          <dd>
-            {{
-              form.env === 'beta-producao'
-                ? 'Beta de produção'
-                : 'Produção restrita'
-            }}
-          </dd>
           <dt>Pastas</dt>
           <dd>
             <div v-for="p in form.dirs" :key="p">{{ pathLabel(p) }}</div>
@@ -195,7 +178,7 @@ function cancel() {
                   ? 'Verificar e avançar'
                   : step === 1
                     ? 'Avançar'
-                    : 'Concluir pareamento'
+                    : 'Concluir configuração'
             }}
           </button>
         </div>

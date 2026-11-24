@@ -137,6 +137,53 @@ fn identify(raw: &[u8]) -> (String, String) {
     (kind, key)
 }
 
+pub fn enqueue(db: &Connection, name: &str, source: &str, raw: &[u8]) -> Result<(String, bool)> {
+    ensure!(
+        !raw.is_empty() && raw.len() as u64 <= LIMIT,
+        "Arquivo vazio ou maior que 8 MiB"
+    );
+    ensure!(
+        !name.is_empty()
+            && name.len() <= 240
+            && !name
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '/' | '\\')),
+        "Nome de arquivo inválido"
+    );
+    let sha = format!("{:x}", Sha256::digest(raw));
+    let start = raw
+        .strip_prefix(&[0xef, 0xbb, 0xbf])
+        .unwrap_or(raw)
+        .trim_ascii_start();
+    let (kind, key) = if start.starts_with(b"<") {
+        identify(start)
+    } else if raw.starts_with(b"PK\x03\x04") {
+        ("ZIP".into(), String::new())
+    } else if start.starts_with(b"|0000|") {
+        ("SPED".into(), String::new())
+    } else if !raw.contains(&0) {
+        ("TXT / leiaute a verificar".into(), String::new())
+    } else {
+        ("Arquivo para revisão".into(), String::new())
+    };
+    let added = db.execute(
+        "INSERT OR IGNORE INTO queue(sha,name,raw) VALUES(?,?,?)",
+        params![sha, name, raw],
+    )? != 0;
+    db.execute(
+        "INSERT OR IGNORE INTO metadata VALUES(?,?,?,?,?,?)",
+        params![sha, kind, key, source, raw.len(), now()],
+    )?;
+    db.execute(
+        "INSERT OR IGNORE INTO captures VALUES(?,?,?)",
+        params![sha, source, now()],
+    )?;
+    if start.starts_with(b"<") && crate::access::analytics(db)? {
+        crate::documents::archive(db, &sha, raw)?;
+    }
+    Ok((sha, added))
+}
+
 fn observe(db: &Connection, path: &Path) -> Result<bool> {
     let source = path
         .to_str()
@@ -170,28 +217,21 @@ fn observe(db: &Connection, path: &Path) -> Result<bool> {
     if !after.is_file() || raw.len() as u64 != initial.len() || after.modified()? != modified {
         return Ok(false);
     }
-    let sha = format!("{:x}", Sha256::digest(&raw));
-    let (kind, key) = identify(&raw);
     let tx = db.unchecked_transaction()?;
-    let added = tx.execute(
-        "INSERT OR IGNORE INTO queue(sha,name,raw) VALUES(?,?,?)",
-        params![
-            sha,
-            path.file_name().unwrap_or_default().to_string_lossy(),
-            raw
-        ],
-    )?;
-    tx.execute(
-        "INSERT OR IGNORE INTO metadata VALUES(?,?,?,?,?,?)",
-        params![sha, kind, key, source, raw.len(), now()],
+    let (sha, added) = enqueue(
+        &tx,
+        &path.file_name().unwrap_or_default().to_string_lossy(),
+        source,
+        &raw,
     )?;
     tx.execute("INSERT INTO observed VALUES(?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET size=excluded.size,mtime=excluded.mtime,verified=excluded.verified,sha=excluded.sha",params![source,initial.len(),stamp,now(),sha])?;
     tx.commit()?;
-    Ok(added > 0)
+    Ok(added)
 }
 
 pub fn scan(db: &Connection, dir: &Path, recursive: bool) -> Result<()> {
     let folder = dir.to_string_lossy();
+    let filter: String = db.query_row("SELECT extensions FROM sync_options", [], |r| r.get(0))?;
     let mut seen = 0;
     let mut added = 0;
     let mut errors: Vec<String> = Vec::new();
@@ -207,9 +247,15 @@ pub fn scan(db: &Connection, dir: &Path, recursive: bool) -> Result<()> {
             let entry = item?;
             let path = entry.path();
             if entry.file_type().is_file()
-                && path
-                    .extension()
-                    .is_some_and(|s| s.eq_ignore_ascii_case("xml"))
+                && (filter == "*"
+                    || path
+                        .extension()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|ext| {
+                            filter
+                                .split(',')
+                                .any(|allowed| allowed.eq_ignore_ascii_case(ext))
+                        }))
             {
                 seen += 1;
                 if observe(db, path).with_context(|| path.display().to_string())? {
@@ -271,6 +317,7 @@ mod tests {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch("CREATE TABLE queue(sha TEXT PRIMARY KEY,name TEXT,raw BLOB,receipt TEXT,next INTEGER,delivered INTEGER);").unwrap();
         db.execute_batch(SCHEMA).unwrap();
+        db.execute_batch(crate::access::SCHEMA).unwrap();
         scan(&db, &dir, false).unwrap();
         scan(&db, &dir, true).unwrap();
         scan(&db, &dir, true).unwrap();

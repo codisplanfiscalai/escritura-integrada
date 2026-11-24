@@ -1,60 +1,66 @@
-# Escritura Sync
+# Escritura Sync 0.3.0
 
-O Escritura Sync 0.2 usa o template desktop Tauri 1.2.0 entregue pela Codisplan. O painel Vue se comunica com o processo Rust no próprio computador. Os envios de XML e as consultas de protocolo saem por HTTPS para a API do Escritura.
+O sincronizador usa o template Tauri desktop 1.2.0 fornecido pela Codisplan. A interface Vue administra um monitor Rust que mantém a fila local e entrega documentos ao Escritura por HTTPS.
 
-## Instalação e pareamento
+## Primeira instalação
 
-1. No Windows, execute o instalador NSIS. No macOS, arraste o aplicativo do DMG para Aplicativos. No Linux, instale o DEB. Ao atualizar uma instalação **0.1.0**, feche o painel antigo e pare o serviço antigo antes de substituir o executável. Preserve o diretório de dados da conta.
-2. No Escritura, emita uma credencial individual com escopo `assisted:ingest` para o estabelecimento. Em **Pareamento**, informe a URL HTTPS, o código interno da empresa, a credencial e o ambiente. O CNPJ exibido na conferência vem da API. Autorize as pastas locais ou de rede e conclua. O agente conserva uma única vinculação por perfil. Para trocar uma credencial vencida, abra o mesmo pareamento.
-3. O painel inicia o monitor automaticamente. Fechar a janela a recolhe para a bandeja. **Fechar painel** encerra a interface e preserva a sincronização. Um segundo clique restaura a janela existente. **Sincronizar ao entrar no computador** ativa a inicialização por sessão e pode ser ajustado em Diagnóstico. Para continuar desde o boot, inclusive antes do login, instale o serviço nativo da tabela na conta que fez o pareamento.
+1. No Escritura, abra **Cadastros → Empresas → editar empresa → Sincronizador**. Identifique a instalação, selecione matriz ou estabelecimento e escolha se o cliente pode consultar a apuração documental. Clique em **Emitir token**. Copie o token e a URL indicada nessa aba.
+2. Instale o EXE no Windows, copie o aplicativo do DMG para Aplicativos no macOS ou instale o DEB no Linux. Abra **Escritura Sync**, crie o administrador local e confirme sua senha. Nas próximas aberturas, a tela inicial exige usuário e senha. Fechar para a bandeja bloqueia a sessão.
+3. No assistente de configuração, informe a **URL da API do Escritura** e o **token da instalação**. Confira a empresa e o CNPJ retornados pelo servidor. Selecione pastas locais ou de rede ou avance sem pastas para usar o receptor local. Salve a configuração. A aba da empresa permite renovar o token na mesma instalação, preservando os recibos, e revogar o acesso.
+4. Em **Inicialização e serviço**, escolha a inicialização ao entrar no computador ou a execução como serviço. Ajuste o intervalo e as extensões das pastas. Use `xml,txt,zip` para esses três formatos ou `*` para todos. **Pastas monitoradas** permite habilitar subpastas. Use a conta da instalação para que o serviço acesse a mesma fila e as pastas de rede.
+5. Em **Usuários e segurança**, crie usuários de consulta ou administradores locais. O menu do usuário permite bloquear a interface. O monitor continua processando a fila com a sessão bloqueada.
 
-| Plataforma | Ativação após instalar |
+| Plataforma | Serviço do sistema |
 |---|---|
-| Windows | Execute `install-windows.ps1 -Executable 'caminho completo do escritura-sync.exe'` como administrador e informe a conta do pareamento. Ela precisa de logon como serviço. Para rede, prefira caminho UNC acessível à conta. |
-| macOS | Instale em `/Applications/Escritura Sync.app` e execute `sudo sh install-macos.sh` na conta pareada. O LaunchDaemon executa com essa identidade. Confirme as permissões de privacidade para as pastas escolhidas. |
-| Linux | Execute `sh install-linux.sh` na conta pareada. A unidade systemd do usuário usa linger para iniciar após o boot. O administrador pode precisar habilitar linger para essa conta. |
+| Windows x64 | Serviço `EscrituraSync` no SCM. O Windows solicita elevação ao instalar e pede a conta com direito de logon como serviço. Para compartilhamentos, use um caminho UNC acessível a essa conta. O ZIP inclui `install-windows.ps1`. |
+| macOS Intel e Apple Silicon | LaunchDaemon do launchd em `/Library/LaunchDaemons`. O aplicativo instalado em Aplicativos solicita autorização administrativa. O ZIP inclui `install-macos.sh`. |
+| Linux amd64 | Unidade de usuário do systemd `escritura-sync.service` com linger para iniciar antes do login. O ZIP inclui `install-linux.sh`. |
 
-O SQLite do agente fica no diretório de dados local da conta em `EscrituraSync/fila.db`. A fila mantém os bytes até validar HTTP 202, protocolo, SHA-256, CNPJ, empresa e ambiente. O original permanece na pasta de origem. A fila contém material fiscal e a credencial da instalação. Restrinja o acesso ao perfil do usuário, especialmente em máquinas compartilhadas. Uma instalação atende a um único destino. A perda do recibo causa reenvio idempotente. O agente só inicia conexões de saída. Em uma rede com autoridade certificadora privada, configure `ESCRITURA_SYNC_CA_FILE` com o PEM da autoridade nas contas do painel e do serviço.
+O painel e o consumidor da fila têm travas independentes por perfil. Abrir o painel novamente restaura a janela existente. O serviço de boot tem prioridade sobre o monitor de sessão.
 
-## Atualização
+## Recepção por API ou webhook no cliente
 
-Em **Atualizações → Chave pública do distribuidor**, cadastre uma vez a chave pública do escritório. Selecione um arquivo de texto com os 32 bytes da chave pública Ed25519 em base64 e informe o SHA-256 hexadecimal dos 32 bytes, confirmado diretamente com o distribuidor por outro canal. Na linha de comando use `escritura-sync --trust-update-key distribuidor.pub SHA256`. O agente recusa uma troca de chave por esse comando e preserva o vínculo nas atualizações. Para distribuir instaladores já vinculados à sua chave, defina a variável de repositório `ESCRITURA_AGENT_UPDATE_PUBLIC_KEY` com os 32 bytes públicos Ed25519 em base64 antes de compilar. A chave privada de assinatura permanece sob controle do distribuidor. A assinatura é obrigatória e a atualização só fica disponível após o vínculo com a chave do distribuidor. Compile o executável para a mesma plataforma e gere um JSON UTF-8 com os campos `version`, `platform` (por exemplo `windows-x86_64`, `macos-aarch64`, `linux-x86_64`) e `sha256`. Assine seus bytes com Ed25519 e entregue o executável e o envelope JSON com `manifest` (esse JSON como string exata) e `signature` (assinatura em base64).
+Em **API e webhook**, habilite o canal, selecione a porta e emita um token para cada aplicação de origem. O receptor escuta em `127.0.0.1`, por padrão na porta 61001. Os tokens da API local, dos webhooks e do Escritura têm finalidades distintas. A API do Escritura continua acessível aos ERPs que enviam diretamente ao servidor.
 
-Na estação privada do distribuidor com Python 3.11+ e `cryptography`, os comandos abaixo geram a chave cifrada e assinam o executável nativo da próxima versão. Entregue a cada cliente `distribuidor.pub` e confirme a impressão digital por um canal independente. Guarde `assinatura.pem` com o distribuidor. Envie o executável e o manifesto assinado ao operador do agente.
+| Operação local | Contrato |
+|---|---|
+| Enviar arquivo | `POST /v1/arquivos?filename=livro.txt` com o arquivo original no corpo e `Authorization: Bearer TOKEN_DA_ORIGEM`. Também aceita o nome no cabeçalho `X-File-Name`. |
+| Receber webhook | `POST /webhooks/arquivos` aceita o mesmo corpo e nome. Aceita também JSON com `filename` e `content_base64` e o cabeçalho `Content-Type: application/json`. O webhook aceita Bearer ou `X-Webhook-Token`. |
+| Consultar recibo | `GET /v1/recibos/{sha256}` ou `GET /webhooks/recibos/{sha256}`. A aplicação de origem recebe seu protocolo local, eventual erro e o protocolo do Escritura após entrega. |
+
+Exemplo para uma aplicação que já tem seu token na variável de ambiente `SYNC_TOKEN`.
 
 ```sh
-python packaging/sign-update.py gerar-chave assinatura-escritorio
-python packaging/sign-update.py assinar escritura-sync.exe --plataforma windows-x86_64 --versao 0.1.1 --chave assinatura-escritorio/assinatura.pem --saida manifesto.json
+curl --fail-with-body -H "Authorization: Bearer ${SYNC_TOKEN}" \
+  -H "X-File-Name: livro.txt" --data-binary @livro.txt \
+  http://127.0.0.1:61001/v1/arquivos
 ```
 
-Use **Instalar atualização assinada** no painel ou `escritura-sync --update EXECUTAVEL ENVELOPE.json`. O supervisor mantém a instalação anterior, verifica assinatura, plataforma, versão e digest e executa o teste de saúde. Se o novo worker encerrar, o supervisor volta ao anterior. O visualizador abre a versão selecionada no próximo início. Esse mecanismo cobre atualizações do executável compatíveis com as bibliotecas já instaladas. Para trocar o próprio supervisor ou dependências do sistema, distribua novo instalador. O ensaio de rollback usa uma chave efêmera e XML sintético.
+O HTTP 202 local confirma a gravação dos bytes na fila. O HTTP 202 do Escritura confirma a guarda do arquivo no servidor e retorna protocolo, SHA-256, empresa e estabelecimento. O monitor exige correspondência desses campos antes de liberar a cópia de transporte. As origens permanecem registradas quando o mesmo conteúdo chega por mais de um caminho. O limite é de 8 MiB por arquivo enviado. O cliente deve repetir erros transitórios e respeitar a capacidade da fila.
 
-## Operação e integração
+## Relatórios e apuração local
 
-- **Visão geral** exibe recibos, pendências e revisões. **Fila e histórico** permite buscar nome, chave, hash e protocolo, ver motivo e reagendar uma tentativa. A resposta ao POST confirma recebimento. A consulta subsequente do protocolo fornece a situação no Escritura.
-- **Pastas monitoradas** mostra arquivos encontrados, novos e erros de acesso. A opção de subpastas é individual da instalação. A varredura lê arquivos estáveis e mantém um índice de tamanho, modificação e hash. Um mesmo conteúdo em duas pastas gera uma única entrada. XML e cancelamento com conteúdos diferentes geram entradas independentes. Quando o documento chega depois, o agente antecipa a consulta do evento vinculado à mesma chave.
-- A fila grava os bytes antes de enviar. Ao receber um 202, o agente confere protocolo, ambiente, empresa, CNPJ e hash. Depois grava o recibo e libera a cópia temporária na mesma transação. O original permanece no caminho autorizado. Uma falha de rede agenda reenvio. Um 429 respeita `Retry-After`. Erros de credencial suspendem o envio. Os documentos desconhecidos seguem para análise do receptor.
-- O agente usa o contrato `GET /integrations/v1/companies/{id}/batches/binding`, `POST /integrations/v1/companies/{id}/batches` e `GET /integrations/v1/companies/{id}/batches/{protocolo}`. A integração em desenvolvimento está na revisão `fc16b93b508e44afcffe9df7a4f31779264cb6d1` da recepção. A validação da PR usa o receptor da própria revisão quando disponível e essa revisão de referência quando necessário. A escrituração, a apuração e os retornos oficiais pertencem ao servidor.
+**Fila e histórico** permite pesquisar arquivo, chave, hash e protocolo e consultar o motivo de uma revisão. **Relatórios de sincronização** resume arquivos distintos por mês de coleta, origem inicial, situação e volume, com impressão e exportação CSV.
 
-## Construção e testes
+**Apuração documental** exige autorização da empresa no Escritura e sessão local. A visão consolida os totais declarados de CBS e IBS do estabelecimento por competência e direção. Valores ausentes aparecem sem valor declarado. O painel exclui dos totais cancelamentos confirmados, XMLs de teste e chaves com versões divergentes. A visualização HTML apresenta os dados do documento e seu XML escapado. Os lançamentos e os retornos oficiais são conferidos no Escritura. O agente não consulta serviços fiscais.
 
-Na pasta `agent/`, execute:
+O monitor renova a autorização a cada dois minutos quando há conexão. A consulta local expira em até quinze minutos sem renovação. A revogação confirmada elimina a cópia analítica local. Ao liberar a função, o monitor reexamina as pastas e consulta os originais já recebidos por esta instalação no Escritura, inclusive XMLs em ZIPs processados.
 
-```sh
-npm ci
-npm run build
-python packaging/test-template.py
-cargo test --locked --manifest-path src-tauri/Cargo.toml
-npx --yes @tauri-apps/cli@2.9.6 build --features desktop -- --locked
-```
+## Atualização e armazenamento
 
-No Linux, `python packaging/test-upgrade.py` testa atualização assinada e recuperação da versão anterior com arquivo pendente. Requer Python 3.11+ e cryptography. A prova gráfica aceita o caminho do executável instalado em `python packaging/probe-instance.py CAMINHO`. O workflow nativo instala cada pacote, abre o painel e testa a concorrência e o serviço da plataforma. O workflow de PR executa testes de contrato e de integração com PostgreSQL descartável. O empacotamento é reservado a `main` ou a uma entrega explícita de homologação.
+A versão 0.3.0 conserva o identificador do instalador e o perfil `EscrituraSync`. Para atualizar a partir das versões 0.1 ou 0.2, encerre o painel e o serviço antes de substituir o executável. Preserve o diretório de dados da conta. No primeiro acesso crie o administrador local. A fila e os protocolos anteriores permanecem nesse diretório. Atualize o receptor do Escritura para a versão desta PR antes de conectar o novo agente.
 
-## Origem do código
+Em **Atualizações**, cadastre a chave pública do distribuidor conferindo a impressão digital por um canal independente. Selecione o executável e o manifesto assinados. O supervisor testa a nova versão e recupera a anterior se a inicialização falhar. A chave privada permanece com o distribuidor. O utilitário `packaging/sign-update.py` gera manifestos e assina os executáveis.
 
-| Parte do template 1.2.0 | Aplicação no agente |
+O SQLite local guarda a fila e os parâmetros no perfil da conta do sistema. O servidor Docker usa PostgreSQL. O diretório do perfil contém o token necessário ao serviço autônomo e deve ser acessível apenas à conta da instalação.
+
+## Derivação e validação
+
+| Código do template anexado | Aplicação no sincronizador |
 |---|---|
-| ZIP e manifesto | O arquivo original está em `template/`. O gerador `scripts/create-derived-app.mjs` do modelo foi executado com `app.manifest.json`. A árvore ativa mantém `src/` para Vue, `src-tauri/` para Rust e o identificador anterior do instalador. |
-| Shell Vue e tema | Layout, menu lateral, guias persistentes, busca, temas, densidade, editor de cores, splash, diálogos e componentes de dashboard são do anexo. As rotas e o estado operacional foram ligados à fila Rust. `test-template.py` compara componentes diretamente com o ZIP. |
-| Bandeja e serviços | Eventos de janela, restauração, ícone de bandeja e ações seguem o modelo. O sincronizador completa o esqueleto de serviço Windows com SCM, adapta a unidade systemd e acrescenta launchd. Travas do sistema operacional coordenam painel, supervisor e consumidor da fila. |
-| Módulos de demonstração | Vendas, cadastros genéricos, licenciamento, servidor HTTP de entrada, webhooks e telas fictícias ficam exclusivamente no arquivo original. |
+| `template/template-app-tauri-desktop-1.2.0_default.zip` e `app.manifest.json` | Base original versionada, identidade da aplicação e derivação preservadas. SHA-256 do ZIP `a11bbcd352f8925618e355b77753039a1501b525d616d9b5f8953c588564ff52`. |
+| `src/pages/LoginPage.vue`, shell, temas, guias, busca, splash, cartões e diálogos | Login adaptado ao primeiro administrador e aos perfis locais, preferências visuais por usuário, componentes ligados à fila e às permissões do Rust. |
+| Bandeja, inicialização e serviços | Abertura única, bloqueio ao recolher a janela e supervisão do monitor pelo SCM, systemd ou launchd. |
+| Recepção local e webhook | Configuração explícita de canais e porta no monitor. O domínio de sincronização acrescenta credenciais individuais, fila durável, recibos e escopo de origem. |
+
+Em `agent/`, rode `npm ci && npm run build`, `python packaging/test-template.py` e `cargo test --locked --manifest-path src-tauri/Cargo.toml`. Em Linux, `python packaging/test-upgrade.py` testa assinatura, rollback e fila pendente. O teste integrado `scripts/probes/intake_agent_https.py` usa o servidor Escritura real com PostgreSQL descartável, certificado TLS de teste e documentos fictícios. O workflow de distribuição instala cada pacote no seu sistema operacional e exercita os processos nativos.

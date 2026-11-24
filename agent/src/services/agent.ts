@@ -4,7 +4,6 @@ export interface Config {
   url: string
   company: number
   est: string
-  env: string
   token: string
   dirs: string[]
 }
@@ -34,6 +33,8 @@ export interface Folder {
 }
 export interface State {
   version: string
+  company_name: string
+  local_analytics: boolean
   config: Config | null
   paused: boolean
   recursive: boolean
@@ -59,16 +60,41 @@ export interface State {
 }
 export const snapshot = ref<State | null>(null)
 export const failure = ref('')
+export interface User {
+  login: string
+  admin: boolean
+}
+export const user = ref<User | null>(null),
+  initialized = ref(true)
+let epoch = 0
+export async function session() {
+  const s = await invoke<{ initialized: boolean; user: User | null }>(
+    'session_state',
+  )
+  initialized.value = s.initialized
+  if (!s.user && user.value) await lock(false)
+  else user.value = s.user
+}
+export async function lock(native = true) {
+  epoch++
+  user.value = null
+  snapshot.value = null
+  failure.value = ''
+  if (native) await invoke('sign_out')
+}
 let inflight: Promise<void> | null = null
 export function refresh(): Promise<void> {
+  if (!user.value) return Promise.resolve()
+  const rev = epoch
   if (inflight) return inflight
   inflight = invoke<State>('status')
     .then((value) => {
+      if (rev !== epoch || !user.value) return
       snapshot.value = value
       failure.value = ''
     })
     .catch((e) => {
-      failure.value = String(e)
+      if (rev === epoch) failure.value = String(e)
     })
     .finally(() => {
       inflight = null

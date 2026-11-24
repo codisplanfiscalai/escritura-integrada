@@ -34,16 +34,18 @@ def main():
         major_minor, patch = version.rsplit(".", 1)
         next_version = lambda n: f"{major_minor}.{int(patch)+n}"
         subprocess.run([exe, "--health"], env=env, check=True)
+        credentials=json.dumps({"login":"operador","password":"Senha-ficticia-atualizacao"}).encode()
+        subprocess.run([exe,"--create-admin"],input=credentials,env=env,check=True)
         public = key.public_key().public_bytes_raw()
         keyfile = folder / "distribuidor.pub"
         keyfile.write_text(b64(public))
         fingerprint = hashlib.sha256(public).hexdigest()
         enroll = [exe, "--trust-update-key", keyfile]
-        assert subprocess.run(enroll + ["0" * 64], env=env).returncode != 0
-        subprocess.run(enroll + [fingerprint], env=env, check=True)
+        assert subprocess.run(enroll + ["0" * 64], input=credentials, env=env).returncode != 0
+        subprocess.run(enroll + [fingerprint], input=credentials,env=env, check=True)
         other = Ed25519PrivateKey.generate().public_key().public_bytes_raw()
         keyfile.write_text(b64(other))
-        assert subprocess.run(enroll + [hashlib.sha256(other).hexdigest()], env=env).returncode != 0
+        assert subprocess.run(enroll + [hashlib.sha256(other).hexdigest()],input=credentials, env=env).returncode != 0
         raw = b"<teste/>"
         sha = hashlib.sha256(raw).hexdigest()
         inbox = folder / "xml-pendentes"
@@ -110,7 +112,7 @@ def main():
                 mf.write_text(
                     json.dumps(dict(manifest=m, signature=b64(key.sign(m.encode()))))
                 )
-                subprocess.run([exe, "--update", path, mf], check=True, env=env)
+                subprocess.run([exe, "--update", path, mf], input=credentials, check=True, env=env)
 
             stage(bad, next_version(1))
             wait(

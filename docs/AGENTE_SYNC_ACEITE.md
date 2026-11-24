@@ -1,21 +1,15 @@
-# Escritura Sync: critérios de aceite da correção
+# Aceite do sincronizador do Escritura
 
-O código do agente, o arquivo original do template, o mapa de derivação e as instruções estão em [agent/README.md](../agent/README.md). Os jobs “Validação do agente Tauri” e “Instaladores do Escritura Sync” registram a execução dos critérios por revisão e plataforma.
+A PR #93 reúne a aplicação derivada do template Tauri 1.2.0, o cadastro da instalação por empresa, a recepção por protocolo e a autorização da apuração local. Os componentes fiscais e o receptor PostgreSQL foram reaproveitados da revisão `fc16b93`. A instalação e os contratos operacionais estão no [manual do agente](../agent/README.md).
 
-## Base e interface
+| Cenário | Verificação executável |
+|---|---|
+| Login obrigatório, perfil de consulta, empresa e apuração opcional | `agent/src-tauri/src/client_tests.rs` e `tests/test_sync_agent.py` |
+| Emissão, rotação e revogação preservando protocolos, isolamento e competências | `tests/test_sync_agent.py` e `tests/test_integration_intake.py`, incluindo PostgreSQL |
+| Documento coletado por pasta e API, SPED por API, arquivo desconhecido por webhook, queda e retomada | `scripts/probes/intake_agent_https.py` |
+| Perda do recibo, evento fora de ordem, recibos e duplicidade | Testes Rust da fila e testes do receptor fiscal |
+| Instalação, painel único, janela fechada, reinício do worker e serviço nativo | `agent/packaging/probe-installed.py`, `probe-instance.py` e sondas de serviço do sistema |
+| Atualização válida, assinatura ou impressão digital incorreta, falha da nova versão e rollback com XML pendente | `agent/packaging/test-upgrade.py` |
+| Interface do template, navegador e compilação Vue | `agent/packaging/test-template.py`, build do agente e build do Escritura |
 
-- Partir do código do template Tauri existente. Apresentar o mapa do que foi mantido, adaptado e removido. Preservar a navegação, bandeja, configurações, execução em segundo plano e instaladores que servem ao sincronizador; não trocar a aplicação por uma interface improvisada.
-- Entregar configuração de URL, pareamento, fontes autorizadas, fila, diagnóstico e histórico. Mostrar a diferença entre encontrado, aguardando, aceito pelo servidor e pendente de revisão. Nenhum dado tributário deve ser transmitido ao Fisco por este agente.
-
-## Instância única e sincronização
-
-- Segunda abertura da interface deve ativar a instância existente sem abrir outra janela independente. Dois processos não podem alimentar ou drenar a mesma fila ao mesmo tempo. Com o serviço ativo, a interface administra o serviço existente; não inicia outro worker. Testar corrida no primeiro arranque, saída, encerramento anormal e reinício com a janela fechada.
-- Preservar os arquivos de origem. A fila deve sobreviver a reinício e indisponibilidade de rede. Só marcar entrega com recibo persistido. Simular perda da resposta após gravação: reenviar sem duplicar documentos ou operações. Manter invalidado/sem vínculo para revisão, sem descartar.
-- Usar apenas comunicação de saída para o servidor e configurações por instalação. Não colocar segredos ou dados reais no repositório. Não ativar fontes externas não aprovadas.
-
-## Atualizador e verificação
-
-- Testar instalação, execução nativa em segundo plano e bloqueio da segunda instância no Windows, macOS e Linux. Informar separadamente o que foi compilado, instalado e exercitado em cada plataforma.
-- Verificar assinatura e versão do pacote. Simular atualização inválida ou que não inicia, recuperar a versão anterior verificada e provar que fila, fontes, configuração e pareamento são preservados.
-
-Esta mudança deve permanecer separada da promoção para main, da migração PostgreSQL e da Apuração Assistida. Reaproveitar o contrato de recepção publicado; quando ele ainda não estiver na base, executar testes de contrato e registrar em separado a homologação integrada. Não mesclar ou implantar sem revisão.
+Os ensaios usam arquivos fictícios, um escritório de teste e banco descartável. O recebimento e a publicação interna no Escritura disponibilizam os arquivos para conferência e escrituração. A apuração local usa documentos do cliente. O servidor mantém as visões **Documentos e Fisco** e **Escriturado**, inclusive a situação sem retorno oficial.
