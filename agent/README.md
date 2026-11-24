@@ -20,6 +20,13 @@ O SQLite do agente fica no diretório de dados local da conta em `EscrituraSync/
 
 O instalador permite cadastrar uma vez a chave pública do distribuidor no painel **Chave pública de atualização**. Selecione um arquivo de texto com os 32 bytes da chave pública Ed25519 em base64 e informe o SHA-256 hexadecimal dos 32 bytes, confirmado diretamente com o distribuidor por outro canal. Na linha de comando use `escritura-sync --trust-update-key distribuidor.pub SHA256`. O agente recusa uma troca de chave por esse comando e preserva o vínculo nas atualizações. Para distribuir instaladores já vinculados à sua chave, defina a variável de repositório `ESCRITURA_AGENT_UPDATE_PUBLIC_KEY` com os 32 bytes públicos Ed25519 em base64 antes de compilar. A chave privada de assinatura permanece sob controle do distribuidor. A assinatura é obrigatória e a atualização só fica disponível após o vínculo com a chave do distribuidor. Compile o executável para a mesma plataforma e gere um JSON UTF-8 com os campos `version`, `platform` (por exemplo `windows-x86_64`, `macos-aarch64`, `linux-x86_64`) e `sha256`. Assine seus bytes com Ed25519 e entregue o executável e o envelope JSON com `manifest` (esse JSON como string exata) e `signature` (assinatura em base64).
 
+Na estação privada do distribuidor com Python 3.11+ e `cryptography`, os comandos abaixo geram a chave cifrada e assinam o executável nativo da próxima versão. Entregue a cada cliente `distribuidor.pub` e confirme a impressão digital por um canal independente. Guarde `assinatura.pem` com o distribuidor. Envie o executável e o manifesto assinado ao operador do agente.
+
+```sh
+python packaging/sign-update.py gerar-chave assinatura-escritorio
+python packaging/sign-update.py assinar escritura-sync.exe --plataforma windows-x86_64 --versao 0.1.1 --chave assinatura-escritorio/assinatura.pem --saida manifesto.json
+```
+
 Use **Instalar atualização assinada** no painel ou `escritura-sync --update EXECUTAVEL ENVELOPE.json`. O supervisor mantém a instalação anterior, verifica assinatura, plataforma, versão e digest e executa o teste de saúde. Se o novo worker encerrar, o supervisor volta ao anterior. O visualizador abre a versão selecionada no próximo início. Esse mecanismo cobre atualizações do executável compatíveis com as bibliotecas já instaladas. Para trocar o próprio supervisor ou dependências do sistema, distribua novo instalador. O ensaio de rollback usa uma chave efêmera e XML sintético.
 
 ## Compilar e verificar
