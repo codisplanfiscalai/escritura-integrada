@@ -132,6 +132,7 @@ jobs:
           SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
         run: python -m scripts.ci.checks --version "$RELEASE_VERSION" --source-sha "$SOURCE_SHA"
       - name: Preparar Chromium para os cenários reais
+        if: success() || failure()
         run: |
           python -m pip install playwright==1.62.0
           python -m playwright install --with-deps chromium

@@ -1,7 +1,8 @@
 """Incoming HTTP/HTTPS A1 enrollment and independent proxy trust; synthetic only."""
-import json,os,unittest,socket,threading,time
+import json,os,sys,unittest,socket,threading,time
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock,patch
 from fastapi.testclient import TestClient
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 import test_reception_vault as vault
@@ -67,12 +68,15 @@ class ProxyHttpsTests(unittest.TestCase):
         settings = object()
         data_dir = self.core.db.data_dir
         for trusted in ('10.20.0.2', '10.20.0.0/28,2001:db8::1', ''):
+            configuration = Mock(return_value=settings)
+            prepare = Mock()
             with self.subTest(trusted=trusted), \
                     patch.dict(os.environ, {'FORWARDED_ALLOW_IPS':trusted,
                                             'ESCRITURA_DATABASE_BACKEND':'postgresql',
                                             'ESCRITURA_DATA_DIR':str(data_dir)}), \
-                    patch('app.postgres_operational.settings_from_env', return_value=settings) as configuration, \
-                    patch('app.postgres_transfer.prepare_container') as prepare, \
+                    patch.dict(sys.modules, {
+                        'app.postgres_operational':SimpleNamespace(settings_from_env=configuration),
+                        'app.postgres_transfer':SimpleNamespace(prepare_container=prepare)}), \
                     patch.object(api, 'app', self.app), \
                     patch.object(run_container.uvicorn, 'run') as run:
                 def serve(application, **kwargs):
@@ -88,11 +92,13 @@ class ProxyHttpsTests(unittest.TestCase):
     def test_container_does_not_start_server_when_postgres_preparation_fails(self):
         from scripts import run_container
         settings = object()
+        prepare = Mock(side_effect=ValueError('schema desconhecido'))
         with patch.dict(os.environ, {'FORWARDED_ALLOW_IPS':'10.20.0.2',
                                      'ESCRITURA_DATABASE_BACKEND':'postgresql',
                                      'ESCRITURA_DATA_DIR':str(self.core.db.data_dir)}), \
-                patch('app.postgres_operational.settings_from_env', return_value=settings), \
-                patch('app.postgres_transfer.prepare_container', side_effect=ValueError('schema desconhecido')) as prepare, \
+                patch.dict(sys.modules, {
+                    'app.postgres_operational':SimpleNamespace(settings_from_env=Mock(return_value=settings)),
+                    'app.postgres_transfer':SimpleNamespace(prepare_container=prepare)}), \
                 patch.object(run_container.uvicorn, 'run') as run:
             with self.assertRaisesRegex(ValueError, 'schema desconhecido'):
                 run_container.main()
