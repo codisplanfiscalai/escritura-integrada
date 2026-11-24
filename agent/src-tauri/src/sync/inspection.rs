@@ -56,7 +56,7 @@ fn xml_structure(raw: &[u8]) -> Result<Value> {
             Event::End(_) => depth = depth.checked_sub(1).context("Fechamento XML inesperado")?,
             Event::DocType(_) => anyhow::bail!("XML com DTD requer revisão"),
             Event::Text(e) if depth == 0 => {
-                ensure!(e.as_ref().trim_ascii().is_empty(), "Texto fora da raiz XML")
+                ensure!(e.trim_ascii().is_empty(), "Texto fora da raiz XML")
             }
             Event::CData(_) if depth == 0 => anyhow::bail!("Texto fora da raiz XML"),
             Event::Eof => break,
