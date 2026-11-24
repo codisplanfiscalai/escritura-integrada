@@ -83,9 +83,14 @@ SCOPES = {scope_for(name,mode):(name,spec.routine)
           for mode in ('read','events','webhooks') if mode == 'read' or spec.events}
 
 
+SCOPES['assisted:ingest'] = ('assisted','fiscal.assessments')
+
+
 def authorize_scope(conn, uid, cid, scope):
     if scope not in SCOPES:
         raise DomainError('Escopo inválido.',422,'invalid_scope')
+    if scope == 'assisted:ingest':
+        return require(conn,uid,cid,'fiscal.assessments','create')
     for action in ('read','export'):
         require(conn,uid,cid,SCOPES[scope][1],action)
 

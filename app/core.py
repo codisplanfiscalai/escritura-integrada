@@ -356,7 +356,7 @@ class Core:
             check_version(old, payload)
             values = self._company_values(payload, old)
             if values["tax_id"] != old["tax_id"]:
-                for table in ("journals", "documents", "titles", "bank_transactions", "imports", "auditor_jobs", "module_imports"):
+                for table in ("journals", "documents", "titles", "bank_transactions", "imports", "auditor_jobs", "module_imports", "rtc_files", "rtc_requests", "rtc_ibs_parts"):
                     if conn.execute(f"SELECT 1 FROM {table} WHERE company_id=? LIMIT 1", (company_id,)).fetchone():
                         raise DomainError("O CNPJ não pode ser trocado após registrar movimentos ou importações. Cadastre a outra pessoa jurídica separadamente.", 409, "company_identity_in_use")
             conn.execute(f"UPDATE companies SET {','.join(key+'=?' for key in COMPANY_FIELDS)},version=version+1,updated_at=? WHERE id=?", (*values.values(), now(), company_id))

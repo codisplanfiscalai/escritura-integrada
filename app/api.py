@@ -39,12 +39,17 @@ def create_app(data_dir=None, demo=False):
         cleanup_task = asyncio.create_task(scheduler(database))
         integration_task = asyncio.create_task(application.state.integrations.run())
         reception_task = None if demo else asyncio.create_task(application.state.reception_automation.run())
+        from .assisted_sync import run as run_assisted
+        assisted_task = None if demo else asyncio.create_task(run_assisted(database))
         try: yield
         finally:
             if reception_task: reception_task.cancel()
+            if assisted_task: assisted_task.cancel()
             cleanup_task.cancel()
             integration_task.cancel()
             import contextlib
+            if assisted_task:
+                with contextlib.suppress(asyncio.CancelledError): await assisted_task
             if reception_task:
                 with contextlib.suppress(asyncio.CancelledError): await reception_task
             with contextlib.suppress(asyncio.CancelledError): await cleanup_task
@@ -214,6 +219,8 @@ def create_app(data_dir=None, demo=False):
 
     from .reception_api import register as register_reception
     register_reception(application,core,actor,check_period)
+    from .assisted_api import register as register_assisted
+    register_assisted(application,core,actor,check_period)
 
     def check_date(request, value, label="Data"):
         check_period(request, iso_date(value, label)[:7])

@@ -210,6 +210,9 @@ class Database:
         with self.read() as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA)
+            from .assisted_store import DDL as assisted_schema
+            from .assisted_ibs import DDL as ibs_schema
+            conn.executescript(assisted_schema + ibs_schema)
             conn.execute("INSERT OR IGNORE INTO meta(key,value) VALUES('schema_version','1')")
             from .migrations import migrate
             migrate(conn)

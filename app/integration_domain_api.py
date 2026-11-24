@@ -12,6 +12,9 @@ from .integration_resources import RESOURCES, authorize_scope, page, scope_for
 
 
 def register(application, database, service, bearer):
+    from .assisted_api import register_ingestion
+    register_ingestion(application,database,service,bearer)
+
     @application.get('/integrations/v1/companies/{cid}/resources/{name}')
     def collection(cid: int, name: str, request: Request, after: str | None = None,
                    limit: int = Query(100,ge=1,le=100), period: str | None = None):
