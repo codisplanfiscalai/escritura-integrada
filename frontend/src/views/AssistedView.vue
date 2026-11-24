@@ -1,5 +1,7 @@
 <script setup>
 import { computed, ref, watch, onMounted, onActivated, onDeactivated, onUnmounted } from 'vue';
+import IntakeParameters from '../components/IntakeParameters.vue';
+import IntegrationInbox from '../components/IntegrationInbox.vue';
 import BaseModal from '../components/BaseModal.vue';
 import {
   api,
@@ -257,7 +259,9 @@ const titles = {
         v-for="t in [
           ['documents', 'Documentos e Fisco'],
           ['books', 'Escriturado'],
+          ...(can('fiscal.imports','read') ? [['inbox','Recepção de integrações']] : []),
           ['sync', 'Sincronização'],
+          ...(can('fiscal.parameters','read') ? [['models','Modelos e leiautes']] : []),
         ]"
         :key="t[0]"
         class="button"
@@ -350,9 +354,11 @@ const titles = {
                 <th>Documento</th>
                 <th>Direção</th>
                 <th>CBS XML</th>
-                <th>Débito CBS apurado</th>
+                <th>CBS calculada pelo Escritura</th>
+                <th>Débito CBS no retorno</th>
                 <th>Crédito CBS apurado</th>
                 <th>IBS XML</th>
+                <th>IBS calculado pelo Escritura</th>
                 <th>Escrituração</th>
                 <th>Conferência</th>
               </tr>
@@ -364,14 +370,16 @@ const titles = {
                 </td>
                 <td>{{ r.direction || '—' }}</td>
                 <td>{{ value(r.xml_cbs) }}</td>
+                <td>{{ value(r.estimated_cbs) }}</td>
                 <td>{{ value(r.debit) }}</td>
                 <td>{{ value(r.credit) }}</td>
                 <td>{{ value(r.xml_ibs) }}</td>
+                <td>{{ value(r.estimated_ibs) }}</td>
                 <td>{{ r.books?.map(bookLabel).join(', ') || '—' }}</td>
                 <td>{{ r.status }}</td>
               </tr>
               <tr v-if="!data.rows.length">
-                <td colspan="8">
+                <td colspan="10">
                   {{ loading ? 'Consultando…' : 'Nenhum documento para os filtros selecionados.' }}
                 </td>
               </tr>
@@ -385,6 +393,8 @@ const titles = {
         </div>
       </section>
     </template>
+    <IntakeParameters v-if="tab === 'models'"/>
+    <IntegrationInbox v-if="tab === 'inbox'" :env="env" :period="period"/>
     <section v-if="tab === 'books'" class="panel">
       <div class="panel-heading">
         <h2>Memórias escrituradas da competência</h2>

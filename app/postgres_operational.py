@@ -18,6 +18,9 @@ from .postgres_backend import PostgresDatabase, PostgresSettings, Migration, Mig
 
 DATA = Path(__file__).parent / 'data' / 'postgres'
 MODEL = json.loads((DATA / 'source.json').read_text())
+_assisted_catalog = json.loads((DATA / 'assisted_model.json').read_text())
+MODEL['tables'].update(_assisted_catalog['tables'])
+MODEL['objects'].extend(_assisted_catalog['objects'])
 
 
 def qmark(statement):
@@ -87,7 +90,10 @@ class Connection:
 
 def migrations():
     # Single multi-statement native script is trusted versioned application code.
-    return (Migration(1,'operational_schema',((DATA/'001.sql').read_text(), (DATA/'002_triggers.sql').read_text())),)
+    return (Migration(1,'operational_schema',((DATA/'001.sql').read_text(), (DATA/'002_triggers.sql').read_text())),
+            Migration(2,'assisted_intake',((DATA/'003_assisted_intake.sql').read_text(),)),
+            Migration(3,'intake_bindings',((DATA/'004_intake_bindings.sql').read_text(),)),
+            Migration(4,'sync_installations',((DATA/'005_sync_installations.sql').read_text(),)))
 
 
 def reset_sequences(conn, reservations=None):

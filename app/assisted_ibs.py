@@ -117,7 +117,7 @@ def receive(conn, cid, env, raw):
                 raise ValueError()
             ids.add(part)
             conn.execute(
-                "INSERT OR IGNORE INTO rtc_ibs_parts VALUES(?,?,?,?,?,'pendente',0,'',?)",
+                "INSERT INTO rtc_ibs_parts VALUES(?,?,?,?,?,'pendente',0,'',?) ON CONFLICT DO NOTHING",
                 (cid, env, request_id, part, f["nomeArq"], now()),
             )
         seen = {

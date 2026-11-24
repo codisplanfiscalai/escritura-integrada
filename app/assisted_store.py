@@ -62,8 +62,8 @@ def cents(value):
 def record(conn, cid, env, kind, raw, origin, actor, ticket, rows):
     sha = digest(raw)
     conn.execute(
-        """INSERT OR IGNORE INTO rtc_files(company_id,env,kind,hash,origin,acquired,raw,ticket,actor)
-                    VALUES(?,?,?,?,?,?,?,?,?)""",
+        """INSERT INTO rtc_files(company_id,env,kind,hash,origin,acquired,raw,ticket,actor)
+                    VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING""",
         (cid, env, kind, sha, origin, now(), raw, ticket, actor),
     )
     fid = conn.execute(
@@ -71,7 +71,7 @@ def record(conn, cid, env, kind, raw, origin, actor, ticket, rows):
         (cid, env, kind, sha, origin),
     ).fetchone()[0]
     conn.executemany(
-        "INSERT OR IGNORE INTO rtc_rows VALUES(?,?,?,?,?,?,?,?)",
+        "INSERT INTO rtc_rows VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
         (
             (fid, pa, key, role, identity, changed, digest(values), pack(values))
             for pa, key, role, identity, changed, values in rows
@@ -236,7 +236,7 @@ def ibs_file(conn, cid, env, raw, actor, origin="arquivo"):
         ) from None
 
 
-def xml_file(conn, cid, env, raw, actor, origin, receipt=""):
+def xml_file(conn, cid, env, raw, actor, origin, receipt="", *, target=None, linked_key=None):
     """Totais documentais do grupo regular. A recepção do arquivo não confere crédito."""
     root = _xml_tree(raw)
     ns, _, tag = root.tag.rpartition("}")
@@ -251,7 +251,7 @@ def xml_file(conn, cid, env, raw, actor, origin, receipt=""):
         value = field(root, path)
         return cents(value) if value else None
 
-    target = company_row(conn, cid)["tax_id"]
+    target = target or company_row(conn, cid)["tax_id"]
     expected = "1" if environment(env) == BETA else "2"
     layouts = {
         "nfeProc": ("nfe", "NFe", "protNFe", "infNFe"),
@@ -329,7 +329,8 @@ def xml_file(conn, cid, env, raw, actor, origin, receipt=""):
             raise ValueError()
         if (
             origin not in ("recepção",)
-            and target[:8] != key[6:14]
+            and target != key[6:20]
+            and linked_key != key
             and not conn.execute(
                 "SELECT 1 FROM rtc_rows r JOIN rtc_files f ON f.id=r.file_id WHERE f.company_id=? AND f.env=? AND r.doc=?",
                 (cid, env, key),

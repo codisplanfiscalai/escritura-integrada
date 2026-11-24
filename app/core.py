@@ -1252,7 +1252,7 @@ class Core:
             from .import_scope import classify
             return classify(conn,cid,parsed,row['period'][:4])
 
-    def preview_import(self, cid, payload, actor):
+    def preview_import(self, cid, payload, actor, *, intake_options=None):
         from .importers import parse_file
         from .import_scope import classify
         filename = text(payload.get("filename"), "Arquivo", True, 255)
@@ -1265,6 +1265,11 @@ class Core:
             raw = decode_import_content(conn, cid, encoded)
         options = payload.get("options", {})
         json_value(options, dict, "Opções de importação")
+        if any(str(k).startswith("intake_") for k in options):
+            raise DomainError("Os metadados de recepção são definidos pelo servidor.",422)
+        if intake_options is not None:
+            options = options | intake_options
+
         bank_account = text(payload.get("bank_account"), "Conta bancária", False, 200)
         with self.db.read() as conn:
             company = company_row(conn, cid)
@@ -1280,7 +1285,15 @@ class Core:
                 from .permissions import import_access
                 import_access(conn,cid,json.loads(existing["parsed_json"]),"import")
                 return classify(conn,cid,self._import_result(existing),competence[:4])
-        parsed = parse_file(filename, raw, company | {"import_options": options})
+        parser_company=company | {"import_options":options}
+        if intake_options:
+            parser_company["tax_id"]=options["intake_establishment"]
+        parsed = parse_file(filename,raw,parser_company)
+        if intake_options and parser_company["tax_id"]!=company["tax_id"]:
+            with self.db.read() as conn:
+                unit=conn.execute("SELECT id FROM masters WHERE company_id=? AND kind='establishment' AND tax_id=? AND active=1",(cid,parser_company["tax_id"])).fetchone()
+            if not unit: raise DomainError("Estabelecimento indisponível para escrituração.",409)
+            for doc in parsed.get("documents",[]):doc["establishment_id"]=unit[0]
         if not isinstance(parsed, dict):
             raise DomainError("O leitor não retornou uma prévia válida.", 422, "parser_invalid_result")
         for key in ("documents", "transactions", "issues", "sources"):
@@ -1393,6 +1406,18 @@ class Core:
                         raise DomainError(doc['import_posting']['reason'], 409, 'fiscal_posting_blocked')
             result = {"import_id": item_id, "status": "confirmed", "posting_mode": posting_mode, "documents_booked": 0, "documents_created": 0, "documents_duplicate": 0, "transactions_created": 0, "transactions_duplicate": 0, "document_ids": [], "transaction_ids": [], "master_import_warnings": [], "source_version_warnings": []}
             result.update(create_payables=create_payables, generated_payables=generated_options, titles_created=0, titles_duplicate=0, title_ids=[])
+            intake_key=json.loads(batch["options_json"]).get("intake_protocol")
+            if intake_key:
+                from .reception import ensure_reception_open
+                for doc in parsed["documents"]:
+                    if doc["_selection"] not in selected:continue
+                    day=doc["posting_date"]
+                    ensure_reception_open(conn,cid,day)
+                    if day[:7]!=batch["period"]:raise DomainError("Documento fora da competência da prévia.",409)
+                    if doc.get("key"):
+                        states=conn.execute("""SELECT f.hash,r.role FROM rtc_rows r JOIN rtc_files f ON f.id=r.file_id WHERE f.company_id=? AND f.env='beta-producao' AND f.kind='xml' AND r.doc=?""",(cid,doc["key"])).fetchall()
+                        if any(r["role"]=="cancelamento" for r in states) or len({r["hash"] for r in states})>1:
+                            raise DomainError("Cancelamento ou versão recebida após a prévia. Revise antes de escriturar.",409)
             if parsed.get('reception'):
                 from .reception import ensure_reception_open
                 for source_doc in parsed['documents']:

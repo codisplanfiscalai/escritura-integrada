@@ -1,0 +1,76 @@
+name: Validação do agente Tauri
+on:
+  pull_request:
+    paths: ['agent/**', '.github/workflows/agent-*.yml']
+permissions:
+  contents: read
+jobs:
+  agente:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/agent/target
+    services:
+      postgres:
+        image: ghcr.io/codisplanfiscalai/escritura-integrada-postgres:17.11-bookworm-479e959b5363ce7a
+        env:
+          POSTGRES_DB: aceite
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: Fixture-only-postgres-test
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U fixture -d aceite" --health-interval 5s --health-timeout 5s --health-retries 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: agent/package-lock.json
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Conferir modelo anexado e compilar a interface
+        working-directory: agent
+        run: |
+          python packaging/test-template.py
+          npm ci
+          npm run build
+      - name: Testar fila, instâncias e assinatura
+        working-directory: agent
+        run: |
+          cargo fmt --check --manifest-path src-tauri/Cargo.toml
+          cargo test --locked --manifest-path src-tauri/Cargo.toml
+          python -m pip install cryptography
+          python packaging/test-upgrade.py
+      - name: Parear e entregar à API real por HTTPS com PostgreSQL de teste
+        env:
+          ESCRITURA_POSTGRES_TEST_DSN: host=127.0.0.1 port=5432 dbname=aceite user=fixture password=Fixture-only-postgres-test
+          PYTHONPATH: .
+        run: |
+          python -m scripts.ci.dependencies
+          python -m pip install --only-binary=:all: --require-hashes -r docker/runtime.lock -r docker/postgres.lock
+          python -m pip install -c build/runtime-constraints.txt -r requirements-test.txt
+          PYTHONPATH=.:tests python -m unittest discover -s tests -p test_sync_agent.py -v
+          python scripts/probes/intake_agent_https.py
+      - name: Abrir cadastro da empresa e emitir token no Chromium
+        env:
+          ESCRITURA_POSTGRES_TEST_DSN: host=127.0.0.1 port=5432 dbname=aceite user=fixture password=Fixture-only-postgres-test
+          PYTHONPATH: .:tests
+          ESCRITURA_TEST_BROWSER: /usr/bin/google-chrome
+        run: |
+          npm --prefix frontend ci
+          npm --prefix frontend run build
+          python -m pip install playwright==1.62.0
+          python scripts/probes/intake_browser.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Cadastro-do-Sincronizador
+          path: artifacts/recepcao/Escritura_Cadastro_Sincronizador.png
+      - name: Conferir os comandos e recursos do Tauri sem empacotar instaladores
+        working-directory: agent
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+          cargo check --manifest-path src-tauri/Cargo.toml --features desktop --locked

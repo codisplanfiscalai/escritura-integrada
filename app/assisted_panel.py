@@ -31,7 +31,7 @@ POSITIONS = """
  sum(CASE WHEN role='ibs' THEN json_extract(data,'$.DEBITO_EM_ABERTO') END) ibs_change,
  sum(CASE WHEN role='pagamento' THEN json_extract(data,'$.principal') END) payments,
  sum(CASE WHEN role='recolhimento' THEN json_extract(data,'$.principal') END) collections,
- max(role='ibs') has_ibs,max(conflict) conflict,
+ max(role='ibs') has_ibs,(max(conflict) OR count(DISTINCT CASE WHEN role IN ('emitido','recebido') THEN role END)>1) conflict,
  max(cancels.doc IS NOT NULL) cancelled,
  max(acquired) acquired,group_concat(DISTINCT origin) origin
  FROM current LEFT JOIN cancels ON current.doc=cancels.doc GROUP BY current.doc
@@ -52,9 +52,12 @@ def panel(conn, cid, env, pa, page=1, query="", status="", source="api"):
     params = (cid, environment(env), period(pa), source, cid, env)
     if page < 1 or page > 1000000 or len(query) > 120 or len(status) > 40:
         raise DomainError("Filtro inválido.")
+    from .sql_support import dialect
+    from pathlib import Path
+    positions = POSITIONS if getattr(conn,"backend","sqlite") != "postgresql" else (Path(__file__).parent/"data/postgres/assisted_positions.sql").read_text()
     totals = dict(
         conn.execute(
-            POSITIONS
+            positions
             + """
       SELECT COUNT(*) documents,
       SUM(CASE WHEN NOT conflict THEN payments END) payments,
@@ -71,12 +74,13 @@ def panel(conn, cid, env, pa, page=1, query="", status="", source="api"):
         ).fetchone()
     )
     where = " FROM compared WHERE (instr(doc,?)>0 OR instr(coalesce(number,''),?)>0) AND (?='' OR status=?)"
+    where = dialect(conn,where,where.replace("instr(","strpos("))
     args = params + (query, query, status, status)
-    count = conn.execute(POSITIONS + "SELECT count(*)" + where, args).fetchone()[0]
+    count = conn.execute(positions + "SELECT count(*)" + where, args).fetchone()[0]
     rows = [
         dict(r)
         for r in conn.execute(
-            POSITIONS
+            positions
             + "SELECT *"
             + where
             + " ORDER BY acquired DESC,doc LIMIT 50 OFFSET ?",
@@ -100,7 +104,17 @@ def panel(conn, cid, env, pa, page=1, query="", status="", source="api"):
             booked.setdefault(d["key"], []).append(
                 dict(id=d["id"], period=d["period"], status=status_book)
             )
+        calculated = {}
+        for e in conn.execute(f"""SELECT DISTINCT r.doc,e.sha,e.result FROM rtc_rows r
+            JOIN rtc_files f ON f.id=r.file_id JOIN intake_evaluations e
+            ON e.company_id=f.company_id AND e.env=f.env AND e.sha=f.hash
+            WHERE f.company_id=? AND f.env=? AND r.doc IN ({marks})""",(cid,env,*keys)):
+            calculated.setdefault(e["doc"],[]).append(json.loads(e["result"]))
         for r in rows:
+            versions=calculated.get(r["doc"],[])
+            for tax in ("CBS","IBS"):
+                items=[x["amount"] for x in versions[0] if x["tax"]==tax] if len(versions)==1 else []
+                r["estimated_"+tax.lower()]=sum(items) if items and None not in items and not r["cancelled"] and not r["conflict"] else None
             r["books"] = booked.get(r["doc"], []) if env == "beta-producao" else []
     jobs = [
         dict(r)
@@ -118,9 +132,9 @@ def panel(conn, cid, env, pa, page=1, query="", status="", source="api"):
     incomplete = [
         dict(r)
         for r in conn.execute(
-            """SELECT request_id,count(*) total,sum(state='recebida') received,
+            """SELECT request_id,count(*) total,sum(CASE WHEN state='recebida' THEN 1 ELSE 0 END) received,
               max(detail) detail FROM rtc_ibs_parts WHERE company_id=? AND env=? GROUP BY request_id
-              HAVING sum(state='recebida')<count(*) ORDER BY max(created) DESC""",
+              HAVING sum(CASE WHEN state='recebida' THEN 1 ELSE 0 END)<count(*) ORDER BY max(created) DESC""",
             (cid, env),
         )
     ]
