@@ -29,15 +29,23 @@ diretório de outro banco. Nunca execute `down -v` para atualizar.
 ## Instalação nova, sem SQLite anterior
 
 ```sh
-docker compose up -d postgres
-docker compose run --rm --no-deps app python -m app.postgres_transfer initialize
-docker compose up -d app
+docker compose up -d
 ```
 
-A inicialização é explícita, cria o schema operacional somente num schema vazio,
-e recusa o caminho de instalação nova se houver `/data/escritura.sqlite3`.
-Reinícios validam o histórico/checksum; não recriam nem esvaziam tabelas.
+O app inicializa um schema PostgreSQL vazio no primeiro deploy e protege a origem se encontrar SQLite anterior. Reinícios validam o histórico/checksum; não recriam nem esvaziam tabelas.
 Nenhuma sessão ou empresa de demonstração é criada por padrão.
+
+## Primeiro deploy no Dockge com dados anteriores
+
+Mantenha os volumes e o nome do projeto. Pare os escritores da origem SQLite. Para migrar no primeiro boot de um PostgreSQL vazio, indique no `.env` a origem montada, por exemplo `ESCRITURA_MIGRATION_SOURCE=/data/escritura.sqlite3` ou `/data/backup.zip`. O ZIP deve ser o backup SQLite do Escritura com manifesto. Para `.eibk`, monte o chaveiro original fora de `/data` e configure `ESCRITURA_BACKUP_KEYRING_DIR` no ambiente do serviço. A chave de backup e o volume do cofre A1 são distintos. Após conferir a migração, deixe a opção de origem vazia. Em um Compose anterior, acrescente `ESCRITURA_MIGRATION_SOURCE: ${ESCRITURA_MIGRATION_SOURCE:-}` em `services.app.environment`.
+
+Se o destino já estiver inicializado, recupere pelo painel de backups para um schema isolado ou use o comando abaixo com uma cópia montada. Funciona mesmo com o app parado, desde que o PostgreSQL esteja saudável.
+
+```sh
+docker compose run --rm --no-deps app python -m app.postgres_transfer migrate-sqlite --source /data/backup.zip --new-schema --acknowledge-stopped-sqlite
+```
+
+Para um pacote com checksum externo, acrescente `--sha256 HASH`. Confira os totais e o schema `restore_…` devolvido. Para ativá-lo após a conferência, ajuste `ESCRITURA_DATABASE_SCHEMA` no `.env` e recrie o app mantendo os volumes. O banco atual continua disponível no schema anterior.
 
 ## Migração explícita de SQLite
 
@@ -218,3 +226,15 @@ A CI executa `tests/test_postgres_operational.py` com servidor real e schemas
 sintéticos descartáveis, além dos ensaios preparatórios e da suíte agregada.
 Consulte os resultados do SHA da PR: ausência de resultado, falha ou skip não é
 homologação. Sem merge, deploy ou migração de dados reais nesta tarefa.
+
+## Arquivos por empresa no MinIO
+
+Na stack que usará armazenamento de objetos, habilite o perfil `minio` em `COMPOSE_PROFILES`. Preserve os perfis já ativos e o diretório persistente de MinIO configurado no Compose. No serviço app, configure `ESCRITURA_MINIO_ENDPOINT=http://minio:9000` para a rede interna, `ESCRITURA_MINIO_BUCKET=escritura-arquivos`, `ESCRITURA_MINIO_ACCESS_KEY` e `ESCRITURA_MINIO_SECRET_KEY`. Para um serviço externo use HTTPS. Use um bucket exclusivo por instalação e uma credencial com acesso a seus objetos. O par `MINIO_ROOT_USER` e `MINIO_ROOT_PASSWORD` configura o servidor, e pode ser diferente da credencial do app.
+
+Com os escritores parados, confira primeiro os dados no schema PostgreSQL recuperado. Com PostgreSQL e MinIO saudáveis, sincronize os arquivos desse schema antes de ativá-lo. Defina a variável de shell `SCHEMA_RECUPERADO` com o nome exato devolvido pelo restore.
+
+```sh
+docker compose run --rm --no-deps -e ESCRITURA_DATABASE_SCHEMA="${SCHEMA_RECUPERADO:?informe o schema restaurado}" app python -m app.object_store --create-bucket
+```
+
+Em bucket já provisionado, omita `--create-bucket`. O resultado informa a quantidade e os bytes relidos do MinIO. O envio pode ser retomado. Cada objeto tem chave `companies/<empresa>/<ano>/<categoria>/<sha256>`. Um objeto presente com hash divergente interrompe a operação. Com o endpoint habilitado, o serviço de arquivos grava e lê objetos do MinIO. Os blobs permanecem no PostgreSQL para o backup integral e a reconstrução de objetos ausentes. O cofre A1 e o controle local de backups têm armazenamento próprio.

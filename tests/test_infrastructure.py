@@ -411,7 +411,11 @@ class InfrastructureTests(unittest.TestCase):
                     self.assertNotIn("(DOCKER_STORAGE.md", deploy_doc)
                     readme_name = next(name for name in archive.namelist() if Path(name).name == "LEIA-ME.txt")
                     readme = archive.read(readme_name).decode()
-                    self.assertIn("python -m app.postgres_transfer initialize", readme)
+                    self.assertIn("docker compose up -d", readme)
+                    self.assertIn("ESCRITURA_MIGRATION_SOURCE=/data/escritura.sqlite3", readme)
+                    self.assertEqual(env_values["ESCRITURA_MIGRATION_SOURCE"], "")
+                    self.assertEqual(bundled_compose["services"]["app"]["environment"]["ESCRITURA_MIGRATION_SOURCE"],
+                                     "${ESCRITURA_MIGRATION_SOURCE:-}")
                     self.assertIn("ESCRITURA_IMAGE", readme)
                     self.assertNotIn("-f compose.", readme)
                     self.assertIn("--acknowledge-stopped-sqlite", readme)

@@ -6,9 +6,7 @@ Use preferencialmente o ZIP de deploy de uma release: ele inclui `.env` preenchi
 
 Se já usa `./data/app:/data`, preserve esse mount e seu Compose atual, sem init ou nova cópia do volume guardado. Veja a rota de bind existente na documentação e o override explícito `deploy/compose.existing-bind.yaml` (no ZIP, ao lado do Compose).
 
-Antes de atualizar, execute `deploy_storage.py prepare-app --project <projeto-atual> --helper-image <imagem-local-do-app>` no ZIP (no checkout, `scripts/deploy_storage.py`). Ele detecta o bind plano ou por projeto, valida o USER real e grava somente a escolha no `.env`, sem start/pull/cópia/chown. Campo vazio bloqueia Compose/Dockge; eles não detectam paths automaticamente. Dois caminhos, banco ausente ou permissões incorretas são recusados. Veja [preparação e limites](../../docs/DOCKER_STORAGE.md#resolver-o-bind-antes-de-atualizar). `init` registra o namespace de uma instalação nova. Após subir, confira health/API e dados na interface.
-
-Instalação nova: no diretório da stack, baixe/carregue a imagem e execute a ferramenta `scripts/deploy_storage.py` do checkout (ou `deploy_storage.py` do ZIP) com `init --project <nome-exato-do-.env> --helper-image <imagem-local-do-app>`. O app e os perfis usam `./data/<COMPOSE_PROJECT_NAME>/<serviço>`, com diretórios preparados explicitamente e permissões próprias; não use chmod 777.
+No Dockge, mantenha o nome do projeto, a senha do PostgreSQL e os mounts da stack existente. Em instalação nova, os valores padrão usam volumes nomeados para a aplicação, o PostgreSQL e o cofre. O primeiro deploy requer somente `compose.yaml` e `.env`. Se optar por bind mounts, prepare e confira os diretórios antes de subir a stack.
 
 ```sh
 docker compose up -d
@@ -19,4 +17,4 @@ O app usa `pull_policy: always`: pull/up consulta o registro mesmo com imagem em
 
 Somente a aplicação publica uma porta, em `127.0.0.1:8001`. O primeiro acesso solicita a criação do administrador. Produção e desenvolvimento usam projetos e diretórios de dados separados.
 
-Perfis opcionais: `redis`, `postgres`, `mysql`, `minio`; exigem credenciais próprias. Nenhum deles substitui o SQLite nem já está conectado ao aplicativo. Consulte [DEPLOY.md](../../docs/DEPLOY.md) para imagens offline, backups, limites e licenças.
+PostgreSQL é obrigatório e inicia com a aplicação. Redis, MySQL e MinIO são perfis opcionais. Em um schema vazio, a aplicação inicializa o banco no primeiro deploy. Para recuperar SQLite ou um backup anterior, mantenha os volumes e siga o [procedimento de migração e conferência](../../docs/POSTGRES_OPERACIONAL.md).

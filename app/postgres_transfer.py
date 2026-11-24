@@ -64,8 +64,13 @@ def suppress_events(conn, enabled):
         conn.execute(sql.SQL('ALTER TABLE {} {} TRIGGER USER').format(sql.Identifier(table),sql.SQL('ENABLE' if enabled else 'DISABLE')))
 
 
-def migrate_sqlite(settings, source):
+def migrate_sqlite(settings, source, *, isolated=False):
     source=Path(source).resolve(strict=True)
+    with closing(readonly(source)) as original:
+        tables = {row[0] for row in original.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not {'companies', 'meta'} <= tables:
+            raise ValueError('Origem não reconhecida como banco SQLite do Escritura.')
+    schema = 'restore_' + uuid.uuid4().hex if isolated else settings.schema
     with tempfile.TemporaryDirectory(prefix='.escritura-sqlite-import-',dir=os.environ.get('ESCRITURA_DATA_DIR',source.parent)) as work:
         snapshot=Path(work)/'escritura.sqlite3'
         copy_consistent(source,snapshot)
@@ -100,6 +105,9 @@ def migrate_sqlite(settings, source):
             expected={table:data_digest(rows(table)) for table in MODEL['tables']}
             db=PostgresDatabase(settings)
             with db.transaction() as conn:
+                if isolated:
+                    conn.execute(sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(schema)))
+                    conn.execute(sql.SQL('SET LOCAL search_path TO {}, pg_catalog').format(sql.Identifier(schema)))
                 native_schema(conn); conn.execute('SET CONSTRAINTS ALL DEFERRED'); suppress_events(conn,False)
                 for table in MODEL['tables']:insert_rows(conn,table,rows(table))
                 for table in MODEL['tables']:
@@ -109,7 +117,53 @@ def migrate_sqlite(settings, source):
                 with snapshot.open('rb') as file:
                     digest=hashlib.file_digest(file,'sha256').hexdigest()
                 conn.execute('INSERT INTO _escritura_import(source_sha256) VALUES(%s)',(digest,))
-    return {'status':'imported','tables':expected,'source_preserved':True,'activated':False}
+                if isolated:
+                    for table in ('session_contexts','sessions','login_attempts'):
+                        conn.execute(sql.SQL('DELETE FROM {}').format(sql.Identifier(table)))
+    return {'schema':schema,'status':'imported','tables':expected,'source_preserved':True,'activated':False}
+
+
+def migrate_source(settings, source, data, *, isolated=False, checksum=None):
+    """Use the same validated snapshot for raw databases and application backups."""
+    from . import backup_archive, backup_crypto
+    source = Path(source).resolve(strict=True)
+    with source.open('rb') as stream:
+        header = stream.read(16)
+    if header == b'SQLite format 3\x00':
+        if checksum:
+            raise ValueError('--sha256 é exclusivo de backups .zip e .eibk. Para SQLite ativo o snapshot inclui também o WAL.')
+        return migrate_sqlite(settings, source, isolated=isolated)
+    if source.suffix.lower() not in {'.zip', '.eibk'}:
+        raise ValueError('Selecione escritura.sqlite3 ou um backup SQLite do Escritura (.zip ou .eibk).')
+    with tempfile.TemporaryDirectory(dir=data, prefix='.escritura-backup-import-') as folder:
+        target = Path(folder) / 'recuperado'
+        if source.suffix.lower() == '.eibk':
+            backup_crypto.restore(source, target, checksum or backup_archive.sha256(source),
+                                  key_loader=lambda key: backup_crypto.load_key(key, data), work_dir=folder)
+        else:
+            backup_archive.restore(source, target, checksum)
+        return migrate_sqlite(settings, target / 'escritura.sqlite3', isolated=isolated)
+
+
+def prepare_container(settings, data):
+    """Prepare only a pristine target; existing history is checked by API startup."""
+    from .postgres_operational import OperationalDatabase
+    data = Path(data)
+    source = os.environ.get('ESCRITURA_MIGRATION_SOURCE', '').strip()
+    with PostgresDatabase(settings).transaction() as conn:
+        conn.execute('SELECT pg_advisory_xact_lock(1163084626,hashtext(current_schema()))')
+        if conn.execute("SELECT to_regclass('_escritura_migrations') AS name").fetchone()['name']:
+            if source and not conn.execute("SELECT to_regclass('_escritura_import') AS name").fetchone()['name']:
+                raise ValueError('Destino já inicializado. Para importar uma cópia em schema novo use migrate-sqlite --new-schema.')
+            return
+        if conn.execute('SELECT 1 FROM pg_class WHERE relnamespace=current_schema()::regnamespace LIMIT 1').fetchone():
+            raise ValueError('Schema sem histórico do Escritura contém objetos. Selecione um schema vazio ou o schema operacional correto.')
+    if source:
+        migrate_source(settings, data / source, data)
+    elif any(os.path.lexists(data / name) for name in ('escritura.sqlite3', 'escritura.sqlite3-wal', 'escritura.sqlite3-shm')):
+        raise ValueError('SQLite anterior encontrado. Pare seus escritores e indique ESCRITURA_MIGRATION_SOURCE=/data/escritura.sqlite3 para migrar.')
+    else:
+        OperationalDatabase(settings, data, initialize=True)
 
 
 def capture(database,output,cancelled=lambda:False):
@@ -207,13 +261,15 @@ def main():
     parser.add_argument('action',choices=('initialize','migrate-sqlite','backup','restore'))
     parser.add_argument('--source',type=Path);parser.add_argument('--output',type=Path)
     parser.add_argument('--acknowledge-stopped-sqlite',action='store_true')
+    parser.add_argument('--new-schema',action='store_true',help='Migrar uma cópia para schema novo e isolado.')
+    parser.add_argument('--sha256',help='Checksum externo do pacote ZIP ou EIBK.')
     args=parser.parse_args();settings=settings_from_env();data=os.environ.get('ESCRITURA_DATA_DIR','/data')
     if args.action=='initialize':
         if (Path(data)/'escritura.sqlite3').exists():raise ValueError('SQLite existente: use migrate-sqlite explicitamente.')
         OperationalDatabase(settings,data,initialize=True);result={'status':'initialized'}
     elif args.action=='migrate-sqlite':
         if not args.acknowledge_stopped_sqlite or not args.source:raise ValueError('Pare os escritores SQLite e confirme --acknowledge-stopped-sqlite e --source.')
-        result=migrate_sqlite(settings,args.source)
+        result=migrate_source(settings,args.source,data,isolated=args.new_schema,checksum=args.sha256)
     else:
         db=OperationalDatabase(settings,data)
         if args.action=='backup':
