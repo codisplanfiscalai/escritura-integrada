@@ -22,7 +22,11 @@ pub fn open()->Result<Connection>{
     Ok(db)
 }
 pub fn client()->Result<Client>{
-    Ok(Client::builder().timeout(Duration::from_secs(40)).redirect(Policy::none()).build()?)
+    let mut builder=Client::builder().timeout(Duration::from_secs(40)).redirect(Policy::none());
+    if let Some(path)=std::env::var_os("ESCRITURA_SYNC_CA_FILE"){
+        builder=builder.add_root_certificate(reqwest::Certificate::from_pem(&fs::read(path)?)?);
+    }
+    Ok(builder.build()?)
 }
 #[derive(Deserialize,Serialize,Clone)]
 pub struct Config{pub url:String,pub company:i64,pub est:String,pub token:String,pub dirs:Vec<PathBuf>,pub env:String}

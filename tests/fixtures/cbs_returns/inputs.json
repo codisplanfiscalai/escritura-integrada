@@ -1,0 +1,40 @@
+[
+  {
+    "filename": "debito.json",
+    "context": {
+      "environment": "synthetic",
+      "query": "debito",
+      "version": "1.3",
+      "schema_version": "1.0.0",
+      "ni": "12345678",
+      "ticket": "SYNTHETIC-TICKET",
+      "observed_at": "2026-11-22T12:00:00Z",
+      "coverage": {
+        "status": "complete",
+        "start": "2026-11-15T00:00:00Z",
+        "end": "2026-11-22T12:00:00Z",
+        "continuity_proven": true
+      }
+    },
+    "raw_sha256": "37812bde5426d45f666de27d51d66c485fe99a92b75164bea0e3e2b4008cee3e"
+  },
+  {
+    "filename": "credito.json",
+    "context": {
+      "environment": "synthetic",
+      "query": "credito",
+      "version": "1.3",
+      "schema_version": "1.0.0",
+      "ni": "12345678",
+      "ticket": "SYNTHETIC-TICKET",
+      "observed_at": "2026-11-22T12:00:00Z",
+      "coverage": {
+        "status": "complete",
+        "start": "2026-11-15T00:00:00Z",
+        "end": "2026-11-22T12:00:00Z",
+        "continuity_proven": true
+      }
+    },
+    "raw_sha256": "958aa3c5d426bfb52336d93820d1e2f32cd45d537283b76d9b6414e93a6add46"
+  }
+]

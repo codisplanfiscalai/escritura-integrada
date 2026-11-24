@@ -8,8 +8,15 @@ async fn configure(config:queue::Config)->Result<(),String>{
 fn status()->Result<serde_json::Value,String>{queue::open().and_then(|db|queue::status(&db)).map_err(|e|e.to_string())}
 #[tauri::command]
 async fn folder()->Option<String>{rfd::AsyncFileDialog::new().pick_folder().await.map(|p|p.path().to_string_lossy().into_owned())}
+#[tauri::command]
+async fn install_update()->Result<String,String>{
+    let Some(package)=rfd::AsyncFileDialog::new().set_title("Selecionar executável do agente").pick_file().await else{return Ok("Atualização cancelada.".into())};
+    let Some(manifest)=rfd::AsyncFileDialog::new().set_title("Selecionar manifesto assinado").add_filter("Manifesto",&["json"]).pick_file().await else{return Ok("Atualização cancelada.".into())};
+    tauri::async_runtime::spawn_blocking(move||crate::update::stage(package.path(),manifest.path())).await.map_err(|e|e.to_string())?.map_err(|e|e.to_string())?;
+    Ok("Atualização verificada. O serviço retomará a fila.".into())
+}
 pub fn run()->anyhow::Result<()>{
-    tauri::Builder::default().invoke_handler(tauri::generate_handler![configure,status,folder])
+    tauri::Builder::default().invoke_handler(tauri::generate_handler![configure,status,folder,install_update])
     .on_window_event(|w,e|{if let tauri::WindowEvent::CloseRequested{api,..}=e{api.prevent_close();let _=w.hide();}})
     .setup(|app|{
         let restore=MenuItem::with_id(app,"restore","Abrir Escritura Sync",true,None::<&str>)?;

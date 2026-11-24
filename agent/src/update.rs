@@ -32,6 +32,11 @@ fn worker(v:&str)->Result<PathBuf>{
     if v==env!("CARGO_PKG_VERSION"){return Ok(std::env::current_exe()?)}
     Ok(directory()?.join("versions").join(version.to_string()).join(name()))
 }
+#[cfg(feature="desktop")]
+pub fn updated_binary()->Result<Option<PathBuf>>{
+    let v=current(&versions()?)?;
+    Ok(if v!=env!("CARGO_PKG_VERSION"){Some(worker(&v)?)}else{None})
+}
 pub fn stage(package:&Path,envelope:&Path)->Result<()>{
     let key=option_env!("ESCRITURA_AGENT_UPDATE_PUBLIC_KEY").context("Build sem chave pública de atualização")?;
     let m=verify(&fs::read(envelope)?,key)?;

@@ -1,0 +1,366 @@
+"""Caixa de entrada durável. O escopo de estabelecimento corresponde ao CNPJ do cadastro."""
+
+import csv
+import io
+import zipfile
+import secrets
+from base64 import b64encode
+
+from .core import DomainError, company_row, digest, ensure_open, now, period
+from .assisted_store import BETA, xml_file
+from .importers import _xml_tree, parse_file, zip_members
+from .permissions import require
+from .intake_rules import SCHEMA, evaluate
+
+DDL = """
+CREATE TABLE IF NOT EXISTS intake_batches(
+ protocol TEXT PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+ credential TEXT NOT NULL, establishment TEXT NOT NULL, env TEXT NOT NULL, origin TEXT NOT NULL,
+ created TEXT NOT NULL, sha TEXT NOT NULL, raw BLOB NOT NULL, filename TEXT NOT NULL,
+ state TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',
+ UNIQUE(company_id,credential,establishment,env,sha));
+CREATE TABLE IF NOT EXISTS intake_files(
+ protocol TEXT NOT NULL REFERENCES intake_batches(protocol) ON DELETE CASCADE, position INTEGER NOT NULL,
+ filename TEXT NOT NULL, sha TEXT NOT NULL, raw BLOB NOT NULL, layout TEXT NOT NULL, version TEXT NOT NULL,
+ state TEXT NOT NULL, detail TEXT NOT NULL, competence TEXT NOT NULL, doc TEXT NOT NULL,
+ PRIMARY KEY(protocol,position));
+CREATE INDEX IF NOT EXISTS intake_pending ON intake_batches(state,created);
+"""
+
+
+DDL += SCHEMA
+
+
+def receive(conn, cid, cred, establishment, env, origin, name, raw):
+    if company_row(conn, cid)["tax_id"] != establishment:
+        raise DomainError("Estabelecimento fora da autorização.", 403)
+    if (
+        origin not in ("ERP", "Agente")
+        or not 1 <= len(name) <= 240
+        or any(ord(c) < 32 or c in "/\\" for c in name)
+    ):
+        raise DomainError("Origem ou nome de arquivo inválido.", 422)
+    sha = digest(raw)
+    key = secrets.token_hex(16)
+    conn.execute(
+        """INSERT INTO intake_batches(protocol,company_id,credential,establishment,env,origin,created,sha,raw,filename,state)
+        VALUES(?,?,?,?,?,?,?,?,?,?,'fila') ON CONFLICT(company_id,credential,establishment,env,sha) DO NOTHING""",
+        (key, cid, cred, establishment, env, origin, now(), sha, raw, name),
+    )
+    row = conn.execute(
+        """SELECT protocol,sha AS sha256,establishment,company_id,env FROM intake_batches
+        WHERE company_id=? AND credential=? AND establishment=? AND env=? AND sha=?""",
+        (cid, cred, establishment, env, sha),
+    ).fetchone()
+    return dict(row)
+
+
+VERSIONS = {
+    "nfeProc": {"4.00"},
+    "cteProc": {"3.00", "4.00"},
+    "nf3eProc": {"1.00"},
+    "nfcomProc": {"1.00"},
+    "NFSe": {"1.00", "1.01"},
+    "procEventoNFe": {"1.00"},
+}
+
+
+def classify(conn, batch, raw):
+    cid = batch["company_id"]
+    sample = raw.removeprefix(b"\xef\xbb\xbf").lstrip()
+    if sample.startswith(b"<"):
+        root = _xml_tree(raw)
+        layout = root.tag.split("}")[-1]
+        version = root.get("versao", "")
+        if version not in VERSIONS.get(layout, ()):
+            return (
+                layout,
+                version,
+                "revisao",
+                "Leiaute XML ou versão sem suporte.",
+                "",
+                "",
+            )
+        if (
+            layout == "procEventoNFe"
+            and root.tag == "{http://www.portalfiscal.inf.br/nfe}procEventoNFe"
+        ):
+            key = root.findtext("{*}retEvento/{*}infEvento/{*}chNFe", "")
+            known = conn.execute(
+                "SELECT 1 FROM rtc_files f JOIN rtc_rows r ON r.file_id=f.id WHERE f.company_id=? AND f.env=? AND r.doc=? AND r.role IN ('emitido','recebido')",
+                (cid, batch["env"], key),
+            ).fetchone()
+            if len(key) == 44 and key[6:20] != batch["establishment"] and not known:
+                return (
+                    layout,
+                    version,
+                    "aguardando_xml",
+                    "Aguardando documento para validar o destinatário.",
+                    "",
+                    key,
+                )
+        fid = xml_file(
+            conn,
+            cid,
+            batch["env"],
+            raw,
+            batch["credential"],
+            batch["origin"],
+            batch["protocol"],
+        )
+        row = conn.execute(
+            "SELECT doc,period,role FROM rtc_rows WHERE file_id=?", (fid,)
+        ).fetchone()
+        if row["role"] in ("emitido", "recebido"):
+            evaluate(conn, cid, batch["env"], digest(raw), root, row["role"])
+            pending = conn.execute(
+                """SELECT f.protocol,f.position,f.raw,b.origin,b.credential FROM intake_files f JOIN intake_batches b ON b.protocol=f.protocol
+                WHERE b.company_id=? AND b.env=? AND f.doc=? AND f.state='aguardando_xml'""",
+                (cid, batch["env"], row["doc"]),
+            ).fetchall()
+            for event in pending:
+                try:
+                    xml_file(
+                        conn,
+                        cid,
+                        batch["env"],
+                        bytes(event["raw"]),
+                        event["credential"],
+                        event["origin"],
+                        event["protocol"],
+                    )
+                except (ValueError, DomainError):
+                    state, detail = (
+                        "revisao",
+                        "Evento incompatível com o XML autorizado.",
+                    )
+                else:
+                    state, detail = "evento", ""
+                conn.execute(
+                    "UPDATE intake_files SET state=?,detail=? WHERE protocol=? AND position=?",
+                    (state, detail, event["protocol"], event["position"]),
+                )
+                summarize(conn, event["protocol"])
+        return (
+            layout,
+            version,
+            ("evento" if row["role"] == "cancelamento" else "disponivel"),
+            "",
+            row["period"],
+            row["doc"],
+        )
+    from . import intake_txt
+
+    prefix = intake_txt.header(raw)
+    if prefix:
+        sig, ver, _ = prefix
+        layout = conn.execute(
+            "SELECT delimiter,columns_json FROM intake_layouts WHERE company_id=? AND signature=? AND version=?",
+            (cid, sig, ver),
+        ).fetchone()
+        if not layout:
+            return (
+                sig,
+                ver,
+                "revisao",
+                "Leiaute TXT sem cadastro para esta empresa.",
+                "",
+                "",
+            )
+        import json
+
+        docs = intake_txt.documents(
+            raw,
+            dict(company_row(conn, cid)),
+            "origem.txt",
+            digest(raw),
+            json.loads(layout["columns_json"]),
+            layout["delimiter"],
+        )
+        return "TXT/" + sig, ver, "disponivel", "", docs[0]["issue_date"][:7], ""
+    if sample.startswith(b"|0000|"):
+        result = parse_file("arquivo.sped", raw, dict(company_row(conn, cid)))
+        version = sample.split(b"|", 3)[2][:12].decode("ascii", "replace")
+        errors = [
+            issue["message"]
+            for issue in result["issues"]
+            if issue["severity"] == "error"
+        ]
+        if errors or not result["can_confirm"]:
+            return (
+                "EFD",
+                version,
+                "revisao",
+                (errors or ["Sem registros importáveis."])[0],
+                "",
+                "",
+            )
+        return (
+            "EFD",
+            version,
+            "disponivel",
+            "",
+            result["sped_header"]["start_date"][:7],
+            "",
+        )
+    return "", "", "revisao", "Conteúdo sem leiaute cadastrado.", "", ""
+
+
+def summarize(conn, key):
+    states = [
+        r[0]
+        for r in conn.execute("SELECT state FROM intake_files WHERE protocol=?", (key,))
+    ]
+    accepted = sum(s in ("disponivel", "evento") for s in states)
+    state = (
+        "concluido" if accepted == len(states) else "parcial" if accepted else "revisao"
+    )
+    conn.execute("UPDATE intake_batches SET state=? WHERE protocol=?", (state, key))
+
+
+def process(db):
+    # A trava de escrita do domínio serializa workers. Kill antes do commit devolve o lote à fila.
+    with db.transaction() as conn:
+        batch = conn.execute(
+            "SELECT * FROM intake_batches WHERE state='fila' ORDER BY created,protocol LIMIT 1"
+        ).fetchone()
+        if not batch:
+            return False
+        raw = bytes(batch["raw"])
+        try:
+            files = (
+                list(zip_members(raw, {"members": 0, "expanded": 0}))
+                if raw.startswith(b"PK")
+                else [(batch["filename"], raw)]
+            )
+            if not files:
+                raise ValueError("ZIP vazio.")
+        except ValueError as exc:
+            conn.execute(
+                "UPDATE intake_batches SET state='revisao',detail=? WHERE protocol=?",
+                (str(exc)[:300], batch["protocol"]),
+            )
+            return True
+        for pos, (name, content) in enumerate(files, 1):
+            conn.execute("SAVEPOINT intake_file")
+            try:
+                info = classify(conn, batch, content)
+            except (csv.Error, ValueError, DomainError, KeyError) as exc:
+                conn.execute("ROLLBACK TO SAVEPOINT intake_file")
+                info = (
+                    "",
+                    "",
+                    "revisao",
+                    getattr(exc, "detail", "")
+                    or str(exc)[:240]
+                    or "Conteúdo incompatível com o CNPJ, ambiente ou protocolo.",
+                    "",
+                    "",
+                )
+            conn.execute("RELEASE SAVEPOINT intake_file")
+            conn.execute(
+                "INSERT INTO intake_files VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (batch["protocol"], pos, name, digest(content), content, *info),
+            )
+        summarize(conn, batch["protocol"])
+        return True
+
+
+def status(conn, cid, key, credential=None):
+    row = conn.execute(
+        "SELECT protocol,credential,env,created,establishment,origin,filename,sha,state,detail FROM intake_batches WHERE company_id=? AND protocol=?",
+        (cid, key),
+    ).fetchone()
+    if not row or (credential is not None and row["credential"] != credential):
+        raise DomainError("Protocolo não encontrado.", 404)
+    files = conn.execute(
+        "SELECT position,filename,sha,layout,version,state,detail,competence,doc FROM intake_files WHERE protocol=? ORDER BY position",
+        (key,),
+    )
+    items = [dict(f) for f in files]
+    import json
+
+    for f in items:
+        e = conn.execute(
+            "SELECT result FROM intake_evaluations WHERE company_id=? AND env=? AND sha=?",
+            (cid, row["env"], f["sha"]),
+        ).fetchone()
+        f["calculated"] = json.loads(e[0]) if e else None
+    return dict(row) | {"files": items}
+
+
+def preview(core, cid, uid, actor, key, positions, competence):
+    competence = period(competence)
+    if (
+        not isinstance(positions, list)
+        or not 1 <= len(positions) <= 250
+        or any(type(p) != int for p in positions)
+    ):
+        raise DomainError("Seleção inválida.", 422)
+    unique = {}
+    layouts = {}
+    with core.db.read(snapshot=True) as conn:
+        require(conn, uid, cid, "fiscal.imports", "import")
+        from .reception import ensure_reception_open
+
+        ensure_reception_open(conn, cid, competence + "-01")
+        batch = status(conn, cid, key)
+        if batch["env"] != BETA:
+            raise DomainError("Documento de teste não pode ser escriturado.", 409)
+        for pos in sorted(set(positions)):
+            row = conn.execute(
+                "SELECT * FROM intake_files WHERE protocol=? AND position=?", (key, pos)
+            ).fetchone()
+            if (
+                not row
+                or row["state"] != "disponivel"
+                or row["competence"] != competence
+            ):
+                raise DomainError("Arquivo indisponível ou de outra competência.", 409)
+            if row["doc"]:
+                evidence = conn.execute(
+                    """SELECT r.role,f.hash FROM rtc_rows r JOIN rtc_files f ON f.id=r.file_id
+                    WHERE f.kind='xml' AND f.company_id=? AND f.env=? AND r.doc=?""",
+                    (cid, BETA, row["doc"]),
+                ).fetchall()
+                if (
+                    any(r["role"] == "cancelamento" for r in evidence)
+                    or len({r["hash"] for r in evidence}) > 1
+                ):
+                    raise DomainError(
+                        "Cancelamento ou versões divergentes exigem revisão.", 409
+                    )
+            if row["layout"].startswith("TXT/"):
+                import json
+
+                sig = row["layout"][4:]
+                fmt = conn.execute(
+                    "SELECT columns_json,delimiter FROM intake_layouts WHERE company_id=? AND signature=? AND version=?",
+                    (cid, sig, row["version"]),
+                ).fetchone()
+                layouts[row["sha"]] = {
+                    "columns": json.loads(fmt[0]),
+                    "delimiter": fmt[1],
+                }
+            unique[
+                row["sha"]
+                + (
+                    ".txt"
+                    if (row["layout"] == "EFD" or row["layout"].startswith("TXT/"))
+                    else ".xml"
+                )
+            ] = bytes(row["raw"])
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w") as archive:
+        for name, raw in sorted(unique.items()):
+            archive.writestr(zipfile.ZipInfo(name), raw)
+    return core.preview_import(
+        cid,
+        {
+            "filename": "recepcao-" + key + ".zip",
+            "period": competence,
+            "content_base64": b64encode(stream.getvalue()).decode("ascii"),
+        },
+        actor,
+        intake_options={"intake_protocol": key, "intake_layouts": layouts},
+    )

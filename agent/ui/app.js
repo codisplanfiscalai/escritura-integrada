@@ -23,3 +23,5 @@ el('settings').onsubmit=async event=>{
  try{await invoke('configure',{config});el('message').textContent='Pareamento confirmado.';el('token').value='';await refresh()}catch(e){el('message').textContent=String(e)}
 };
 refresh(true);setInterval(()=>refresh(),5000);
+
+el('update').onclick=async()=>{try{el('message').textContent=await invoke('install_update')}catch(e){el('message').textContent=String(e)}};

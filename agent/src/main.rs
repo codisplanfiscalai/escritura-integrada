@@ -10,6 +10,10 @@ use std::{env,thread,time::Duration};
 fn main()->Result<()>{
     let args:Vec<String>=env::args().collect();
     match args.get(1).map(String::as_str){
+        Some("--pair")=>{
+            let cfg=serde_json::from_reader(std::io::stdin().lock())?;
+            queue::configure(&mut queue::open()?,cfg)
+        }
         Some("--worker")=>{
             let db=queue::open()?;let http=queue::client()?;
             loop{if let Err(e)=queue::cycle(&db,&http){eprintln!("{e}")}thread::sleep(Duration::from_secs(10))}
@@ -20,8 +24,13 @@ fn main()->Result<()>{
         Some("--windows-service")=>windows::run(),
         Some("--service")=>update::supervise(),
         Some("--update") if args.len()==4=>update::stage(args[2].as_ref(),args[3].as_ref()),
+        #[cfg(feature="desktop")]
+        Some("--panel")=>desktop::run(),
         None=>{
-            #[cfg(feature="desktop")] return desktop::run();
+            #[cfg(feature="desktop")] {
+                if let Some(path)=update::updated_binary()?{std::process::Command::new(path).arg("--panel").spawn()?;return Ok(())}
+                return desktop::run()
+            }
             #[cfg(not(feature="desktop"))] anyhow::bail!("Use --service para iniciar a sincronização")
         }
         _=>anyhow::bail!("Argumentos inválidos")

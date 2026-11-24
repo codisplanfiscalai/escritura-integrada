@@ -1,0 +1,78 @@
+[
+  {
+    "scope": {
+      "environment": "synthetic",
+      "query": "debito",
+      "version": "1.3",
+      "ni": "12345678",
+      "niConsumidor": "98765432000190",
+      "schema_sha256": "42bf658516dda2133be334a13d07c158a10ce66ef9e3872e3053cf2b985f89a8",
+      "pa": "11/2026",
+      "origem": 0,
+      "documento": 55,
+      "chave": "35261112345678000195550010000000011000000011"
+    },
+    "field": "cbs.apurado",
+    "basis": "local_rule_results",
+    "snapshot_fingerprint": "synthetic-fingerprint",
+    "document_version": 3,
+    "emissao": "2026-11-01T12:00:00Z",
+    "official_update": "2026-11-21T12:00:00Z",
+    "expected_item_ids": [
+      "1",
+      "2"
+    ],
+    "items": [
+      {
+        "id": "1",
+        "apurado": "10.00",
+        "source": "synthetic/item/1",
+        "rule_version": "synthetic-rule-v1"
+      },
+      {
+        "id": "2",
+        "apurado": "20.00",
+        "source": "synthetic/item/2",
+        "rule_version": "synthetic-rule-v1"
+      }
+    ]
+  },
+  {
+    "scope": {
+      "environment": "synthetic",
+      "query": "credito",
+      "version": "1.3",
+      "ni": "12345678",
+      "niConsumidor": "98765432000190",
+      "schema_sha256": "cb13b7e690f87602f035c7c29a0ecbf8401de216144ec0370d49ab715614c482",
+      "pa": "11/2026",
+      "origem": 0,
+      "documento": 91,
+      "chave": "NFS-E-SYNTHETIC-2026-ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ"
+    },
+    "field": "cbs.apurado",
+    "basis": "local_rule_results",
+    "snapshot_fingerprint": "synthetic-fingerprint",
+    "document_version": 3,
+    "emissao": "2026-11-01T12:00:00Z",
+    "official_update": "2026-11-21T12:00:00Z",
+    "expected_item_ids": [
+      "1",
+      "2"
+    ],
+    "items": [
+      {
+        "id": "1",
+        "apurado": "10.00",
+        "source": "synthetic/item/1",
+        "rule_version": "synthetic-rule-v1"
+      },
+      {
+        "id": "2",
+        "apurado": "21.00",
+        "source": "synthetic/item/2",
+        "rule_version": "synthetic-rule-v1"
+      }
+    ]
+  }
+]
