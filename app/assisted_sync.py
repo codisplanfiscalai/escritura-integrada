@@ -121,12 +121,13 @@ def enqueue(conn, cid, env, kind, actor, db):
         raise DomainError(
             "Cota de quatro solicitações reservada nas últimas 24 horas.", 429
         )
-    cur = conn.execute(
+    from .sql_support import insert_id
+    rid = insert_id(conn,
         """INSERT INTO rtc_requests(company_id,base,env,kind,consumer,credential,created,state,next_try,detail,actor)
         VALUES(?,?,?,?,?,?,?,'fila',0,'',?)""",
         (cid, base, env, kind, p["consumer"], fingerprint, now(), actor),
     )
-    return {"id": cur.lastrowid}
+    return {"id": rid}
 
 
 def step(db):

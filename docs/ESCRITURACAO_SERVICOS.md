@@ -22,3 +22,37 @@ A referência funcional fornecida foi conferida no arquivo `nfse_rebuild_relay_2
 - [Documentação de homologação](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita)
 - [NT 2014.002 v1.40 de distribuição NF-e](https://www.nfe.fazenda.gov.br/portal/exibirArquivo.aspx?conteudo=uWO2d%2FgTuWg%3D)
 - [Orientações da Receita Federal sobre EFD-Contribuições](https://www.gov.br/receitafederal/pt-br/acesso-a-informacao/perguntas-frequentes/sped/efd-contribuicoes/efdc)
+
+- [FAQ nacional v1.4 de 18/11/2026, suspensão do PDF governamental e geração local do DANFSe](https://www.gov.br/nfse/pt-br/perguntas-frequentes/perguntas-frequentes-nfs-e-v1-4-20261118.pdf)
+
+## Operação
+
+1. Em Fiscal → Escrituração e documentos → Serviços, escolha empresa, estabelecimento, competência e Prestados ou Tomados. O recebimento do XML aparece antes da confirmação fiscal. O CPF/CNPJ na DPS e o estabelecimento determinam a operação. Intermediação exclusiva permanece em revisão.
+2. Em **Perfis por vigência**, publique o critério fiscal e, quando aplicável, vincule o modelo contábil da empresa e as contas analíticas das retenções. O perfil aplicado fica registrado na nota. O valor contábil, a base e o ISS retido podem compor um perfil enxuto. A nota preserva os demais campos e o XML integral.
+3. Use **Conferir** para examinar os valores, origens, versões, situação e eventos. Confirme individualmente, por seleção ou por competência. Consulte também os documentos a partir de DF-e e NFS-e Nacional. O acervo indica os resumos e eventos e mantém acesso ao XML. A representação em PDF é gerada localmente para conferência.
+4. Em **Integração Contábil → Serviços**, confira as partidas, as retenções e o líquido antes de confirmar. O modelo contábil precisa ser válido para o sentido da operação e a data. Confira os relatórios Prestados, Tomados, Retenções, Pendências e Fiscal × Contábil. O estorno decorrente de evento exige justificativa, permissão e período aberto. Uma correção em mês posterior aparece nesse mês.
+5. No cadastro da empresa, os parâmetros da recepção mostram o último NSU de cada serviço, ambiente e inscrição consultada. O ajuste manual exige confirmação e motivo. Um valor maior pode deixar uma faixa sem coleta. O acervo, o histórico da alteração e os XMLs já gravados são preservados.
+
+### Migração e conferência em PostgreSQL
+
+A aplicação aplica [a identidade do livro de serviços](../app/data/postgres/003_service_register.sql) e [o armazenamento da Apuração Assistida](../app/data/postgres/004_assisted_receipts.sql) em transação no início do servidor. O segundo ajuste cobre as tabelas do módulo que já estavam no desktop, além da reconciliação em backup e restauração do servidor. A implantação continua usando o compose e o ambiente do pacote da release com os volumes existentes. A imagem precisa conter esta alteração antes de ensaiar a atualização em homologação.
+
+Faça uma cópia nativa antes do ensaio e guarde separadamente a chave do cofre montada nessa instalação. Restaure a cópia em uma base isolada de PostgreSQL 17. Na cópia, compare a quantidade de documentos, origens, lançamentos e a leitura do A1 antes e depois. Uma falha de migração reverte a transação. Em caso de divergência, preserve o banco de origem e repita na cópia após verificar a versão e o histórico de migrações. Para restauração lógica da aplicação, o comando de restauração cria outro schema e invalida as sessões copiadas.
+
+Dentro da pasta que contém `compose.yaml` e `.env` do **ambiente de teste**, substitua os valores pelos IDs desse ambiente. O CNPJ abaixo é sintético.
+
+```bash
+docker compose exec -T app python -m app.service_reprocess \
+  --empresa 3 --estabelecimento 11222333000181 --competencia 2026-11 --usuario 1
+```
+
+A simulação lê o acervo e identifica o que seria criado (`created`), vinculado (`linked`), ignorado (`ignored`) ou encaminhado para revisão (`review`). Em caso de original ausente ou hash divergente, confira a cópia do original. Após revisar a simulação, repita o mesmo comando com `--aplicar` para persistir os vínculos na competência aberta. Repita a simulação para verificar a idempotência. A confirmação fiscal e o lançamento continuam nas telas próprias. O script usa o banco configurado e a permissão do operador informado. Não existe etapa de instalação do script.
+
+### Evidências sintéticas e reprodução
+
+- [Prestados](evidence/servicos/prestados.png) · [Tomados](evidence/servicos/tomados.png) · [Conferência do XML](evidence/servicos/conferencia-xml.png) · [Fiscal × contábil](evidence/servicos/fiscal-contabil.png)
+- [Casos de aceite no PostgreSQL](../tests/test_service_register_postgres.py) · [Captura pelo navegador com a API autenticada](../scripts/browser_service_register.py)
+- Banco exigido pelos testes: PostgreSQL 17 descartável, com permissão para criar e remover schemas de teste. Cada caso cria um schema isolado. Em GitHub Actions essa suíte integra o job **PostgreSQL real · backend operacional e migração**.
+- Com as dependências de teste e PostgreSQL instaladas e `ESCRITURA_POSTGRES_TEST_DSN` apontando para a base descartável, execute `PYTHONPATH=.:tests python -m unittest -v test_service_register_postgres`. Para refazer as telas, compile o frontend, instale Playwright com Chromium e execute `PYTHONPATH=.:tests python scripts/browser_service_register.py`. O caminho de um Chromium já instalado pode ser informado em `ESCRITURA_TEST_BROWSER`.
+
+O PostgreSQL, o código da aplicação, sua API e o navegador são reais nesses ensaios. Os CNPJs, notas, eventos e o A1 são sintéticos. Os recibos e falhas de rede foram simulados. A verificação oficial feita nesta entrega foi documental. A autenticação com A1 habilitado, a delegação do contribuinte, o comportamento remoto por ambiente e a conferência de exemplares autorizados dependem de homologação assistida. Os relatórios CSV, XLSX e PDF são gerenciais. A escrituração de NFS-e fica disponível para integrações específicas com regras aplicáveis, inclusive a Apuração Assistida. O módulo não habilita arquivo oficial de obrigação sem leiaute validado para a competência.

@@ -822,6 +822,9 @@ class Core:
         with self.db.transaction() as conn:
             doc = select_one(conn, "documents", cid, item_id)
             check_version(doc, payload)
+            if doc['model']=='NFSE':
+                from .fiscal_sales_accounting import ensure_sales_open
+                ensure_sales_open(conn,cid,doc['period'],'fiscal')
             ensure_open(conn, cid, doc["period"], "fiscal")
             from .tax_ledger import ensure_unfinalized
             ensure_unfinalized(conn, cid, doc["period"])
@@ -1300,6 +1303,7 @@ class Core:
             "_service_sources": lambda name, data: sources.append((name,data))})
         if not isinstance(parsed, dict):
             raise DomainError("O leitor não retornou uma prévia válida.", 422, "parser_invalid_result")
+        if sources: parsed['service_origin']=service_origin
         for key in ("documents", "transactions", "issues", "sources"):
             if not isinstance(parsed.get(key, []), list):
                 raise DomainError("Formato de prévia inválido.", 422, "parser_invalid_result")
@@ -1440,7 +1444,7 @@ class Core:
                     for title in self._create_import_payables(conn, cid, doc, source_doc, actor):
                         result['titles_duplicate' if title.get('duplicate') else 'titles_created'] += 1
                         result['title_ids'].append(title['id'])
-                if generated_options['enabled']:
+                if generated_options['enabled'] and doc['model']!='NFSE':
                     for title in self._create_generated_payables(conn, cid, doc, source_doc, generated_options, actor):
                         result['titles_duplicate' if title.get('duplicate') else 'titles_created'] += 1
                         result['title_ids'].append(title['id'])

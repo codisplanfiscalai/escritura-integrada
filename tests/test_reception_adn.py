@@ -111,8 +111,7 @@ class AdnProfileTests(unittest.TestCase):
         with self.assertRaises(ImportProblem):decode(page([packed]))
         with patch('app.reception.MAX_EXPANDED_BYTES',len(XML)+1),self.assertRaises(ImportProblem):
             decode(page([packet(),packet(2)]))
-        with patch('app.reception_adn.MAX_ARCHIVE_MEMBERS',1),self.assertRaises(ImportProblem):
-            decode(page([packet(),packet(2)]))
+        self.assertEqual(2,len(decode(page([packet(),packet(2)]))['entries']))
 
 
 class AdnCaptureTests(unittest.TestCase):

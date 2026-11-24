@@ -2,6 +2,7 @@
 import {ref,computed,watch,onUnmounted} from 'vue';
 import {state,api,scope,can,navigate} from '../lib/workspace';
 const props=defineProps({provider:String,environment:String,target:String,filters:Object,selected:{type:Array,default:()=>[]}});
+const prepared=ref(null);
 const day=ref(''),busy=ref(false),error=ref(''),profile=ref(null),profileError=ref(''),baseline=ref('');let generation=0,pendingOwner=null;
 const dirty=computed(()=>!!profile.value&&JSON.stringify(profile.value)!==baseline.value);
 function release(){if(state.editor?.owner===pendingOwner)state.editor=null;pendingOwner=null;}
@@ -21,8 +22,11 @@ async function prepare(all=false,rows=props.selected){if(!allowed.value||busy.va
   const result=await api(scope('/reception/'+props.provider+'/bookkeeping-preview'),{method:'POST',body});
   if(c!==identity()||g!==generation)return;
   if(state.editor?.owner===owner)state.editor=null;
-  state.receptionImport={companyId:cid,uid:state.session.user.id,year:state.period.slice(0,4),period:state.period,importId:result.import_id};await navigate('imports');
+  prepared.value={...result,imports:result.imports||[{import_id:result.import_id,documents:result.documents}],pending:result.pending||[],context:c};
+  if(prepared.value.imports.length===1&&!prepared.value.pending.length)await openBatch(result.import_id);
  }catch(e){if(c===identity())error.value=e.message;}finally{if(state.editor?.owner===owner)state.editor=null;if(g===generation)busy.value=false;}}
+async function openBatch(id){if(prepared.value?.context!==identity())return;state.receptionImport={companyId:state.companyId,uid:state.session.user.id,year:state.period.slice(0,4),period:state.period,importId:id};await navigate('imports');}
+watch(identity,()=>{prepared.value=null;});
 defineExpose({prepare});
 </script>
 <template><section class="panel reception-book" aria-label="Escrituração em lote">
@@ -39,5 +43,6 @@ defineExpose({prepare});
 <button v-if="provider==='nfse_adn'" type="button" class="button" :disabled="busy" @click="reloadProfile">Recarregar perfil de serviços</button>
 <a v-if="provider==='nfse_adn'&&can('fiscal.reports','export')" class="button" :href="'/api'+scope('/service-bookkeeping-profile/report?period='+state.period)">Relatório de serviços escriturados · CSV</a>
 <div class="actions"><button class="button" :disabled="busy||dirty||!allowed||!selected.length" @click="prepare(false)">Escriturar selecionados ({{selected.length}})</button><button class="button primary" :disabled="busy||dirty||!allowed" @click="prepare(true)">Conferir todos os resultados filtrados</button></div>
+<div v-if="prepared"><button v-for="batch in prepared.imports" :key="batch.import_id" class="button" @click="openBatch(batch.import_id)">Conferir lote #{{batch.import_id}} · {{batch.documents}} XML(s)</button><p v-for="item in prepared.pending" :key="item.receipt_key+item.nsu">NSU {{item.nsu}} · {{item.reason}}</p></div>
 <p v-if="!allowed">Necessárias permissões de importar e exportar XMLs e escriturar documentos fiscais.</p><p v-if="busy" role="status">Preparando lote local…</p><p v-if="error" role="alert" class="message error">{{error}}</p></section></template>
 <style scoped>.reception-book{padding:20px;margin-top:18px}.reception-book p{margin:12px 0}.reception-book label{display:flex;gap:8px;margin:10px 0}.reception-book input[type=checkbox]{width:auto}.reception-book input[type=date]{max-width:200px}.reception-book .actions{display:flex;flex-wrap:wrap;gap:8px}.reception-book fieldset{border:1px solid var(--line);padding:16px}.reception-book .button{max-width:100%;white-space:normal;overflow-wrap:anywhere}</style>

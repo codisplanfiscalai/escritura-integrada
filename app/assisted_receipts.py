@@ -10,10 +10,12 @@ from .reception_service import RUN_SCOPE
 
 def backfill(db):
     with db.transaction() as conn:
+        from .sql_support import dialect
+        state=dialect(conn,"json_extract(o.result_json,'$.state')","o.result_json::jsonb ->> 'state'")
         row = conn.execute(
-            """SELECT o.company_id,o.key,o.result_json FROM operations o
+            f"""SELECT o.company_id,o.key,o.result_json FROM operations o
           LEFT JOIN rtc_receipts r ON r.company_id=o.company_id AND r.receipt=o.key
-          WHERE o.scope=? AND r.receipt IS NULL AND json_extract(o.result_json,'$.state')='received'
+          WHERE o.scope=? AND r.receipt IS NULL AND {state}='received'
           ORDER BY o.created_at,o.key LIMIT 1""",
             (RUN_SCOPE,),
         ).fetchone()

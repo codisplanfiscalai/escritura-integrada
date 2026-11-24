@@ -62,6 +62,12 @@ function canEditDocument(d){return d.document_state!=='cancelled'&&writable('fis
 const locked=computed(()=>original.value?!canEditDocument(original.value):!writable('fiscal.documents','create'));
 function open(d=null){original.value=d;context.value={id:state.companyId,name:company.value?.trade_name||company.value?.name,code:company.value?.code,period:state.period};form.value=d?{...d,edit_reason:'',total:inputMoney(d.total_cents),taxes:{...(d.taxes||{})},items:JSON.parse(JSON.stringify(d.items||[]))}:{direction:'incoming',model:'55',number:'',series:'1',issue_date:periodDate(state.period),receipt_date:'',posting_date:periodDate(state.period),partner_name:'',partner_tax_id:'',key:'',cfop:'',total:'',taxes:{},items:[],idempotency_key:uid()};baseline=JSON.stringify(form.value);tab.value='document';error.value='';show.value=true;state.editor={name:'Documento fiscal',companyId:state.companyId};}
 async function close(){if(busy.value)return;if(!locked.value&&baseline!==JSON.stringify(form.value)&&!await ask({title:'Descartar edição?',message:'As alterações no documento ainda não foram salvas.',confirmLabel:'Descartar',danger:true}))return;show.value=false;book.value=false;state.editor=null;}
+watch(()=>[state.serviceDocument?.id,data.value.documents],()=>{
+ const link=state.serviceDocument;
+ if(!link||link.companyId!==state.companyId)return;
+ const doc=data.value.documents.find(r=>r.id===link.id&&r.model!=='NFSE');
+ if(doc){state.serviceDocument=null;monthFilter.value=doc.period.slice(5);open(doc);}
+},{immediate:true});
 function submitNext(){const form=document.getElementById('document-form');if(form?.reportValidity()){saveNext.value=true;form.requestSubmit()}}
 function chooseCancellation(enabled){if(original.value)return;if(enabled){form.value.book_cancellation={source:'',responsible:'',reason:''};form.value.total='0.00';form.value.items=[];form.value.taxes={};}else delete form.value.book_cancellation;}
 const editableDocumentFields=['direction','model','number','series','issue_date','receipt_date','posting_date','partner_name','partner_tax_id','key','cfop','participant_id','establishment_id'];

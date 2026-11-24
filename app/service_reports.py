@@ -37,7 +37,7 @@ def report(core,cid,uid,kind,params):
                 service=r['service']; declared=service.get('declared',{}); fiscal=r.get('fiscal_values',{})
                 gross=fiscal.get('accounting')
                 def cents(value): return None if value is None else sign*money(value)
-                row={'document':r['number'],'document_id':r['document_id'],'date':adj['date'] if sign<0 else r['issue_date'],
+                row={'ref':r['ref'],'document':r['number'],'document_id':r['document_id'],'date':adj['date'] if sign<0 else r.get('issue_date'),
                      'partner_name':r['partner'],'estabelecimento':r['target'],'municipio':service.get('municipality'),
                      'movimento':'Correção' if sign<0 else 'Escrituração','situacao':r['situation'],
                      'total_cents':cents(gross),'base_cents':cents(fiscal.get('base'))}

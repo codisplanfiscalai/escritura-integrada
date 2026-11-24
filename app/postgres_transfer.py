@@ -14,7 +14,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from psycopg import sql
 from .postgres_backend import PostgresDatabase, PostgresSettings
-from .postgres_operational import MODEL, migrations, reset_sequences
+from .postgres_operational import ASSISTED_TABLES, MODEL, migrations, reset_sequences, tables_at
 from .migration_checkpoint import copy_consistent, readonly, encode_cell, decode_cell, canonical
 
 FORMAT='escritura-postgresql-operational-1'
@@ -77,6 +77,8 @@ def migrate_sqlite(settings, source):
             if src.execute('PRAGMA integrity_check').fetchone()[0]!='ok' or src.execute('PRAGMA foreign_key_check').fetchone():
                 raise ValueError('Origem inconsistente; importação recusada.')
             known={(o['type'],o['name']) for o in MODEL['objects']}
+            known.update(('table',name) for name in ASSISTED_TABLES)
+            known.update({('index','rtc_quota'),('index','rtc_period')})
             objects={(r['type'],r['name']) for r in src.execute("SELECT type,name FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'")}
             if objects-known:
                 raise ValueError('Objetos SQLite adicionais exigem revisão explícita; não serão descartados.')
@@ -132,7 +134,7 @@ def capture(database,output,cancelled=lambda:False):
                 with output.open('xb') as file:
                     output.chmod(0o600)
                     with ZipFile(file,'w',ZIP_DEFLATED) as archive:
-                        for table,model in MODEL['tables'].items():
+                        for table,model in tables_at(migrations()[-1].version).items():
                             with archive.open(table+'.jsonl','w') as dst:
                                 def rows():
                                     for row in pg_rows(conn,table):
@@ -154,21 +156,25 @@ def capture(database,output,cancelled=lambda:False):
 def restore_new(database,archive_path, *, verify_only=False):
     schema='restore_'+uuid.uuid4().hex
     with ZipFile(archive_path) as archive:
-        expected_names={t+'.jsonl' for t in MODEL['tables']}|{'manifest.json'}
         infos=archive.infolist()
-        if {i.filename for i in infos}!=expected_names or len(infos)!=len(expected_names) or sum(i.file_size for i in infos)>MAX_BYTES:
+        names={i.filename for i in infos}
+        if 'manifest.json' not in names or len(infos)!=len(names) or sum(i.file_size for i in infos)>MAX_BYTES:
             raise ValueError('Conteúdo/tamanho de backup inválido.')
         manifest=json.loads(archive.read('manifest.json'))
         history=manifest.get('migration_checksums',[])
-        if not isinstance(history,list) or not history or manifest.get('format')!=FORMAT or history!=[m.checksum for m in migrations()[:len(history)]] or set(manifest.get('tables',{}))!=set(MODEL['tables']):
+        if not isinstance(history,list) or not history or manifest.get('format')!=FORMAT or history!=[m.checksum for m in migrations()[:len(history)]]:
             raise ValueError('Backup/schema incompatível.')
+        version=migrations()[len(history)-1].version
+        tables=tables_at(version)
+        if names!={t+'.jsonl' for t in tables}|{'manifest.json'} or set(manifest.get('tables',{}))!=set(tables):
+            raise ValueError('Conjunto de tabelas do backup incompatível.')
         # CREATE SCHEMA and all contents commit atomically. Random destination is
         # never accepted from an HTTP payload; a collision fails without overwrite.
         with PostgresDatabase(database.settings).transaction() as conn:
             conn.execute(sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(schema)))
             conn.execute(sql.SQL('SET LOCAL search_path TO {}, pg_catalog').format(sql.Identifier(schema)))
             native_schema(conn,len(history));conn.execute('SET CONSTRAINTS ALL DEFERRED');suppress_events(conn,False)
-            for table in MODEL['tables']:
+            for table in tables:
                 def rows():
                     with archive.open(table+'.jsonl') as stream:
                         for line in stream:
@@ -177,7 +183,7 @@ def restore_new(database,archive_path, *, verify_only=False):
                             yield values
                 insert_rows(conn,table,rows())
                 if data_digest(pg_rows(conn,table))!=manifest['tables'][table]:raise ValueError('Restauração divergente: '+table)
-            reset_sequences(conn,manifest['sequences']);conn.execute('SET CONSTRAINTS ALL IMMEDIATE');suppress_events(conn,True)
+            reset_sequences(conn,manifest['sequences'],version);conn.execute('SET CONSTRAINTS ALL IMMEDIATE');suppress_events(conn,True)
             imported=manifest.get('sqlite_import',[])
             if imported:
                 if len(imported)!=1 or not isinstance(imported[0].get('source_sha256'),str) or len(imported[0]['source_sha256'])!=64:

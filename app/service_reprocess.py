@@ -39,7 +39,7 @@ def candidates(conn,cid):
                 root=_xml_tree(content)
                 if root.tag not in ('{'+NS+'}NFSe','{'+NS+'}evento'): continue
                 sha=digest(content);name=sources.get(sha,name)
-                yield dict(channel=opts.get('_service_channel','xml'),reference=str(row['id'])+':'+name,name=name,
+                yield dict(channel=parsed.get('service_origin') or 'xml',reference=str(row['id'])+':'+name,name=name,
                            filing=row['period'],raw=content,sha=sha,context=dict(selected=opts.get('service_establishment')))
         except (ValueError,DomainError) as error:
             yield dict(channel='xml',reference=str(row['id']),filing=row['period'],error='Arquivo pendente de conferência: '+str(error))

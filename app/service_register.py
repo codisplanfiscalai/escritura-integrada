@@ -99,6 +99,15 @@ def capture_source(db,conn,cid,raw,name,competence,actor,channel,reference,*,fil
     data=describe(conn,cid,raw,name,competence,**context)
     if file_id is None:
         file_id=store_file(db,conn,cid,int(competence[:4]),'originals',name.split('!/')[-1],raw,actor)
+    if data['kind']=='note' and not data['problem'] and data['environment'] in ('1','2'):
+        from .assisted_store import BETA,PILOT,xml_file
+        from .sql_support import has_table
+        if has_table(conn,'rtc_files'):
+            try:
+                xml_file(conn,cid,BETA if data['environment']=='1' else PILOT,raw,actor,
+                         'recepção' if channel=='adn' else 'arquivo',establishment=data['target'])
+            except (ValueError,DomainError):
+                data['assisted_pending']='Revise identificação, ambiente e totais de IBS/CBS no XML antes de vincular à Apuração Assistida.'
     record(conn,cid,SOURCE,key,dict(data,channel=channel,reference=reference,sha256=sha,file_id=file_id))
     return 'review' if data['problem'] else 'linked'
 
@@ -165,7 +174,7 @@ def collect(core,conn,cid):
                  received_period=s.get('period'),issue_date=s.get('issue_date',doc.get('issue_date')),
                  declared_competence=s.get('declared_competence',doc.get('declared_competence')),
                  partner=s.get('partner',doc.get('partner_name','')),issuer=s.get('issuer',doc.get('issuer',{})),
-                 recipient=s.get('recipient',doc.get('recipient',{})),service=service,source=s.get('source_id'),
+                 recipient=s.get('recipient',doc.get('recipient',{})),service=service,source=s.get('source_id'),assisted_pending=s.get('assisted_pending'),
                  sources=[{k:x[k] for k in ('channel','reference','source_id','file_id','sha256')} for x in sources],
                  versions=versions,events=[{k:e.get(k) for k in ('source_id','event_kind','event_code','event_sequence','replacement','file_id','event_date')} for e in related],
                  situation=situation,problem=issue,document_id=doc.get('id'),version=doc.get('version'),
@@ -197,6 +206,9 @@ def choose_version(core,cid,uid,actor,payload):
             raise DomainError('A versão precisa pertencer a uma nota ainda sem escrituração.')
         data={'sha256':payload['sha256'],'reason':text(payload.get('reason'),'Justificativa',True,1000),'actor':actor}
         key=digest([row['ref'],row['versions']])
+        previous=records(conn,cid,DECISION).get(key)
+        if previous and previous['sha256']!=data['sha256']:
+            raise DomainError('Há uma escolha registrada para estas versões. Confira o histórico.',409,'service_version_decided')
         record(conn,cid,DECISION,key,data)
         audit(conn,cid,actor,'select-version',DECISION,key,data)
         return data

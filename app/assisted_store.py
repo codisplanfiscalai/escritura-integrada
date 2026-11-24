@@ -62,8 +62,8 @@ def cents(value):
 def record(conn, cid, env, kind, raw, origin, actor, ticket, rows):
     sha = digest(raw)
     conn.execute(
-        """INSERT OR IGNORE INTO rtc_files(company_id,env,kind,hash,origin,acquired,raw,ticket,actor)
-                    VALUES(?,?,?,?,?,?,?,?,?)""",
+        """INSERT INTO rtc_files(company_id,env,kind,hash,origin,acquired,raw,ticket,actor)
+                    VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING""",
         (cid, env, kind, sha, origin, now(), raw, ticket, actor),
     )
     fid = conn.execute(
@@ -71,7 +71,7 @@ def record(conn, cid, env, kind, raw, origin, actor, ticket, rows):
         (cid, env, kind, sha, origin),
     ).fetchone()[0]
     conn.executemany(
-        "INSERT OR IGNORE INTO rtc_rows VALUES(?,?,?,?,?,?,?,?)",
+        "INSERT INTO rtc_rows VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
         (
             (fid, pa, key, role, identity, changed, digest(values), pack(values))
             for pa, key, role, identity, changed, values in rows
@@ -236,7 +236,7 @@ def ibs_file(conn, cid, env, raw, actor, origin="arquivo"):
         ) from None
 
 
-def xml_file(conn, cid, env, raw, actor, origin, receipt=""):
+def xml_file(conn, cid, env, raw, actor, origin, receipt="", *, establishment=None):
     """Totais documentais do grupo regular. A recepção do arquivo não confere crédito."""
     root = _xml_tree(raw)
     ns, _, tag = root.tag.rpartition("}")
@@ -300,12 +300,16 @@ def xml_file(conn, cid, env, raw, actor, origin, receipt=""):
     elif tag == "NFSe" and ns == "{http://www.sped.fazenda.gov.br/nfse}":
         from .reception_metadata import classify
 
+        if establishment:
+            from .service_register import establishments
+            if establishment not in establishments(conn,cid): raise ValueError()
+            target=establishment
         meta = classify(raw, "nfse_adn", target)
         node = root.find(ns + "infNFSe")
         key = node.get("Id", "").removeprefix("NFS") if node is not None else ""
         if (
-            not key
-            or not meta["company_roles"]
+            not re.fullmatch("[0-9A-Z]{50}",key)
+            or len({"issuer","recipient"} & set(meta["company_roles"]))!=1
             or field(root, "infNFSe/DPS/infDPS/tpAmb") != expected
         ):
             raise ValueError()

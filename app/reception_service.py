@@ -26,7 +26,7 @@ from .reception_transport import MtlsTransport
 STATE_SCOPE = 'fiscal-reception-state-v1'
 RUN_SCOPE = 'fiscal-reception-run-v1'
 LEASE_SECONDS = 600
-# End-of-stream only, matching the national module's conservative policy.
+# Manual da API do ADN, distribuição: uma hora após a indicação de fim da sequência.
 # Positive pages continue immediately unless the server supplies Retry-After.
 ADN_EMPTY_COOLDOWN_SECONDS = 3600
 UF_CODES = dict(zip(['RO','AC','AM','RR','PA','AP','TO','MA','PI','CE','RN','PB','PE','AL','SE','BA','MG','ES','RJ','SP','PR','SC','RS','MS','MT','GO','DF'],

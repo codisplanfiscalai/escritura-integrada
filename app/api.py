@@ -478,7 +478,9 @@ def create_app(data_dir=None, demo=False):
     @application.post("/api/companies/{cid}/imports/preview")
     def preview_import(cid: int, request: Request, payload: dict[str, Any] = Body(...)):
         check_period(request, payload.get("period"))
-        return core.preview_import(cid, payload, actor(request))
+        origin=payload.get("origin","api")
+        if origin not in ("api","xml"): raise DomainError("Origem da importação inválida.")
+        return core.preview_import(cid, payload, actor(request), service_origin=origin)
 
     @application.get("/api/companies/{cid}/imports/{item_id}")
     def import_detail(cid: int, item_id: int):

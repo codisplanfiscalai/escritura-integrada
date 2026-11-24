@@ -21,6 +21,14 @@ def register(app,core,actor,check_period):
         check_period(request,payload.get('period'))
         return service_workflow.apply_books(core,cid,uid(request),actor(request),payload)
 
+    @app.get(base+'/record/{did}')
+    def registered(cid:int,did:int,request:Request):
+        with core.db.read(snapshot=True) as conn:
+            require(conn,uid(request),cid,'fiscal.documents','read')
+            row=next((r for r in service_register.collect(core,conn,cid) if r['document_id']==did),None)
+            if row is None: raise DomainError('Registro de serviços não encontrado.',404,'not_found')
+            return row
+
     @app.get(base+'/profiles')
     def profiles(cid:int,request:Request):
         with core.db.read() as conn:

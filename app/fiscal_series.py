@@ -45,7 +45,7 @@ def find_document(conn,cid,document,exclude_id=None):
         party = 'issuer' if document['direction'] == 'outgoing' else 'recipient'
         found = [r for r in conn.execute("SELECT * FROM documents WHERE company_id=? AND model='NFSE' AND key=? AND direction=? AND id<>?",
                  (cid, document['key'], document['direction'], exclude_id or 0))
-                 if all(json.loads(r['extra_json']).get(k) == document.get(k) for k in ('environment',))
+                 if json.loads(r['extra_json']).get('environment') == document['environment']
                  and json.loads(r['extra_json']).get(party, {}).get('tax_id') == document.get(party, {}).get('tax_id')]
     elif document.get('key'):
         found=conn.execute('SELECT * FROM documents WHERE company_id=? AND business_key=? AND id<>?',(cid,'key:'+document['key'],exclude_id or 0)).fetchall()
