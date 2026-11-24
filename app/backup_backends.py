@@ -155,6 +155,22 @@ class PostgresOperationalBackend:
         with crypto.authenticated_payload(path,checksum,work_dir=work,secret=secret,cancelled=cancelled) as plain:
             record(restore_new(self.db,plain,verify_only=True))
 
+    def restore_sqlite(self,path,target,checksum,key_loader,work,*,legacy=False):
+        from .postgres_transfer import migrate_sqlite
+        platform.private_directory(target)
+        receipt = target / 'postgres-restore.json'
+        receipt.write_text(json.dumps({'status':'preparing','activated':False}))
+        receipt.chmod(0o600)
+        folder = work / 'sqlite'
+        if legacy:
+            archive.restore(path,folder,checksum)
+        else:
+            crypto.restore(path,folder,checksum,key_loader=key_loader,work_dir=work)
+        migrated = migrate_sqlite(self.db.settings, folder / 'escritura.sqlite3', isolated=True)
+        result = {'backend':'postgresql','schema':migrated['schema'],'status':'restored','activated':False}
+        receipt.write_text(json.dumps(result))
+        return result
+
     def restore(self,path,target,checksum,key_loader,work,*,legacy=False):
         from .postgres_transfer import restore_new
         if legacy:raise DomainError('ZIP SQLite não é um backup PostgreSQL.',422,'backup_backend')

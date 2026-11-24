@@ -105,8 +105,6 @@ def smoke(manifest):
         app_flags=pg_flags+['--env','POSTGRES_HOST','--env','ESCRITURA_DATABASE_BACKEND']
         run(['docker','run','-d','--pull','never','--name',pg_name,'--network',network,*pg_flags,images['postgres']['reference']],env=pg_env)
         wait_healthy(pg_name);assert_no_public_ports(pg_name)
-        run(['docker','run','--rm','--pull','never','--network',network,'--mount','type=volume,src='+volume+',dst=/data',
-             *app_flags,images['app']['reference'],'python','-m','app.postgres_transfer','initialize'],env=pg_env)
         name = prefix + "-app"
         names.append(name)
         run(["docker", "run", "--detach", "--pull", "never", "--name", name, "--read-only", "--cap-drop", "ALL",

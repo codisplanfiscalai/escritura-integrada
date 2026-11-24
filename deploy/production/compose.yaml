@@ -16,6 +16,7 @@
         "FORWARDED_ALLOW_IPS": "${FORWARDED_ALLOW_IPS:-127.0.0.1}",
         "ESCRITURA_RECEPTION_VAULT_DIR": "/run/escritura/reception-vault",
         "ESCRITURA_DATABASE_BACKEND": "postgresql",
+        "ESCRITURA_MIGRATION_SOURCE": "${ESCRITURA_MIGRATION_SOURCE:-}",
         "ESCRITURA_DATABASE_SCHEMA": "${ESCRITURA_DATABASE_SCHEMA:-public}",
         "POSTGRES_HOST": "postgres",
         "POSTGRES_DB": "${POSTGRES_DB:-escritura}",

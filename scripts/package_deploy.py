@@ -21,7 +21,7 @@ def deployment_env(manifest, environment):
             "# Develop segue :develop online; para fixar release, use tags de images.json nas variáveis *_IMAGE.",
             "COMPOSE_PROJECT_NAME=escritura-" + environment,
             "# Mantenha o bind existente. Instalação nova: vazio usa volume persistente.",
-            "ESCRITURA_APP_DATA_BIND=", "ESCRITURA_POSTGRES_DATA_BIND=", "ESCRITURA_DATABASE_SCHEMA=public",
+            "ESCRITURA_APP_DATA_BIND=", "ESCRITURA_POSTGRES_DATA_BIND=", "ESCRITURA_DATABASE_SCHEMA=public", "ESCRITURA_MIGRATION_SOURCE=",
             "ESCRITURA_BIND=127.0.0.1", "ESCRITURA_PORT=" + port,
             "ESCRITURA_IMAGE=" + app_reference, "ESCRITURA_COOKIE_SECURE=0", "",
             "# PostgreSQL operacional obrigatório; demais serviços opcionais."]

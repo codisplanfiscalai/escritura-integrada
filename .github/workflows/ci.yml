@@ -62,6 +62,7 @@ jobs:
           python tests/test_postgres_backend.py
           python tests/test_postgres_migration_stage.py
           python tests/test_postgres_operational.py
+          python tests/test_dockge_bootstrap.py
       - name: Provar bloqueio de retorno SQLite e recuperação nativa acima de 512 MiB
         env:
           PYTHONPATH: .

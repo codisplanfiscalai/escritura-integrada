@@ -17,6 +17,6 @@ export function createBackups(m,api,key=()=>uid().replaceAll('-','')) {
    if(alive()){m.job=result;m.intent=null;}
   });},
   cancel(id){return perform(async alive=>{const result=await api(`/backups/${id}/cancel`,{method:'POST',body:{}});if(alive())m.status=result;});},
-  restore(id){return perform(async alive=>{const result=await api(`/backups/${id}/restore`,{method:'POST',body:{}});if(alive())m.restored=result.directory;});}
+  restore(id){return perform(async alive=>{const result=await api(`/backups/${id}/restore`,{method:'POST',body:{}});if(alive())m.restored=result.schema ? `Schema PostgreSQL ${result.schema} · recibo em ${result.directory}` : result.directory;});}
  };
 }
