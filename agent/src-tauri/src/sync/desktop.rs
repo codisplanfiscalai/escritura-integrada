@@ -214,8 +214,8 @@ pub(crate) fn hide(app: &tauri::AppHandle) {
     }
 }
 pub fn run(resolve_update: bool) -> anyhow::Result<()> {
-    let Some(_lock) = instance::acquire("panel")? else {
-        return instance::signal("restore.request");
+    let Some(_lock) = instance::acquire_panel_or_restore()? else {
+        return Ok(());
     };
     // Decide a versão sob a mesma trava, antes de qualquer acesso concorrente ao SQLite.
     if resolve_update {
