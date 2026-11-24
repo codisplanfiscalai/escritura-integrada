@@ -11,7 +11,7 @@
 .sync-controls,
 .sync-pagination,
 .sync-steps,
-.folder-list li {
+.sync-module .folder-list li {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -21,7 +21,7 @@
   align-items: end;
   padding: 14px;
 }
-.folder-picker .sync-controls {
+.sync-module .folder-picker .sync-controls {
   padding: 0;
 }
 .sync-controls label,
@@ -35,14 +35,14 @@
   min-width: 170px;
 }
 .sync-form,
-.folder-picker {
+.sync-module .folder-picker {
   display: grid;
   gap: 16px;
 }
 .sync-form {
   max-width: 860px;
 }
-.folder-picker > button {
+.sync-module .folder-picker > button {
   justify-self: start;
 }
 .sync-pair-fields {
@@ -73,7 +73,7 @@
   margin: 12px 0 20px;
 }
 .sync-kv dt {
-  color: var(--text-muted, #667386);
+  color: var(--text-muted);
 }
 .sync-kv dd {
   margin: 0;
@@ -82,48 +82,12 @@
 .sync-notice,
 .sync-feedback {
   padding: 12px 16px;
-  background: var(--surface-soft, #eef4f8);
-  border: 1px solid var(--border, #d5dce5);
+  background: var(--surface-muted-bg);
+  border: 1px solid var(--border-color);
   border-radius: 8px;
 }
 .sync-feedback.error {
   border-color: #b64448;
-}
-.sync-primary-link {
-  display: inline-flex;
-  align-items: center;
-  padding: 9px 14px;
-  background: var(--primary, #285e90);
-  color: white !important;
-  border-radius: 7px;
-  text-decoration: none;
-  font-weight: 600;
-}
-.sync-chart {
-  display: flex;
-  align-items: end;
-  justify-content: space-around;
-  gap: 8px;
-  min-height: 100px;
-  padding: 8px 4px;
-}
-.sync-chart > div {
-  display: grid;
-  justify-items: center;
-  gap: 6px;
-  flex: 1;
-}
-.sync-bar-track {
-  height: 65px;
-  display: flex;
-  width: 22px;
-  align-items: end;
-  border-bottom: 1px solid var(--border, #ccd7df);
-}
-.sync-bar-track span {
-  width: 100%;
-  background: var(--primary, #34779e);
-  border-radius: 4px 4px 0 0;
 }
 .sync-steps {
   padding: 0;
@@ -133,24 +97,24 @@
 }
 .sync-steps li {
   padding: 5px 0;
-  border-bottom: 2px solid var(--border, #d7dce2);
+  border-bottom: 2px solid var(--border-color);
 }
 .sync-steps .current {
-  color: var(--primary, #285e90);
+  color: var(--sidebar-active-text);
   font-weight: 700;
   border-color: currentColor;
 }
-.folder-list {
+.sync-module .folder-list {
   padding: 0;
   margin: 0;
   list-style: none;
 }
-.folder-list li {
+.sync-module .folder-list li {
   padding: 8px 0;
-  border-bottom: 1px solid var(--border, #d7dce2);
+  border-bottom: 1px solid var(--border-color);
   justify-content: space-between;
 }
-.folder-list li span {
+.sync-module .folder-list li span {
   overflow-wrap: anywhere;
 }
 .sync-pagination {
@@ -158,16 +122,6 @@
 }
 .sync-pagination span {
   margin-right: auto;
-}
-.recent-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--border, #d7dce2);
-}
-.recent-row strong {
-  overflow-wrap: anywhere;
 }
 .sync-table-wrap {
   overflow: auto;
@@ -179,7 +133,7 @@
 .sync-table th,
 .sync-table td {
   text-align: left;
-  border-bottom: 1px solid var(--border, #d7dce2);
+  border-bottom: 1px solid var(--border-color);
   padding: 8px;
 }
 @media (max-width: 1000px) {
@@ -206,5 +160,26 @@
   width: auto;
 }
 
-.sync-table{width:100%;border-collapse:collapse;margin:1rem 0}.sync-table th,.sync-table td{text-align:left;border-bottom:1px solid var(--border,#dce3ed);padding:.6rem .5rem}.sync-print-doc pre{max-height:26rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}.sync-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(16rem,1fr));gap:1rem}
-@media print{.sync-module button,.sync-module .sync-controls{display:none!important}.sync-print-doc pre{max-height:none;overflow:visible}}
+.sync-print-doc pre {
+  max-height: 26rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sync-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 1rem;
+}
+
+@media print {
+  .sync-module button,
+  .sync-module .sync-controls {
+    display: none;
+  }
+  .sync-print-doc pre {
+    max-height: none;
+    overflow: visible;
+  }
+}
