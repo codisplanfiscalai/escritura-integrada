@@ -9,7 +9,7 @@ export const contextMatches=c=>c.companyId===state.companyId&&c.year===state.per
 export function notify(message, type = 'success') { const id = uid(); state.toasts.push({ id, message, type }); state.toasts = state.toasts.slice(-3); setTimeout(() => { state.toasts = state.toasts.filter(t => t.id !== id); }, type === 'error' ? 9000 : 5000); }
 export async function api(path, options = {}) {
   if(options.context&&(!contextMatches(options.context)||state.contextBusy))throw new Error('O contexto mudou. Confira a empresa, o módulo e o exercício antes de continuar.');
-  const {context:requestContext,...fetchOptions}=options;
+  const {context:requestContext,responseType,...fetchOptions}=options;
   const headers = { ...options.headers };
   if(options.method && options.method!=='GET' && state.companyId){headers['X-Company-Id']=String(state.companyId);headers['X-Year']=state.period.slice(0,4);headers['X-Module']=state.module;}
   if (options.body && !(options.body instanceof FormData)) headers['Content-Type'] = 'application/json';
@@ -25,6 +25,7 @@ export async function api(path, options = {}) {
     throw error;
   }
   if (response.status === 204) return null;
+  if (responseType === 'blob') return response.blob();
   return response.json();
 }
 export const scope = (path, id = state.companyId) => `/companies/${id}${path}`;

@@ -261,7 +261,7 @@ Em bucket já provisionado, omita `--create-bucket`. O resultado informa a quant
 
 ## Gerenciador PostgreSQL
 
-Abra **Sistema → Bases de dados** com uma conta administradora do Escritura.
+Abra **Ferramentas → Bases de dados** com uma conta administradora do Escritura.
 Informe um login PostgreSQL próprio. O painel conecta ao servidor já configurado
 na instalação e usa as permissões desse login. A autenticação do PostgreSQL deve
 usar SCRAM. É possível consultar o catálogo e as bases com permissão CONNECT.
@@ -305,3 +305,25 @@ O painel administra as bases visíveis no servidor. O vínculo entre empresa e
 conexão operacional do ERP continua no banco central. **Backups remotos** gerencia
 a cópia do ambiente operacional. As ferramentas nativas de dump e restauração
 seguem disponíveis no terminal PostgreSQL.
+
+## Gerenciador MinIO
+
+Abra **Ferramentas → Buckets MinIO** com uma conta administradora do Escritura.
+Informe a chave de acesso e a chave secreta do operador. O painel usa o
+endpoint definido em `ESCRITURA_MINIO_ENDPOINT` e as permissões S3 das chaves
+informadas. As chaves ficam na memória da guia até desconectar ou sair do painel.
+
+Use o catálogo para criar buckets, navegar por prefixos, consultar detalhes,
+enviar arquivos de até 24 MiB por operação e baixar objetos. O envio preserva a
+chave existente em caso de conflito. A exclusão de bucket exige que o MinIO o
+reconheça como vazio, incluindo versões e marcadores de exclusão. O histórico
+registra as alterações administrativas.
+
+A aba **Versionamento** permite consultar, ativar ou suspender o versionamento
+de buckets auxiliares. A consulta por chave completa permite acessar versões
+anteriores e baixar uma versão específica. A remoção de um marcador de exclusão
+pode tornar a versão anterior novamente visível.
+
+O bucket definido em `ESCRITURA_MINIO_BUCKET` fica disponível para consulta e
+download no painel. O Escritura administra os objetos operacionais de acordo com
+os registros e referências do banco de dados.
