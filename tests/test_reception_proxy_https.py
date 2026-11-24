@@ -1,5 +1,6 @@
 """Incoming HTTP/HTTPS A1 enrollment and independent proxy trust; synthetic only."""
-import json,unittest,socket,threading,time
+import json,os,unittest,socket,threading,time
+from pathlib import Path
 from unittest.mock import patch
 from fastapi.testclient import TestClient
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
@@ -61,7 +62,39 @@ class ProxyHttpsTests(unittest.TestCase):
         self.assertEqual('10.20.0.2,2001:db8::1,10.20.0.0/28',forwarded_allow_ips({'FORWARDED_ALLOW_IPS':'10.20.0.2, 2001:db8::1,10.20.0.0/28'}))
         for invalid in ['*','0.0.0.0/0','::/0','proxy.example.invalid','10.20.0.2,','unknown']:
             with self.assertRaises(ValueError):forwarded_allow_ips({'FORWARDED_ALLOW_IPS':invalid})
+        from app import api
         from scripts import run_container
-        with patch.dict('os.environ',{'FORWARDED_ALLOW_IPS':'10.20.0.2'}),patch.object(run_container,'create_app',return_value=object()),patch.object(run_container.uvicorn,'run') as run:
-            run_container.main()
-        self.assertTrue(run.call_args.kwargs['proxy_headers']);self.assertEqual('10.20.0.2',run.call_args.kwargs['forwarded_allow_ips'])
+        settings = object()
+        data_dir = self.core.db.data_dir
+        for trusted in ('10.20.0.2', '10.20.0.0/28,2001:db8::1', ''):
+            with self.subTest(trusted=trusted), \
+                    patch.dict(os.environ, {'FORWARDED_ALLOW_IPS':trusted,
+                                            'ESCRITURA_DATABASE_BACKEND':'postgresql',
+                                            'ESCRITURA_DATA_DIR':str(data_dir)}), \
+                    patch('app.postgres_operational.settings_from_env', return_value=settings) as configuration, \
+                    patch('app.postgres_transfer.prepare_container') as prepare, \
+                    patch.object(api, 'app', self.app), \
+                    patch.object(run_container.uvicorn, 'run') as run:
+                def serve(application, **kwargs):
+                    prepare.assert_called_once_with(settings, Path(data_dir))
+                    self.assertIs(self.app, application)
+                run.side_effect = serve
+                run_container.main()
+                configuration.assert_called_once_with()
+                run.assert_called_once()
+                self.assertTrue(run.call_args.kwargs['proxy_headers'])
+                self.assertEqual(trusted, run.call_args.kwargs['forwarded_allow_ips'])
+
+    def test_container_does_not_start_server_when_postgres_preparation_fails(self):
+        from scripts import run_container
+        settings = object()
+        with patch.dict(os.environ, {'FORWARDED_ALLOW_IPS':'10.20.0.2',
+                                     'ESCRITURA_DATABASE_BACKEND':'postgresql',
+                                     'ESCRITURA_DATA_DIR':str(self.core.db.data_dir)}), \
+                patch('app.postgres_operational.settings_from_env', return_value=settings), \
+                patch('app.postgres_transfer.prepare_container', side_effect=ValueError('schema desconhecido')) as prepare, \
+                patch.object(run_container.uvicorn, 'run') as run:
+            with self.assertRaisesRegex(ValueError, 'schema desconhecido'):
+                run_container.main()
+            prepare.assert_called_once_with(settings, self.core.db.data_dir)
+            run.assert_not_called()
