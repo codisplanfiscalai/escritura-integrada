@@ -72,6 +72,10 @@ async function advance() {
     busy.value = false
   }
 }
+function back() {
+  step.value--
+  error.value = ''
+}
 function cancel() {
   if (!busy.value) {
     reset()
@@ -180,10 +184,7 @@ function cancel() {
             class="secondary"
             type="button"
             :disabled="busy"
-            @click="
-              step--
-              error = ''
-            "
+            @click="back"
           >
             Voltar</button
           ><button class="primary" :disabled="busy">
