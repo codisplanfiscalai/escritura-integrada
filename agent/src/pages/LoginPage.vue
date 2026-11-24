@@ -1,107 +1,103 @@
 <script setup lang="ts">
-import { reactive, ref, onMounted } from 'vue'
-import logo from '../../src-tauri/icons/128x128.png'
-import { invoke, initialized, session } from '../services/agent'
-const inputLogin = ref<HTMLInputElement | null>(null)
-onMounted(() => inputLogin.value?.focus())
-const form = reactive({ login: '', senha: '' }),
-  repeat = ref(''),
-  busy = ref(false),
-  error = ref('')
-function clear() {
-  form.login = ''
-  form.senha = ''
-  repeat.value = ''
-  error.value = ''
+import { computed, onMounted, reactive, ref } from "vue";
+import { useRouter } from "vue-router";
+import { useSessionStore } from "../stores/session";
+import logoLight from "../assets/branding/logo-light.png";
+import { appBranding } from "../config/appBranding";
+import { logAppError, logAppInfo } from "../services/logger";
+import { isNativeMobileRuntime } from "../core/runtime/RuntimeProvider";
+import {
+  loadMobileConnection,
+  mobileLocalAuthenticationRequired,
+} from "../core/mobile/MobileConnection";
+
+const router = useRouter();
+const session = useSessionStore();
+const mobile = isNativeMobileRuntime();
+const mobileConnection = computed(() => loadMobileConnection());
+const canContinueWithoutLogin = computed(() =>
+  mobile && mobileConnection.value.mode === "local" && !mobileLocalAuthenticationRequired(),
+);
+
+const form = reactive({ login: "", senha: "" });
+const error = ref("");
+const info = ref("");
+const logoFailed = ref(false);
+
+function handleLogoError() {
+  logoFailed.value = true;
+  logAppError("assets", "Falha ao carregar logo-light.png; fallback visual aplicado.", { asset: "src/assets/branding/logo-light.png" });
 }
+
+function clearCredentials() {
+  form.login = "";
+  form.senha = "";
+  error.value = "";
+  info.value = "";
+}
+
+onMounted(()=>{ clearCredentials(); document.querySelector<HTMLInputElement>("input[autocomplete=username]")?.focus() });
+
 async function submit() {
-  if (busy.value) return
-  error.value = ''
-  busy.value = true
+  error.value = "";
+  info.value = "";
   try {
-    if (!initialized.value && form.senha !== repeat.value)
-      throw Error('A confirmação da senha não confere.')
-    await invoke('sign_in', {
-      login: form.login,
-      password: form.senha,
-      first: !initialized.value,
-    })
-    clear()
-    await session()
-  } catch (e) {
-    error.value = String(e)
-    form.senha = ''
-    repeat.value = ''
-  } finally {
-    busy.value = false
+    const response = await session.login(form.login, form.senha);
+    info.value = response.message;
+    logAppInfo("auth", "Login concluído pela tela de login.", { usuario: form.login });
+    await router.push("/");
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : "Falha ao autenticar.";
+    logAppError("auth", "Falha de autenticação exibida na tela de login.", { usuario: form.login, error: error.value });
+  }
+}
+
+async function continueLocal() {
+  error.value = "";
+  try {
+    await session.loginAsLocalGuest();
+    await router.replace("/");
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : "Falha ao iniciar o modo local.";
   }
 }
 </script>
+
 <template>
   <div class="login-page">
     <div class="login-box">
       <div class="login-brand">
-        <img class="login-logo" :src="logo" alt="Escritura Sync" />
+        <img v-if="!logoFailed" :src="logoLight" :alt="appBranding.appName" class="login-logo" @error="handleLogoError" />
+        <div v-else class="login-logo fallback-logo">{{ appBranding.shortName }}</div>
       </div>
-      <div class="badge">Escritura Sync</div>
-      <h1>
-        {{ initialized ? 'Acesso ao sistema' : 'Criar administrador local' }}
-      </h1>
-      <p class="muted">
-        {{
-          initialized
-            ? 'Informe seu usuário e senha para abrir o sincronizador.'
-            : 'Esta conta protege a instalação. A próxima etapa conecta o agente à API do Escritura.'
-        }}
+      <div class="badge">{{ appBranding.appName }}</div>
+      <h1>Acesso ao sistema</h1>
+      <p class="muted" v-if="mobile && mobileConnection.mode === 'remote'">
+        Conexão: <strong>{{ mobileConnection.connectionName }}</strong>. O perfil e as empresas serão carregados pelo servidor.
       </p>
+      <p class="muted" v-else>Informe suas credenciais para acessar o sistema.</p>
+
       <form class="grid" @submit.prevent="submit">
         <div class="field">
-          <label for="sync-login">Usuário</label>
-          <input
-            ref="inputLogin"
-            id="sync-login"
-            autofocus
-            required
-            v-model.trim="form.login"
-            type="text"
-            autocomplete="username"
-            autocapitalize="none"
-            spellcheck="false"
-          />
+          <label>Login</label>
+          <input autofocus v-model="form.login" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" />
         </div>
         <div class="field">
-          <label for="sync-pass">Senha</label>
-          <input
-            id="sync-pass"
-            required
-            v-model="form.senha"
-            type="password"
-            :autocomplete="initialized ? 'current-password' : 'new-password'"
-          />
+          <label>Senha</label>
+          <input v-model="form.senha" type="password" autocomplete="current-password" />
         </div>
-        <div v-if="!initialized" class="field">
-          <label for="repeat">Confirmar senha</label
-          ><input
-            id="repeat"
-            v-model="repeat"
-            required
-            type="password"
-            autocomplete="new-password"
-          />
-        </div>
+        <div v-if="info" class="alert info">{{ info }}</div>
         <div v-if="error" class="alert error">{{ error }}</div>
-        <button class="primary" type="submit" :disabled="busy">
-          {{
-            busy
-              ? 'Aguarde…'
-              : initialized
-                ? 'Entrar'
-                : 'Criar conta e continuar'
-          }}
+        <button class="primary" type="submit" :disabled="session.loading || session.restoring">
+          {{ session.loading ? "Entrando..." : session.restoring ? "Restaurando..." : "Entrar" }}
         </button>
-        <button class="secondary" type="button" @click="clear">
-          Limpar credenciais
+        <button v-if="canContinueWithoutLogin" class="secondary" type="button" :disabled="session.loading" @click="continueLocal">
+          Continuar sem login
         </button>
+        <button v-if="mobile" class="secondary" type="button" @click="router.push('/mobile-inicio')">
+          Configurar modo do aplicativo
+        </button>
+        <button class="secondary" type="button" @click="clearCredentials">Limpar credenciais</button>
       </form>
     </div>
   </div>

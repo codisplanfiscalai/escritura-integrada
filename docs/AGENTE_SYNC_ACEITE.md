@@ -1,10 +1,10 @@
 # Aceite do sincronizador do Escritura
 
-A PR #93 reúne a aplicação derivada do template Tauri 1.2.0, o cadastro da instalação por empresa, a recepção por protocolo e a autorização da apuração local. A base `develop` desta revisão já contém as PRs #90 e #91. A recepção integrada complementa os módulos delas com os lotes e regras da revisão `fc16b93`. A instalação e os contratos operacionais estão no [manual do agente](../agent/README.md).
+A PR #93 reúne a aplicação 0.4.0 derivada do ZIP integral do template Tauri 1.2.0, o cadastro da instalação por empresa, a recepção por protocolo e a autorização da apuração local. A base `develop` desta revisão já contém as PRs #90 e #91. A recepção integrada complementa os módulos delas com os lotes e regras da revisão `fc16b93`. A instalação e os contratos operacionais estão no [manual do agente](../agent/README.md).
 
 | Cenário | Verificação executável |
 |---|---|
-| Login obrigatório, perfil de consulta, empresa e apuração opcional | `agent/src-tauri/src/client_tests.rs` e `tests/test_sync_agent.py` |
+| Login obrigatório, perfil de consulta, empresa e apuração opcional | `agent/src-tauri/src/sync/client_tests.rs` e `tests/test_sync_agent.py` |
 | Emissão, rotação e revogação preservando protocolos, isolamento e competências | `tests/test_sync_agent.py` e `tests/test_integration_intake.py`, incluindo PostgreSQL |
 | Documento coletado por pasta e API, SPED por API, arquivo desconhecido por webhook, queda e retomada | `scripts/probes/intake_agent_https.py` |
 | Perda do recibo, evento fora de ordem, recibos e duplicidade | Testes Rust da fila e testes do receptor fiscal |

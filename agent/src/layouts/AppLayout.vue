@@ -1,14 +1,18 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router";
-import logoMark from '../../src-tauri/icons/128x128.png';
-import { snapshot, refresh, workerLabel, cnpj } from '../services/agent';
+import { getAppMeta, getInternalApiStatus } from "../services/crud";
+import { useSessionStore } from "../stores/session";
+import logoMark from "../assets/branding/logo-mark.png";
+import { logAppError, logAppInfo } from "../services/logger";
 import AppSwitch from "../components/AppSwitch.vue";
 import IconSymbol from "../components/base/IconSymbol.vue";
+import { invokeCommand } from "../services/tauri";
 import { appConfirm } from "../services/dialog";
 import { projectConfig, sidebarConfig, workspaceConfig } from "../config/projectConfig";
+import { isNativeMobileRuntime } from "../core/runtime/RuntimeProvider";
+import { mobileMode } from "../core/mobile/MobileConnection";
 import { appBranding, storageKey } from "../config/appBranding";
-import {user,lock} from "../services/agent";
 import { findMenuItemByRoute, visibleMenuItems, type MenuSection } from "../config/navigation";
 import {
   applyVisualPreferences,
@@ -27,7 +31,7 @@ import {
   type VisualThemePreset,
 } from "../visual-core/theme";
 
-
+const session = useSessionStore();
 const router = useRouter();
 const route = useRoute();
 
@@ -75,6 +79,23 @@ const themeManagerOpen = ref(false);
 const editingCustomThemeId = ref<string | null>(null);
 const themeManagerMessage = ref("");
 
+type ServiceKey = "api" | "webhook" | "websocket";
+interface TopbarServiceStatus {
+  key: ServiceKey;
+  label: string;
+  running: boolean;
+  host?: string;
+  port?: number | string;
+  path?: string;
+  hint: string;
+}
+
+const serviceStatuses = reactive<Record<ServiceKey, TopbarServiceStatus>>({
+  api: { key: "api", label: "API", running: false, hint: "API Interna: aguardando leitura do status." },
+  webhook: { key: "webhook", label: "Webhook", running: false, hint: "Webhook Service: aguardando leitura do status." },
+  websocket: { key: "websocket", label: "WebSocket", running: false, hint: "WebSocket Service: aguardando leitura do status." },
+});
+
 interface WorkspaceTab {
   key: string;
   route: string;
@@ -88,9 +109,9 @@ interface WorkspaceTab {
 const workspaceTabs = ref<WorkspaceTab[]>([]);
 let timer: number | undefined;
 let tabStateTimer: number | undefined;
-
-
-
+let serviceStatusTimer: number | undefined;
+let sessionMonitorTimer: number | undefined;
+let sessionMonitorBusy = false;
 
 const MENU_STATE_KEY = storageKey("menu-state");
 const WORKSPACE_TABS_KEY = storageKey("workspace-tabs");
@@ -99,8 +120,38 @@ const WORKSPACE_TABS_ENABLED_KEY = storageKey("workspace-tabs-enabled");
 
 
 function iconNameForRoute(routePath: string): string {
-  return findMenuItemByRoute(canonicalTabKey(routePath))?.icon || 'file';
+  const normalized = canonicalTabKey(routePath);
+  const icons: Record<string, string> = {
+    "/": "home",
+    "/empresas": "building",
+    "/departamentos": "department",
+    "/funcoes": "briefcase",
+    "/centros-custo": "target",
+    "/clientes": "customer",
+    "/fornecedores": "supplier",
+    "/produtos": "package",
+    "/usuarios": "users",
+    "/perfis": "shield",
+    "/logs": "clipboard",
+    "/sistema": "settings",
+    "/banco-dados": "database",
+    "/sistema/banco": "database",
+    "/licenciamento": "key",
+    "/runtime": "activity",
+    "/diagnosticos": "activity",
+    "/api-interna": "api",
+    "/documentacao/scalar": "docs",
+    "/webhooks": "webhook",
+    "/websocket": "websocket",
+    "/integracoes": "plug",
+    "/sincronizacao": "sync",
+    "/ficha-tecnica": "file",
+    "/sobre": "info",
+    "/documentacao/guia": "book",
+  };
+  return icons[normalized] || "circle";
 }
+
 
 function readMenuState() {
   if (!sidebarConfig.persistUserMenuState || typeof window === "undefined") return null;
@@ -137,19 +188,29 @@ function updateViewportMode() {
 
 const savedMenuState = readMenuState();
 const groupState = reactive<Record<MenuSection, boolean>>({
-  operacao: savedMenuState?.operacao ?? true,
-  instalacao: savedMenuState?.instalacao ?? true,
+  dashboard: savedMenuState?.dashboard ?? true,
+  cadastro: savedMenuState?.cadastro ?? true,
+  sistema: savedMenuState?.sistema ?? true,
+  ferramentas: savedMenuState?.ferramentas ?? false,
+  documentacao: savedMenuState?.documentacao ?? false,
 });
-const sections: {key: MenuSection; title: string}[] = [{key: 'operacao', title: 'Sincronização'}, {key: 'instalacao', title: 'Configuração'}];
+
+const sections: { key: MenuSection; title: string; subtitle: string }[] = [
+  { key: "dashboard", title: "Dashboard", subtitle: "visão geral" },
+  { key: "cadastro", title: "Cadastro", subtitle: "dados base" },
+  { key: "sistema", title: "Sistema", subtitle: "segurança e parâmetros" },
+  { key: "ferramentas", title: "Ferramentas", subtitle: "runtime e integrações" },
+  { key: "documentacao", title: "Documentação", subtitle: "apoio ao usuário" },
+];
 
 const menuBySection = computed(() => {
-  const items = visibleMenuItems();
+  const items = visibleMenuItems().filter((item) => !item.permission || session.can(item.permission));
   return sections.map((section) => ({ ...section, items: items.filter((item) => item.section === section.key) })).filter((section) => section.items.length);
 });
 
 const currentMenuItem = computed(() => findMenuItemByRoute(route.path));
 const pageTitle = computed(() => currentMenuItem.value?.title || appBranding.appName);
-const pageEyebrow = computed(() => appBranding.appName);
+const pageEyebrow = computed(() => currentMenuItem.value?.eyebrow || appBranding.appName);
 const pageDescription = computed(() => currentMenuItem.value?.description || appBranding.description);
 function capitalizePt(value: string) {
   return value ? value.charAt(0).toUpperCase() + value.slice(1) : value;
@@ -160,16 +221,16 @@ const timeLabel = computed(() => new Intl.DateTimeFormat("pt-BR", { timeStyle: "
 const weekdayLabel = computed(() => capitalizePt(new Intl.DateTimeFormat("pt-BR", { weekday: "long" }).format(now.value)));
 const monthLabel = computed(() => capitalizePt(new Intl.DateTimeFormat("pt-BR", { month: "long" }).format(now.value)));
 const fullDateTimeLabel = computed(() => `${longDateLabel.value} às ${timeLabel.value}`);
-const activeCompanyLabel = computed(() => snapshot.value?.config ? cnpj(snapshot.value.config.est) : 'Conexão pendente');
+const activeCompanyLabel = computed(() => session.activeCompanyName || "Empresa geral");
 const activeTabKey = computed(() => canonicalTabKey(route.path));
 const showWorkspaceTabs = computed(() => route.path !== "/login" && workspaceTabsEnabled.value && (workspaceConfig.mobileTabs || !isMobileViewport.value));
-const userVisualKey = computed(() => user.value?.login || 'local');
+const userVisualKey = computed(() => session.user?.id ?? session.user?.login ?? "anonymous");
 const activeCustomThemes = computed(() => customThemes.value.filter((item) => item.active !== false).slice(0, MAX_CUSTOM_THEMES_PER_USER));
 const availableThemePresets = computed<VisualThemePreset[]>(() => [...visualThemePresets, ...activeCustomThemes.value]);
 const selectedThemePreset = computed(() => findThemePreset(visualPreset.value, customThemes.value));
 const isSelectedCustomTheme = computed(() => selectedThemePreset.value.custom === true);
 const canCreateAnotherCustomTheme = computed(() => true);
-const searchableMenuItems = computed(() => visibleMenuItems());
+const searchableMenuItems = computed(() => visibleMenuItems().filter((item) => !item.permission || session.can(item.permission)));
 const globalSearchResults = computed(() => {
   const term = globalSearch.value.trim().toLowerCase();
   if (!term) return [];
@@ -339,7 +400,7 @@ function exportCustomThemes() {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `escritura-sync-temas-${userVisualKey.value || "usuario"}.json`;
+  a.download = `template-app-temas-${userVisualKey.value || "usuario"}.json`;
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -424,6 +485,83 @@ function toggleUserMenu() {
   userMenuOpen.value = !userMenuOpen.value;
 }
 
+function serviceHint(service: TopbarServiceStatus): string {
+  const address = service.port ? `${service.host || "0.0.0.0"}:${service.port}` : service.host || "sem porta";
+  return `${service.label}: ${service.running ? "em execução" : "parado"} — ${address}${service.path ? service.path : ""}`;
+}
+
+async function monitorActiveSession() {
+  if (route.path === "/login" || !session.sessionToken || sessionMonitorBusy) return;
+  sessionMonitorBusy = true;
+  try {
+    const active = await session.validateCurrentSession();
+    if (!active) {
+      userMenuOpen.value = false;
+      globalSearchFocused.value = false;
+      await router.replace(isNativeMobileRuntime() && mobileMode() === "unconfigured" ? "/mobile-inicio" : "/login");
+    }
+  } finally {
+    sessionMonitorBusy = false;
+  }
+}
+
+function applyServiceStatus(key: ServiceKey, payload: Record<string, any>) {
+  const target = serviceStatuses[key];
+  target.running = Boolean(payload.running);
+  target.host = String(payload.host || payload.effective_host || payload.bind_host || "0.0.0.0");
+  target.port = payload.port || payload.effective_port || payload.configured_port || (key === "api" ? 61001 : key === "webhook" ? 61003 : 61004);
+  target.path = String(payload.path || payload.base_path || (key === "websocket" ? "/ws" : key === "webhook" ? "/webhooks" : "/docs"));
+  target.hint = serviceHint(target);
+}
+
+function browserReachableHost(host?: string) {
+  const value = String(host || "").trim();
+  if (!value || value === "0.0.0.0" || value === "::" || value === "[::]" || value === "127.0.0.1" || value === "localhost") {
+    return typeof window !== "undefined" ? window.location.hostname || "127.0.0.1" : "127.0.0.1";
+  }
+  return value;
+}
+
+async function probePublishedService(key: Exclude<ServiceKey, "api">) {
+  const service = serviceStatuses[key];
+  const port = Number(service.port || (key === "webhook" ? 61003 : 61004));
+  if (!Number.isFinite(port) || port <= 0) return;
+  const host = browserReachableHost(service.host);
+  const url = `http://${host}:${port}/health`;
+  try {
+    await fetch(url, { method: "GET", mode: "no-cors", cache: "no-store" });
+    service.running = true;
+    service.host = host;
+    service.port = port;
+    service.hint = `${service.label}: acessível via rede — ${host}:${port}${service.path || ""}`;
+  } catch {
+    service.hint = serviceHint(service);
+  }
+}
+
+async function loadTopbarServiceStatuses() {
+  try {
+    applyServiceStatus("api", await getInternalApiStatus());
+  } catch (error) {
+    serviceStatuses.api.running = false;
+    serviceStatuses.api.hint = `API: falha ao consultar status (${error instanceof Error ? error.message : String(error)})`;
+  }
+  try {
+    applyServiceStatus("webhook", await invokeCommand<Record<string, any>>("webhook_status"));
+  } catch (error) {
+    serviceStatuses.webhook.running = false;
+    serviceStatuses.webhook.hint = `Webhook: falha ao consultar status (${error instanceof Error ? error.message : String(error)})`;
+  }
+  try {
+    applyServiceStatus("websocket", await invokeCommand<Record<string, any>>("websocket_status"));
+  } catch (error) {
+    serviceStatuses.websocket.running = false;
+    serviceStatuses.websocket.hint = `WebSocket: falha ao consultar status (${error instanceof Error ? error.message : String(error)})`;
+  }
+
+  await Promise.all([probePublishedService("webhook"), probePublishedService("websocket")]);
+}
+
 function focusGlobalSearch() {
   nextTick(() => globalSearchInputRef.value?.focus());
 }
@@ -487,7 +625,7 @@ function dashboardTab(): WorkspaceTab {
     key: "/",
     route: "/",
     fullPath: "/",
-    title: "Visão geral",
+    title: "Dashboard",
     eyebrow: "Visão geral",
     description: "Resumo operacional.",
     pinned: true,
@@ -641,15 +779,19 @@ function toggleGroup(key: MenuSection) {
   groupState[key] = !groupState[key];
 }
 
+async function logout() {
+  await session.logout();
+  router.push(isNativeMobileRuntime() ? "/mobile-inicio" : "/login");
+}
 function closeSidebarOnMobile() { if (window.innerWidth <= workspaceConfig.mobileBreakpoint) mobileSidebarOpen.value = false; }
 function refreshCurrentPage() {
   refreshToken.value += 1;
   window.dispatchEvent(new CustomEvent("template:refresh-page", { detail: { route: route.fullPath } }));
-  void refresh();
+  logAppInfo("layout", "Atualização manual solicitada na barra superior.", { route: route.fullPath });
 }
 function handleBrandLogoError() {
   brandLogoFailed.value = true;
-
+  logAppError("assets", "Falha ao carregar logo-mark.png; fallback visual aplicado.", { asset: "src/assets/branding/logo-mark.png" });
 }
 
 function ensureActiveGroup() {
@@ -699,8 +841,19 @@ onMounted(async () => {
   workspaceTabsEnabled.value = readWorkspaceTabsPreference();
   restoreWorkspaceTabs();
   restoreVisualPreferences();
+  await loadTopbarServiceStatuses();
+  serviceStatusTimer = window.setInterval(loadTopbarServiceStatuses, 10000);
+  sessionMonitorTimer = window.setInterval(() => { void monitorActiveSession(); }, 10000);
   window.addEventListener("keydown", handleGlobalShortcut);
   window.addEventListener("pointerdown", handleDocumentPointerDown);
+  window.addEventListener("focus", () => { void monitorActiveSession(); });
+  try {
+    const payload = await getAppMeta();
+    meta.version = String(payload.version || meta.version);
+    meta.build_hash = String(payload.build_hash || meta.build_hash);
+  } catch (error) {
+    logAppError("layout", "Falha ao carregar metadados da aplicação.", { error: error instanceof Error ? error.message : String(error) });
+  }
   timer = window.setInterval(() => { now.value = new Date(); }, 1000);
   window.addEventListener("resize", updateViewportMode);
   window.addEventListener("resize", scheduleTabScrollStateUpdate);
@@ -709,14 +862,14 @@ onMounted(async () => {
   closeSidebarOnMobile();
   upsertCurrentTab();
   scheduleTabScrollStateUpdate();
-
+  logAppInfo("layout", "Shell principal montado.");
 });
 
 onBeforeUnmount(() => {
   if (timer) window.clearInterval(timer);
   if (tabStateTimer) window.clearTimeout(tabStateTimer);
-
-
+  if (serviceStatusTimer) window.clearInterval(serviceStatusTimer);
+  if (sessionMonitorTimer) window.clearInterval(sessionMonitorTimer);
   if (typeof window !== "undefined") {
     window.removeEventListener("keydown", handleGlobalShortcut);
     window.removeEventListener("pointerdown", handleDocumentPointerDown);
@@ -748,7 +901,7 @@ onBeforeUnmount(() => {
             <small>{{ groupState[section.key] ? '−' : '+' }}</small>
           </button>
           <div v-show="groupState[section.key]" class="menu-links submenu-links professional-menu-links" :class="`submenu-${sidebarConfig.submenuVisualMode}`">
-            <RouterLink v-for="item in section.items" :key="item.route" :to="item.route" :title="item.title" active-class="menu-ancestor" exact-active-class="router-link-active">
+            <RouterLink v-for="item in section.items" :key="item.route" :to="item.route" :title="item.title">
               <span class="menu-link-icon" aria-hidden="true"><IconSymbol :name="iconNameForRoute(item.route)" :size="15" /></span>
               <span class="menu-link-label">{{ item.title }}</span>
             </RouterLink>
@@ -757,8 +910,34 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="sidebar-footer-fixed professional-sidebar-footer">
+        <div v-if="isMobileViewport" class="mobile-sidebar-context">
+          <label class="sidebar-company-selector">
+            <span>Empresa ativa</span>
+            <select :value="session.activeCompanyId ?? ''" @change="session.setActiveCompany(Number(($event.target as HTMLSelectElement).value) || null)">
+              <option v-if="session.isMaster" value="">Todas / geral</option>
+              <option v-for="company in session.user?.company_ids || []" :key="company" :value="company">
+                {{ session.user?.company_names?.[session.user.company_ids.indexOf(company)] || `Empresa ${company}` }}
+              </option>
+            </select>
+          </label>
+
+          <div class="sidebar-service-status-list" aria-label="Status dos serviços internos">
+            <RouterLink
+              v-for="service in serviceStatuses"
+              :key="`sidebar-${service.key}`"
+              :to="service.key === 'api' ? '/api-interna' : service.key === 'webhook' ? '/webhooks' : '/websocket'"
+              class="sidebar-service-status"
+              :title="service.hint"
+            >
+              <span class="service-dot" :class="{ online: service.running, offline: !service.running }" />
+              <strong>{{ service.label }}</strong>
+            </RouterLink>
+          </div>
+        </div>
+
         <div class="sidebar-footer-actions">
-          <span class="sync-footer-version">Escritura Sync · v{{ meta.version }}</span>
+          <RouterLink class="footer-icon-button" to="/sistema" title="Configurações"><IconSymbol name="settings" :size="16" /></RouterLink>
+          <button class="footer-icon-button" type="button" title="Sair" @click="logout"><IconSymbol name="logout" :size="16" /></button>
         </div>
       </div>
     </aside>
@@ -776,7 +955,7 @@ onBeforeUnmount(() => {
                 ref="globalSearchInputRef"
                 v-model="globalSearch"
                 type="search"
-                placeholder="Buscar no agente (Ctrl + K)"
+                placeholder="Buscar páginas, módulos e rotas... (Ctrl + K)"
                 @focus="globalSearchFocused = true"
                 @keydown="handleGlobalSearchKeydown"
               />
@@ -798,8 +977,28 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="topbar-right professional-topbar-right">
-          <RouterLink class="company-selector topbar-company-selector sync-binding" to="/conexao"><span>Estabelecimento</span><strong>{{ activeCompanyLabel }}</strong></RouterLink>
-          <div class="topbar-services"><RouterLink to="/diagnostico" class="service-led-pill" :title="workerLabel" :aria-label="workerLabel + ' · diagnóstico'"><span class="service-dot" :class="snapshot?.paused ? 'paused' : snapshot?.worker_running ? 'online' : 'offline'"/><strong>{{ workerLabel }}</strong></RouterLink></div>
+          <label class="company-selector topbar-company-selector">
+            <span>Empresa ativa</span>
+            <select :value="session.activeCompanyId ?? ''" @change="session.setActiveCompany(Number(($event.target as HTMLSelectElement).value) || null)">
+              <option v-if="session.isMaster" value="">Todas / geral</option>
+              <option v-for="company in session.user?.company_ids || []" :key="company" :value="company">
+                {{ session.user?.company_names?.[session.user.company_ids.indexOf(company)] || `Empresa ${company}` }}
+              </option>
+            </select>
+          </label>
+
+          <div class="topbar-services" title="Status dos serviços publicados">
+            <RouterLink
+              v-for="service in serviceStatuses"
+              :key="service.key"
+              :to="service.key === 'api' ? '/api-interna' : service.key === 'webhook' ? '/webhooks' : '/websocket'"
+              class="service-led-pill"
+              :title="service.hint"
+            >
+              <span class="service-dot" :class="{ online: service.running, offline: !service.running }" />
+              <strong>{{ service.label }}</strong>
+            </RouterLink>
+          </div>
 
           <div class="topbar-clock topbar-date-time" :title="fullDateTimeLabel" aria-label="Data e hora completas">
             <div class="topbar-date-copy">
@@ -814,16 +1013,25 @@ onBeforeUnmount(() => {
 
           <button class="topbar-icon-button" type="button" title="Atualizar tela" @click="refreshCurrentPage"><IconSymbol name="refresh" :size="16" /></button>
           <button class="topbar-icon-button" type="button" title="Alternar tema claro/escuro" @click="toggleVisualMode"><IconSymbol :name="visualMode === 'dark' ? 'moon' : 'sun'" :size="16" /></button>
-
+          <button class="topbar-icon-button" type="button" title="Notificações"><IconSymbol name="bell" :size="16" /></button>
 
           <div ref="userMenuRef" class="topbar-user-menu" :class="{ 'with-workspace-tabs': showWorkspaceTabs }">
             <button class="user-menu-trigger" type="button" @click="toggleUserMenu">
-              <IconSymbol name="settings" :size="17"/><span class="user-menu-copy"><strong>{{user?.login}}</strong></span>
+              <img v-if="session.user?.photo_url" :src="session.user.photo_url" class="user-avatar-img" alt="Foto do usuário" />
+              <span v-else class="user-avatar compact-avatar">{{ (session.user?.nome || session.user?.login || 'U').slice(0, 1).toUpperCase() }}</span>
+              <span class="user-menu-copy">
+                <strong>{{ session.user?.nome || "Sem usuário" }}</strong>
+                <small>{{ session.user?.login || activeCompanyLabel }}</small>
+              </span>
               <IconSymbol class="user-menu-caret" name="chevronDown" :size="15" />
             </button>
 
             <div v-if="userMenuOpen" class="user-dropdown-panel" :class="{ 'with-workspace-tabs': showWorkspaceTabs }">
-              <button type="button" class="secondary" @click="lock()">Bloquear sessão</button>
+              <div class="user-dropdown-header">
+                <strong>{{ session.user?.nome || "Sem usuário" }}</strong>
+                <small>{{ activeCompanyLabel }}</small>
+              </div>
+
               <div class="appearance-panel">
                 <div class="appearance-title">Aparência do usuário</div>
                 <label class="field compact-field">
@@ -858,6 +1066,10 @@ onBeforeUnmount(() => {
                 <button class="secondary full-button" type="button" @click="resetVisualPreferences">Restaurar padrão</button>
               </div>
 
+              <div class="user-dropdown-actions">
+                <RouterLink class="dropdown-action" to="/sistema">Configurações</RouterLink>
+                <button class="dropdown-action danger-link" type="button" @click="logout">Sair</button>
+              </div>
             </div>
           </div>
         </div>
@@ -892,7 +1104,7 @@ onBeforeUnmount(() => {
               <span v-if="tab.pinned" class="workspace-tab-pin"><IconSymbol name="home" :size="12" /></span>
               <span v-else class="workspace-tab-close" role="button" aria-label="Fechar guia" @click="closeTab(tab, $event)"><IconSymbol name="close" :size="12" /></span>
             </button>
-            <button type="button" class="workspace-tab-add" title="Abrir visão geral" @click="openDashboardTab"><IconSymbol name="plus" :size="15" /></button>
+            <button type="button" class="workspace-tab-add" title="Abrir Dashboard em uma guia" @click="openDashboardTab"><IconSymbol name="plus" :size="15" /></button>
           </div>
         </div>
 

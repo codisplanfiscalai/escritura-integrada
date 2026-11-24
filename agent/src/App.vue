@@ -1,99 +1,93 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { listen, type UnlistenFn } from '@tauri-apps/api/event'
-import LoginPage from './pages/LoginPage.vue'
-import AppStartupSplash from './components/AppStartupSplash.vue'
-import AppDialogHost from './components/base/AppDialogHost.vue'
-import {
-  refresh,
-  failure,
-  invoke,
-  session,
-  user,
-  snapshot,
-  lock,
-} from './services/agent'
-import { visibleMenuItems } from './config/navigation'
-const loading = ref(true),
-  ready = ref(false),
-  router = useRouter(),
-  route = useRoute()
-let timer = 0,
-  off: UnlistenFn | undefined
-async function enter() {
-  await refresh()
-  if (user.value?.admin && !snapshot.value?.config)
-    await router.replace('/conexao')
-  else if (!visibleMenuItems().some((i) => i.route === route.path))
-    await router.replace('/')
-  ready.value = !!user.value
+import { onErrorCaptured, onMounted, reactive, ref } from "vue";
+import { logAppError } from "./services/logger";
+import AppSplash from "./components/AppSplash.vue";
+import AppStartupSplash from "./components/AppStartupSplash.vue";
+import AppDialogHost from "./components/base/AppDialogHost.vue";
+import { showSplashError, showSplashWarning } from "./services/splash";
+import { runApplicationStartup, type StartupState } from "./services/startup";
+
+const startupVisible = ref(true);
+const nonBlockingError = ref("");
+const startupState = reactive<StartupState>({ progress: 0, message: "Inicializando aplicação...", detail: "Preparando ambiente local" });
+let startupFallbackTimer: number | undefined;
+const STARTUP_REALTIME_MIN_VISIBLE_MS = 1100;
+
+function bootStartedAt(): number {
+  const raw = (window as Window & { __templateAppBootStartedAt?: number }).__templateAppBootStartedAt;
+  return typeof raw === "number" && raw > 0 ? raw : Date.now();
 }
-async function boot() {
-  loading.value = true
-  failure.value = ''
-  try {
-    await session()
-    if (user.value) await enter()
-  } catch (e) {
-    failure.value = String(e)
-  } finally {
-    loading.value = false
+
+function wait(ms: number) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function resolveComponentName(instance: unknown): string | null {
+  const raw = instance as { type?: { name?: string }; $options?: { name?: string } } | null;
+  return raw?.type?.name ?? raw?.$options?.name ?? null;
+}
+
+async function finishStartup() {
+  if (startupFallbackTimer) window.clearTimeout(startupFallbackTimer);
+  const remaining = STARTUP_REALTIME_MIN_VISIBLE_MS - (Date.now() - bootStartedAt());
+  if (remaining > 0) {
+    startupState.progress = Math.max(startupState.progress, 98);
+    startupState.message = startupState.message || "Finalizando inicialização...";
+    startupState.detail = "Finalizando abertura";
+    await wait(remaining);
   }
+  startupState.progress = 100;
+  startupVisible.value = false;
 }
+
 onMounted(async () => {
-  await boot()
-  await invoke('frontend_ready')
-  off = await listen('session-locked', () => lock(false))
-  timer = window.setInterval(async () => {
-    if (user.value) {
-      await session().catch(() => lock(false))
-      if (user.value) await refresh()
-    }
-  }, 3000)
-})
-watch(
-  () => user.value?.login,
-  async (login, prior) => {
-    ready.value = false
-    if (login && login !== prior) await enter()
-  },
-)
-onBeforeUnmount(() => {
-  clearInterval(timer)
-  off?.()
-})
-watch(
-  () => [route.path, user.value?.login, snapshot.value?.local_analytics],
-  () => {
-    if (
-      user.value &&
-      snapshot.value &&
-      !visibleMenuItems().some((i) => i.route === route.path)
-    )
-      void router.replace('/')
-  },
-)
+  startupFallbackTimer = window.setTimeout(() => {
+    nonBlockingError.value = "A inicialização excedeu o tempo seguro; a interface foi liberada para evitar tela branca.";
+    showSplashWarning(nonBlockingError.value);
+    void finishStartup();
+  }, 12000);
+
+  try {
+    await runApplicationStartup((state) => {
+      startupState.progress = state.progress;
+      startupState.message = state.message;
+      startupState.detail = state.detail;
+    });
+  } catch (error) {
+    nonBlockingError.value = error instanceof Error ? error.message : "Falha ao inicializar aplicação.";
+    showSplashError(nonBlockingError.value);
+  } finally {
+    await finishStartup();
+  }
+});
+
+onErrorCaptured((error, instance, info) => {
+  nonBlockingError.value = error instanceof Error ? error.message : "Falha inesperada na interface.";
+  logAppError("vue", "Erro capturado no componente raiz.", { info, component: resolveComponentName(instance), error: nonBlockingError.value });
+  showSplashError(nonBlockingError.value);
+  return false;
+});
 </script>
+
 <template>
-  <AppStartupSplash
-    v-if="loading"
-    :progress="45"
-    message="Abrindo Escritura Sync"
-    detail="Verificando a sessão local"
-  />
-  <LoginPage v-else-if="!user" />
-  <template v-else-if="ready"
-    ><router-view :key="user.login" /><AppDialogHost
-  /></template>
-  <AppStartupSplash
-    v-else
-    :progress="75"
-    message="Abrindo sessão"
-    detail="Carregando a instalação"
-  />
-  <div v-if="failure" role="alert" class="startup-recovery-banner">
-    {{ failure }}
-    <button class="secondary" @click="boot">Tentar novamente</button>
+  <!--
+    A interface principal fica sempre montada atrás do splash.
+    Isso preserva a tela de abertura e impede janela branca caso algum serviço
+    de rede demore, falhe ou esteja ocupado por outra instância.
+  -->
+  <AppSplash />
+  <div v-if="nonBlockingError" class="startup-recovery-banner">
+    {{ nonBlockingError }}
   </div>
+  <router-view />
+
+  <AppDialogHost />
+
+  <AppStartupSplash
+    v-if="startupVisible"
+    class="startup-splash-overlay"
+    :progress="startupState.progress"
+    :message="startupState.message"
+    :detail="startupState.detail"
+  />
 </template>

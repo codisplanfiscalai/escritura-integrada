@@ -34,7 +34,7 @@ def main():
         major_minor, patch = version.rsplit(".", 1)
         next_version = lambda n: f"{major_minor}.{int(patch)+n}"
         subprocess.run([exe, "--health"], env=env, check=True)
-        credentials=json.dumps({"login":"operador","password":"Senha-ficticia-atualizacao"}).encode()
+        credentials=json.dumps({"login":"operador","password":"Senha-ficticia-atualizacao-93!"}).encode()
         subprocess.run([exe,"--create-admin"],input=credentials,env=env,check=True)
         public = key.public_key().public_bytes_raw()
         keyfile = folder / "distribuidor.pub"

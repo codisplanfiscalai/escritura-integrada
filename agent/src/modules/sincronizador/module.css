@@ -1,0 +1,210 @@
+.sync-dashboard-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+.sync-dashboard-grid > .card,
+.sync-module .base-page-body > .card {
+  min-width: 0;
+}
+.sync-controls,
+.sync-pagination,
+.sync-steps,
+.folder-list li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.sync-controls {
+  align-items: end;
+  padding: 14px;
+}
+.folder-picker .sync-controls {
+  padding: 0;
+}
+.sync-controls label,
+.sync-form label {
+  display: grid;
+  gap: 6px;
+  font-weight: 600;
+}
+.sync-controls label {
+  flex: 1;
+  min-width: 170px;
+}
+.sync-form,
+.folder-picker {
+  display: grid;
+  gap: 16px;
+}
+.sync-form {
+  max-width: 860px;
+}
+.folder-picker > button {
+  justify-self: start;
+}
+.sync-pair-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.sync-form input,
+.sync-form select,
+.sync-controls input,
+.sync-controls select {
+  width: 100%;
+  min-width: 0;
+}
+.sync-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 16px 0;
+}
+.sync-check input {
+  width: auto;
+}
+.sync-kv {
+  display: grid;
+  grid-template-columns: minmax(110px, auto) minmax(0, 1fr);
+  gap: 10px 20px;
+  margin: 12px 0 20px;
+}
+.sync-kv dt {
+  color: var(--text-muted, #667386);
+}
+.sync-kv dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.sync-notice,
+.sync-feedback {
+  padding: 12px 16px;
+  background: var(--surface-soft, #eef4f8);
+  border: 1px solid var(--border, #d5dce5);
+  border-radius: 8px;
+}
+.sync-feedback.error {
+  border-color: #b64448;
+}
+.sync-primary-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 9px 14px;
+  background: var(--primary, #285e90);
+  color: white !important;
+  border-radius: 7px;
+  text-decoration: none;
+  font-weight: 600;
+}
+.sync-chart {
+  display: flex;
+  align-items: end;
+  justify-content: space-around;
+  gap: 8px;
+  min-height: 100px;
+  padding: 8px 4px;
+}
+.sync-chart > div {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  flex: 1;
+}
+.sync-bar-track {
+  height: 65px;
+  display: flex;
+  width: 22px;
+  align-items: end;
+  border-bottom: 1px solid var(--border, #ccd7df);
+}
+.sync-bar-track span {
+  width: 100%;
+  background: var(--primary, #34779e);
+  border-radius: 4px 4px 0 0;
+}
+.sync-steps {
+  padding: 0;
+  list-style: none;
+  margin: 2px 0 22px;
+  gap: 18px;
+}
+.sync-steps li {
+  padding: 5px 0;
+  border-bottom: 2px solid var(--border, #d7dce2);
+}
+.sync-steps .current {
+  color: var(--primary, #285e90);
+  font-weight: 700;
+  border-color: currentColor;
+}
+.folder-list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.folder-list li {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border, #d7dce2);
+  justify-content: space-between;
+}
+.folder-list li span {
+  overflow-wrap: anywhere;
+}
+.sync-pagination {
+  justify-content: flex-end;
+}
+.sync-pagination span {
+  margin-right: auto;
+}
+.recent-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border, #d7dce2);
+}
+.recent-row strong {
+  overflow-wrap: anywhere;
+}
+.sync-table-wrap {
+  overflow: auto;
+}
+.sync-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.sync-table th,
+.sync-table td {
+  text-align: left;
+  border-bottom: 1px solid var(--border, #d7dce2);
+  padding: 8px;
+}
+@media (max-width: 1000px) {
+  .sync-dashboard-grid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 650px) {
+  .sync-pair-fields {
+    grid-template-columns: 1fr;
+  }
+  .sync-kv {
+    grid-template-columns: 1fr;
+    gap: 5px;
+  }
+}
+.sync-form .sync-check {
+  display: flex;
+  justify-content: flex-start;
+  font-weight: 400;
+  margin: 0;
+}
+.sync-form .sync-check input {
+  width: auto;
+}
+
+.sync-table{width:100%;border-collapse:collapse;margin:1rem 0}.sync-table th,.sync-table td{text-align:left;border-bottom:1px solid var(--border,#dce3ed);padding:.6rem .5rem}.sync-print-doc pre{max-height:26rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}.sync-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(16rem,1fr));gap:1rem}
+@media print{.sync-module button,.sync-module .sync-controls{display:none!important}.sync-print-doc pre{max-height:none;overflow:visible}}

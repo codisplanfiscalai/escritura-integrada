@@ -18,7 +18,7 @@ def main():
     )
     with tempfile.TemporaryDirectory() as directory:
         local=dict(os.environ, ESCRITURA_SYNC_DATA_DIR=str(Path(directory)/'perfil'))
-        user=json.dumps({"login":"teste","password":"Senha-local-de-aceite"}).encode()
+        user=json.dumps({"login":"teste","password":"Senha-local-de-aceite-93!"}).encode()
         subprocess.run([executable,'--create-admin'],env=local,input=user,check=True)
         keyfile = Path(directory) / 'distribuidor.pub'
         keyfile.write_text(base64.b64encode(public).decode('ascii'), encoding='ascii')
