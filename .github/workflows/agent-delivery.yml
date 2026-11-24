@@ -1,0 +1,60 @@
+name: Instaladores do Escritura Sync
+on:
+  workflow_dispatch:
+  push:
+    branches: ['entregas/agente-sync/**']
+    paths: ['agent/**', '.github/workflows/agent-delivery.yml']
+permissions:
+  contents: read
+jobs:
+  bundle:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-2022, target: nsis, label: Windows-x64}
+          - {os: macos-15, target: dmg, label: macOS-arm64}
+          - {os: macos-15-intel, target: dmg, label: macOS-x64}
+          - {os: ubuntu-24.04, target: deb, label: Linux-amd64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    env:
+      ESCRITURA_AGENT_UPDATE_PUBLIC_KEY: ${{ vars.ESCRITURA_AGENT_UPDATE_PUBLIC_KEY }}
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      - run: cargo test --locked
+      - run: npx --yes @tauri-apps/cli@2.9.6 build --features desktop --bundles ${{ matrix.target }} -- --locked
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y ./target/release/bundle/deb/*.deb
+          escritura-sync --health
+      - if: runner.os == 'macOS'
+        run: |
+          MOUNT=$(mktemp -d)
+          hdiutil attach target/release/bundle/dmg/*.dmg -mountpoint "$MOUNT" -nobrowse
+          ditto "$MOUNT/Escritura Sync.app" "/Applications/Escritura Sync.app"
+          hdiutil detach "$MOUNT"
+          "/Applications/Escritura Sync.app/Contents/MacOS/escritura-sync" --health
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = (Get-ChildItem target/release/bundle/nsis/*.exe).FullName
+          $target = "$env:RUNNER_TEMP\EscrituraSync"
+          $p = Start-Process $installer -ArgumentList '/S',"/D=$target" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Instalação falhou" }
+          $p = Start-Process "$target\escritura-sync.exe" -ArgumentList '--health' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Verificação falhou" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Escritura-Sync-${{ matrix.label }}
+          path: |
+            agent/target/release/bundle/${{ matrix.target }}/*
+            agent/packaging/
+          if-no-files-found: error
