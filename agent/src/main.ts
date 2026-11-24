@@ -2,6 +2,7 @@ import { installSync } from "./modules/sincronizador/install";
 import { createApp } from "vue";
 import { createPinia } from "pinia";
 import App from "./App.vue";
+import { isTauriRuntime } from "./core/runtime/RuntimeProvider";
 import { registerServiceWorker } from "./core/pwa/registerServiceWorker";
 import router from "./router";
 import "./styles.css";
@@ -83,4 +84,4 @@ bootstrap().catch((error) => {
   notifyBootFallback(message);
   renderBootFallback("Falha ao carregar a interface", message);
 });
-void registerServiceWorker();
+if (!isTauriRuntime()) void registerServiceWorker();
