@@ -26,7 +26,7 @@ import ServiceBooksView from './views/ServiceBooksView.vue';
 import FiscalSalesAccountingView from './views/FiscalSalesAccountingView.vue';
 import DocumentsView from './views/DocumentsView.vue';import FinanceView from './views/FinanceView.vue';import ImportView from './views/ImportView.vue';import ReconcileView from './views/ReconcileView.vue';import ReportsView from './views/ReportsView.vue';import SettingsView from './views/SettingsView.vue';import PeriodsView from './views/PeriodsView.vue';
 import {state,company,api,refreshSession,activate,notify,answer,ask,can,moduleNames} from './lib/workspace';import {taxId,normalized} from './lib/format';
-const PostgresAdministrationView = defineAsyncComponent(() => import('./views/PostgresAdministrationView.vue'));
+const PostgresManagerView = defineAsyncComponent(() => import('./views/PostgresManagerView.vue'));
 const MinioAdministrationView = defineAsyncComponent(() => import('./views/MinioAdministrationView.vue'));
 const SqliteManagerView = defineAsyncComponent(() => import('./views/SqliteManagerView.vue'));
 const LocalStorageManagerView = defineAsyncComponent(() => import('./views/LocalStorageManagerView.vue'));
@@ -78,7 +78,7 @@ const menus=[
 {id:'financial-periods',label:'Competências financeiras',icon:'periods',component:PeriodsView,module:'financial',routine:'financial.periods',props:{module:'financial'}},
 {id:'social-periods',label:'Competências sociais',icon:'periods',component:PeriodsView,module:'social',routine:'social.periods',props:{module:'social'}},
 {id:'users',label:'Usuários e acessos',icon:'shield',component:UsersView,module:'system',admin:true},
-{id:'postgres-manager',label:'Bases de dados',icon:'layers',component:PostgresAdministrationView,module:'tools',tool:'postgres'},
+{id:'postgres-manager',label:'Bases de dados',icon:'layers',component:PostgresManagerView,module:'tools',tool:'postgres'},
 {id:'sqlite-manager',label:'Banco SQLite',icon:'layers',component:SqliteManagerView,module:'tools',tool:'sqlite',admin:true},
 {id:'minio-manager',label:'MinIO',icon:'folder',component:MinioAdministrationView,module:'tools',tool:'minio'},
 {id:'local-storage-manager',label:'Armazenamento local',icon:'folder',component:LocalStorageManagerView,module:'tools',tool:'local-files',admin:true},

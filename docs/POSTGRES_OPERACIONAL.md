@@ -267,11 +267,12 @@ inicialização. Em um volume existente, editar `POSTGRES_USER` ou
 `POSTGRES_PASSWORD` altera a configuração dos contêineres. Para alterar o papel
 ou a senha no banco, faça a operação pelo PostgreSQL e sincronize o `.env`.
 
-Abra **Ferramentas → Bases de dados** com a sessão do Escritura. O servidor usa
-a conexão PostgreSQL operacional para as ações do catálogo. Para o editor SQL,
-configure um papel PostgreSQL dedicado em `ESCRITURA_POSTGRES_MANAGER_USER`
-e `ESCRITURA_POSTGRES_MANAGER_PASSWORD` se a conexão operacional usar
-superusuário. Conceda a esse papel as permissões SQL desejadas.
+Abra **Ferramentas → Bases de dados** dentro do Escritura com a sessão do administrador.
+O servidor usa a conexão PostgreSQL operacional nas ações do catálogo. Se a conexão
+operacional for de superusuário, o servidor prepara automaticamente contas PostgreSQL
+internas para o editor e a restauração. O nome em `POSTGRES_USER` é usado como está,
+inclusive quando se chama `escritura`. Instalações com regras próprias de privilégios podem
+definir `ESCRITURA_POSTGRES_MANAGER_USER` e `ESCRITURA_POSTGRES_MANAGER_PASSWORD` no servidor.
 
 Em **Sistema → Usuários e acessos**, cada ferramenta pode ficar oculta ou
 permitir consulta geral, por empresa ou por nomes de recursos selecionados.
@@ -294,9 +295,11 @@ GRANT SELECT ON public.companies TO escritura_operador;
 Conceda CREATEDB ao operador que gerenciar bases próprias. Para administrar
 objetos em bases existentes, conceda os privilégios de forma explícita. Os logins
 com superusuário, replicação ou acesso aos arquivos e comandos do servidor ficam
-reservados a clientes administrativos fora do Escritura. O painel preserva a base
-operacional nas ações de renomear e excluir pelo catálogo. O editor SQL executa
-com os privilégios PostgreSQL do operador.
+fora do editor SQL. A conta automática do editor recebe privilégios sobre tabelas
+e sequências do schema selecionado. Pode criar objetos em schemas auxiliares
+e respeita as políticas de acesso a linhas do banco. Alterações na estrutura de
+objetos existentes exigem os privilégios PostgreSQL correspondentes. O catálogo
+usa as permissões da conexão operacional e preserva a base ativa nas ações de renomear e excluir.
 
 A grade permite abrir tabelas, inspecionar índices e restrições, inserir registros
 e exportar as linhas exibidas em CSV. Tabelas com chave primária permitem editar
@@ -316,8 +319,9 @@ transferência comporta até 128 MiB.
 
 A aba **Backup e restauração** exporta a base escolhida em formato nativo
 `.dump` e importa arquivos desse formato de até 1 GiB em uma nova base.
-A restauração usa o papel do editor SQL com `CREATEDB` e sem associação a
-outros papéis. Use um dump de origem confiável. A imagem Docker inclui
+A restauração usa um papel com `CREATEDB` e sem associação a outros papéis.
+O Escritura provisiona um papel separado automaticamente quando a conexão operacional
+usa um superusuário. Use um dump de origem confiável. A imagem Docker inclui
 `pg_dump` e `pg_restore` da mesma linha do PostgreSQL empacotado.
 
 Prepare tabelas auxiliares em schema próprio ou em outra base. O schema
@@ -361,23 +365,11 @@ Administradores podem operar também o bucket `ESCRITURA_MINIO_BUCKET`, conforme
 permissões da chave S3. As operações de exclusão solicitam confirmação. O escopo
 por empresa tem acesso aos buckets dedicados vinculados a ela.
 
-### Console pgAdmin 4
-
-**Ferramentas → Bases de dados** abre o pgAdmin configurado em `ESCRITURA_PGADMIN_URL` para administradores do Escritura. A sessão do pgAdmin usa a autenticação do próprio console. A consulta interna continua disponível para os perfis autorizados.
-
-Para aproveitar um pgAdmin existente, informe seu endereço HTTPS no `.env` do Escritura e recrie o serviço `app`. Para instalar o pgAdmin junto da stack, preencha `PGADMIN_DEFAULT_EMAIL` e `PGADMIN_DEFAULT_PASSWORD` no `.env`, configure `ESCRITURA_PGADMIN_URL` e use o arquivo complementar incluído no pacote:
-
-```sh
-docker compose -f compose.yaml -f compose.pgadmin.yaml --profile pgadmin up -d app pgadmin
-```
-
-O serviço publica `127.0.0.1:5050` no servidor. Em acesso remoto, encaminhe um endereço HTTPS do proxy para essa porta. Para uso no próprio servidor, `http://127.0.0.1:5050/` é aceito. O perfil registra o PostgreSQL da stack no primeiro acesso com o usuário de `POSTGRES_USER`. Informe a senha da conexão no pgAdmin.
-
 ### Seleção das ferramentas de administração
 
 | Configuração ativa | Ferramenta |
 |---|---|
-| PostgreSQL | Bases de dados, com acesso ao pgAdmin |
+| PostgreSQL | Gerenciador integrado com catálogo, dados, SQL, backup e restauração |
 | SQLite | Administração SQLite com catálogo, dados, SQL, integridade e backup |
 | MinIO | Estado, identidades e políticas, com navegação de buckets em sua própria guia |
 | Armazenamento local | Arquivos por empresa e pasta administrativa para arquivos avulsos |

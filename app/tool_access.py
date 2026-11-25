@@ -1,7 +1,5 @@
 """Authorization for instance-wide administration tools."""
 import json
-import os
-from urllib.parse import urlsplit
 
 from .core import DomainError, audit, pack
 from .permissions import company_access, require
@@ -14,30 +12,15 @@ READS = {
 }
 
 
-def pgadmin_url():
-    value = os.getenv('ESCRITURA_PGADMIN_URL', '').strip()
-    try:
-        address = urlsplit(value)
-        if (address.hostname and address.port != 0 and address.username is None
-                and not (address.query or address.fragment or '\\' in value or any(ord(c) <= 32 for c in value))
-                and (address.scheme == 'https' or (address.scheme == 'http'
-                     and address.hostname in {'localhost', '127.0.0.1', '::1'}))):
-            return value
-    except ValueError:
-        pass
-    return None
-
-
 def workspace_tools(db, demo, admin, grants):
     from .object_store import configured
     if demo:
-        return [], None
+        return []
     postgres = db.backend == 'postgresql'
     minio = configured(db)
     candidates = ['postgres' if postgres else 'sqlite', 'minio' if minio else 'local-files']
-    return ([name for name in candidates if admin or (name in TOOLS
-                                                     and grants.get(name, {}).get('scope', 'none') != 'none')],
-            pgadmin_url() if admin and postgres else None)
+    return [name for name in candidates if admin or
+            (name in TOOLS and grants.get(name, {}).get('scope', 'none') != 'none')]
 
 
 def read_only_route(path, method):

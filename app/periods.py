@@ -38,7 +38,7 @@ class PeriodMixin:
             from .tool_access import grants_for, workspace_tools
             admin = result['user']['role'] == 'admin'
             grants = {} if admin else grants_for(conn, uid)
-            result['tools'], result['pgadmin_url'] = workspace_tools(self.db, self.demo, admin, grants)
+            result['tools'] = workspace_tools(self.db, self.demo, admin, grants)
             result['permissions'] = {r:[a for a in actions.split() if decision(conn,uid,cid,r,a)['allowed']]
                                      for r,(_,actions) in ROUTINES.items()} if cid else {}
             result['available_modules'] = [m for m in (*BUSINESS_MODULES, 'auditor') if cid and module_readable(conn,uid,cid,m)]

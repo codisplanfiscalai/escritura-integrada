@@ -15,17 +15,16 @@ from app.tool_access import workspace_tools
 class BackendToolsTests(unittest.TestCase):
     def test_tools_follow_actual_backends_and_role(self):
         grants = {'postgres': {'scope':'all'}, 'minio': {'scope':'all'}}
-        with patch.dict('os.environ', {'ESCRITURA_MINIO_ENDPOINT':'http://minio:9000',
-                                        'ESCRITURA_PGADMIN_URL':'https://dados.example.org/pgadmin/'}):
-            self.assertEqual((['sqlite', 'local-files'], None),
+        with patch.dict('os.environ', {'ESCRITURA_MINIO_ENDPOINT':'http://minio:9000'}):
+            self.assertEqual(['sqlite', 'local-files'],
                              workspace_tools(SimpleNamespace(backend='sqlite'),False,True,grants))
-            self.assertEqual((['postgres','minio'], 'https://dados.example.org/pgadmin/'),
+            self.assertEqual(['postgres','minio'],
                              workspace_tools(SimpleNamespace(backend='postgresql'),False,True,grants))
-            self.assertEqual((['postgres','minio'], None),
+            self.assertEqual(['postgres','minio'],
                              workspace_tools(SimpleNamespace(backend='postgresql'),False,False,grants))
-            self.assertEqual(([], None), workspace_tools(SimpleNamespace(backend='sqlite'),False,False,grants))
-        with patch.dict('os.environ', {'ESCRITURA_MINIO_ENDPOINT':'','ESCRITURA_PGADMIN_URL':'https://user:password@host/'}):
-            self.assertEqual((['postgres','local-files'], None),
+            self.assertEqual([], workspace_tools(SimpleNamespace(backend='sqlite'),False,False,grants))
+        with patch.dict('os.environ', {'ESCRITURA_MINIO_ENDPOINT':''}):
+            self.assertEqual(['postgres','local-files'],
                              workspace_tools(SimpleNamespace(backend='postgresql'),False,True,grants))
 
     def test_sqlite_query_backup_local_files_and_admin_boundary(self):
