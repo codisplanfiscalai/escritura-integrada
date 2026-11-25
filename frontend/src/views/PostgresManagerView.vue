@@ -1,0 +1,486 @@
+<script setup>
+import { computed, onDeactivated, onMounted, ref } from 'vue';
+import BaseModal from '../components/BaseModal.vue';
+import Icon from '../components/Icon.vue';
+import { api, ask, notify } from '../lib/workspace';
+
+const kinds = {
+  table: 'Tabela', partitioned: 'Tabela particionada', view: 'Visão', materialized: 'Visão materializada',
+  foreign: 'Tabela externa', sequence: 'Sequência', index: 'Índice', function: 'Função',
+  procedure: 'Procedimento', type: 'Tipo',
+};
+const availability = ref(null), credentials = ref({ username: '', password: '' });
+const cluster = ref(null), database = ref(''), schema = ref(''), schemas = ref([]), info = ref(null);
+const objects = ref([]), selected = ref(null), detail = ref(null), filter = ref(''), objectLimit = ref(false);
+const section = ref('estrutura'), grid = ref(null), dataPage = ref(1);
+const statement = ref(''), mode = ref('read'), result = ref(null), server = ref(null), history = ref([]);
+const busy = ref(false), error = ref(''), actionForm = ref(null), rowForm = ref(null);
+let connectionGeneration = 0;
+
+const activeDb = computed(() => cluster.value?.databases.find(item => item.name === database.value));
+const protectedDb = computed(() => ['postgres', availability.value?.active_database].includes(database.value));
+const visibleObjects = computed(() => {
+  const term = filter.value.trim().toLocaleLowerCase();
+  return objects.value.filter(item => [item.name, kinds[item.kind], item.signature]
+    .some(value => value?.toLocaleLowerCase().includes(term)));
+});
+const canBrowse = computed(() => ['table', 'partitioned', 'view', 'materialized', 'foreign', 'sequence']
+  .includes(selected.value?.kind));
+const canEditRows = computed(() => ['table', 'partitioned', 'foreign'].includes(selected.value?.kind));
+const canOpenRowEditor = computed(() => ['table', 'partitioned'].includes(selected.value?.kind));
+const canEditExisting = computed(() => canOpenRowEditor.value && grid.value?.row_versions && !grid.value.truncated);
+
+function request(path, body = {}) {
+  return api('/postgres-manager' + path, { method: 'POST', body: { ...credentials.value, ...body } });
+}
+
+async function work(callback) {
+  if (busy.value) return;
+  const generation = connectionGeneration;
+  busy.value = true;
+  error.value = '';
+  try { await callback(() => generation === connectionGeneration); }
+  catch (err) { if (generation === connectionGeneration) error.value = err.message; }
+  finally { if (generation === connectionGeneration) busy.value = false; }
+}
+
+function disconnect() {
+  connectionGeneration += 1;
+  busy.value = false;
+  credentials.value = { username: '', password: '' };
+  cluster.value = null;
+  database.value = '';
+  schema.value = '';
+  schemas.value = [];
+  info.value = null;
+  objects.value = [];
+  selected.value = null;
+  detail.value = null;
+  grid.value = null;
+  result.value = null;
+  statement.value = '';
+  mode.value = 'read';
+  history.value = [];
+  server.value = null;
+  section.value = 'estrutura';
+  actionForm.value = null;
+  rowForm.value = null;
+  error.value = '';
+}
+onDeactivated(disconnect);
+onMounted(() => work(async current => {
+  const data = await api('/postgres-manager');
+  if (current()) availability.value = data;
+}));
+
+async function openCluster() {
+  await work(async current => {
+    try { await loadCluster(current); }
+    catch (err) { if (current()) credentials.value.password = ''; throw err; }
+  });
+}
+async function loadCluster(current) {
+  const data = await request('/cluster');
+  if (!current()) return;
+  cluster.value = data;
+  const desired = data.databases.find(item => item.name === database.value && item.connect)
+    || data.databases.find(item => item.name === availability.value.active_database && item.connect)
+    || data.databases.find(item => item.connect);
+  if (desired) await loadDatabase(desired.name, current);
+}
+async function loadDatabase(name, current) {
+  const data = await request('/database', { database: name });
+  if (!current()) return;
+  database.value = name;
+  info.value = data.info;
+  schemas.value = data.schemas;
+  server.value = null;
+  result.value = null;
+  const access = data.schemas.filter(item => item.access);
+  const desired = access.find(item => item.name === schema.value)
+    || access.find(item => item.name === availability.value.active_schema)
+    || access.find(item => !item.system) || access[0];
+  await loadSchema(desired?.name || '', current);
+}
+async function loadSchema(name, current) {
+  const data = name ? await request('/objects', { database: database.value, schema_name: name }) : { items: [] };
+  if (!current()) return;
+  schema.value = name;
+  objects.value = data.items;
+  objectLimit.value = data.truncated;
+  selected.value = null;
+  filter.value = '';
+  detail.value = null;
+  grid.value = null;
+  dataPage.value = 1;
+}
+function objectTarget(item) {
+  return { database: database.value, schema_name: schema.value, oid: item.oid, kind: item.kind };
+}
+function selectObject(item) {
+  return work(async current => {
+    const data = await request('/detail', objectTarget(item));
+    if (!current()) return;
+    selected.value = item;
+    detail.value = data;
+    grid.value = null;
+    dataPage.value = 1;
+    section.value = 'estrutura';
+  });
+}
+function browse(page = 1) {
+  return work(current => browsePage(page, current));
+}
+async function browsePage(page, current) {
+  if (!canBrowse.value) return;
+  const data = await request('/data', { ...objectTarget(selected.value), page });
+  if (!current()) return;
+  grid.value = data;
+  dataPage.value = page;
+  section.value = 'dados';
+}
+function openSection(name) {
+  section.value = name;
+  if (name === 'servidor') return work(async current => {
+    const data = await request('/server');
+    if (current()) server.value = data;
+  });
+  if (name === 'historico') return work(async current => {
+    const data = await api('/postgres-manager/history');
+    if (current()) history.value = data.items;
+  });
+}
+function quoteIdentifier(value) { return '"' + value.replaceAll('"', '""') + '"'; }
+function sample(kind) {
+  const sch = quoteIdentifier(schema.value || 'public');
+  const obj = sch + '.' + quoteIdentifier(selected.value?.name || 'minha_tabela');
+  const writableColumns = detail.value?.columns?.filter(column => !column.generated && column.identity !== 'a');
+  const column = quoteIdentifier(writableColumns?.find(item => !detail.value.primary_key.includes(item.name))?.name
+    || writableColumns?.[0]?.name || 'nome');
+  const keys = detail.value?.primary_key?.length ? detail.value.primary_key : ['id'];
+  const predicates = keys.map((key, index) => quoteIdentifier(key) + ' = <chave_' + (index + 1) + '>').join('\n  AND ');
+  const examples = {
+    select: ['read', 'SELECT *\nFROM ' + obj + '\nLIMIT 100;'],
+    plan: ['read', 'EXPLAIN (FORMAT TEXT)\nSELECT *\nFROM ' + obj + ';'],
+    schema: ['write', 'CREATE SCHEMA meu_schema;'],
+    table: ['write', 'CREATE TABLE ' + sch + '.minha_tabela (\n  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  nome text NOT NULL\n);'],
+    column: ['write', 'ALTER TABLE ' + obj + '\nADD COLUMN descricao text;'],
+    insert: ['write', 'INSERT INTO ' + obj + (writableColumns?.length === 0 ? '\nDEFAULT VALUES' : ' (' + column + ')\nVALUES (<valor>)') + '\nRETURNING *;'],
+    update: ['write', 'UPDATE ' + obj + '\nSET ' + column + ' = <novo_valor>\nWHERE ' + predicates + '\nRETURNING *;'],
+    delete: ['write', 'DELETE FROM ' + obj + '\nWHERE ' + predicates + '\nRETURNING *;'],
+    grant: ['write', 'GRANT SELECT ON ' + obj + ' TO nome_do_papel;'],
+    role: ['write', 'CREATE ROLE nome_do_papel NOLOGIN;'],
+    vacuum: ['maintenance', 'VACUUM (ANALYZE) ' + obj + ';'],
+  };
+  [mode.value, statement.value] = examples[kind];
+  result.value = null;
+  section.value = 'sql';
+}
+async function executeSql(selection) {
+  const sql = selection?.trim() || statement.value.trim();
+  const target = database.value, targetSchema = schema.value, executionMode = mode.value;
+  if (!sql || !target || busy.value) return;
+  if (executionMode !== 'read' && !await ask({
+    title: 'Executar instrução PostgreSQL?', message: 'O comando será executado na base “' + target + '”. Confira a instrução e o destino.',
+    confirmLabel: 'Executar instrução', danger: true,
+  })) return;
+  await work(async current => {
+    result.value = null;
+    const data = await request('/query', { database: target, schema_name: targetSchema || null, statement: sql, mode: executionMode });
+    if (current()) result.value = data;
+  });
+}
+function runSelection(event) {
+  const field = event.target;
+  return executeSql(field.value.slice(field.selectionStart, field.selectionEnd));
+}
+async function submitDatabase() {
+  const form = actionForm.value;
+  if (!form || busy.value) return;
+  await work(async current => {
+    const data = await request('/database-action', { database: database.value, action: form.action, name: form.name.trim() });
+    if (!current()) return;
+    database.value = data.name;
+    actionForm.value = null;
+    notify(form.action === 'create' ? 'Base criada.' : 'Base renomeada.');
+    await loadCluster(current);
+  });
+}
+async function dropDatabase() {
+  const name = database.value;
+  const confirmation = await ask({
+    title: 'Excluir base PostgreSQL?', message: 'Todos os dados da base “' + name + '” serão excluídos.',
+    inputLabel: 'Digite o nome exato da base', required: true, confirmLabel: 'Excluir base', danger: true,
+  });
+  if (!confirmation) return;
+  await work(async current => {
+    await request('/database-action', { database: name, action: 'drop', name, confirmation });
+    if (!current()) return;
+    database.value = '';
+    notify('Base excluída.');
+    await loadCluster(current);
+  });
+}
+function rowIdentity(index) {
+  const record = grid.value.rows[index];
+  const key = Object.fromEntries(detail.value.primary_key.map(name =>
+    [name, record[grid.value.columns.indexOf(name)]]));
+  return { key, version: grid.value.row_versions[index] };
+}
+function openRow(index = null) {
+  const existing = index !== null;
+  const columns = detail.value.columns.filter(column => !column.generated && column.identity !== 'a'
+    && (!existing || !detail.value.primary_key.includes(column.name)));
+  const fields = columns.map(column => {
+    const original = existing ? grid.value.rows[index][grid.value.columns.indexOf(column.name)] : null;
+    return { ...column, original, value: original ?? '', nullValue: existing && original === null,
+      useDefault: !existing && (column.nullable || !!column.identity || column.default !== null) };
+  });
+  error.value = '';
+  rowForm.value = { action: existing ? 'update' : 'insert', fields, ...(existing ? rowIdentity(index) : {}) };
+}
+function saveRow() {
+  const form = rowForm.value;
+  if (!form) return;
+  return work(async current => {
+    const values = Object.fromEntries(form.fields.filter(field => !field.useDefault && (form.action === 'insert'
+      || (field.nullValue ? null : field.value) !== field.original))
+      .map(field => [field.name, field.nullValue ? null : field.value]));
+    await request('/row', { ...objectTarget(selected.value), action: form.action, values, key: form.key, version: form.version });
+    if (!current()) return;
+    rowForm.value = null;
+    notify('Registro salvo.');
+    await browsePage(dataPage.value, current);
+  });
+}
+async function removeRow(index) {
+  const identity = rowIdentity(index);
+  if (!await ask({ title: 'Excluir registro?', message: 'Confirme a exclusão do registro selecionado.',
+    confirmLabel: 'Excluir registro', danger: true })) return;
+  await work(async current => {
+    await request('/row', { ...objectTarget(selected.value), ...identity, action: 'delete' });
+    if (!current()) return;
+    notify('Registro excluído.');
+    await browsePage(dataPage.value, current);
+  });
+}
+function downloadGrid(data) {
+  const escape = value => {
+    let text = value == null ? '' : String(value);
+    if (/^\s*[=+@-]/.test(text) && !/^-?\d+(?:\.\d+)?$/.test(text)) text = "'" + text;
+    return '"' + text.replaceAll('"', '""') + '"';
+  };
+  const csv = [data.columns, ...data.rows].map(row => row.map(escape).join(';')).join('\r\n');
+  const url = URL.createObjectURL(new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url; link.download = 'consulta-postgresql.csv'; link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+</script>
+
+<template>
+  <div class="view pg-manager">
+    <header class="view-heading">
+      <div><h1>Bases de dados</h1><p v-if="cluster">PostgreSQL {{ cluster.version }} · {{ cluster.role.name }}</p></div>
+      <button v-if="cluster" class="button" @click="disconnect"><Icon name="logout"/> Desconectar</button>
+    </header>
+    <p v-if="error" class="message error" role="alert">{{ error }}</p>
+    <section v-if="availability?.available === false" class="panel panel-body">
+      O gerenciador está disponível em instalações com PostgreSQL.
+    </section>
+    <form v-else-if="availability && !cluster" class="panel panel-body connection-form" @submit.prevent="openCluster">
+      <h2>Conectar ao PostgreSQL</h2>
+      <label>Usuário PostgreSQL<input v-model="credentials.username" name="postgres-user" autocomplete="off" required maxlength="63"></label>
+      <label>Senha PostgreSQL<input v-model="credentials.password" name="postgres-password" type="password" autocomplete="off" required maxlength="1024"></label>
+      <button class="button primary" :disabled="busy">Conectar</button>
+    </form>
+    <section v-else-if="cluster" class="pg-layout">
+      <aside class="panel panel-body pg-catalog" aria-label="Catálogo PostgreSQL">
+        <div class="pg-toolbar">
+          <h2>Bases</h2>
+          <button class="icon-button" title="Atualizar catálogo" aria-label="Atualizar catálogo" :disabled="busy" @click="work(loadCluster)"><Icon name="refresh"/></button>
+          <button class="icon-button" title="Criar base" aria-label="Criar base" :disabled="busy || !cluster.role.create_database" @click="actionForm = { action: 'create', name: '' }"><Icon name="plus"/></button>
+        </div>
+        <label>Base selecionada
+          <select :value="database" :disabled="busy" @change="event => work(current => loadDatabase(event.target.value, current))">
+            <option v-for="db in cluster.databases" :key="db.name" :value="db.name" :disabled="!db.connect">{{ db.name }}{{ db.name === availability.active_database ? ' · Escritura' : '' }}</option>
+          </select>
+        </label>
+        <p v-if="info" class="pg-meta">{{ activeDb?.owner }} · {{ activeDb?.encoding }} · {{ info.size }}</p>
+        <div v-if="activeDb?.owned && !protectedDb" class="pg-toolbar">
+          <button class="button" :disabled="busy" @click="actionForm = { action: 'rename', name: database }">Renomear</button>
+          <button class="button danger" :disabled="busy" @click="dropDatabase">Excluir</button>
+        </div>
+        <label>Schema
+          <select :value="schema" :disabled="busy" @change="event => work(current => loadSchema(event.target.value, current))">
+            <option v-for="item in schemas" :key="item.name" :value="item.name" :disabled="!item.access">{{ item.name }}</option>
+          </select>
+        </label>
+        <label>Filtrar objetos<input v-model="filter" type="search" placeholder="Nome ou tipo"></label>
+        <p v-if="objectLimit" class="pg-meta">Exibindo os primeiros 5.000 objetos do schema.</p>
+        <p v-if="!visibleObjects.length" class="pg-meta">Nenhum objeto encontrado.</p>
+        <ul class="pg-objects">
+          <li v-for="item in visibleObjects" :key="item.kind + ':' + item.oid">
+            <button type="button" :aria-pressed="selected?.oid === item.oid && selected?.kind === item.kind" :disabled="busy" @click="selectObject(item)">
+              <strong>{{ item.name }}</strong><small>{{ kinds[item.kind] }}<span v-if="item.signature"> · {{ item.signature }}</span></small>
+            </button>
+          </li>
+        </ul>
+      </aside>
+
+      <div class="panel panel-body pg-content">
+        <nav class="pg-toolbar pg-tabs" aria-label="Visões do gerenciador">
+          <button v-for="[key, label] in [['estrutura', 'Estrutura'], ['dados', 'Dados'], ['sql', 'SQL'], ['servidor', 'Servidor'], ['historico', 'Histórico']]" :key="key"
+            class="button" :class="{primary: section === key}" :aria-pressed="section === key" :disabled="busy || (key === 'dados' && !canBrowse)"
+            @click="key === 'dados' ? browse() : openSection(key)">{{ label }}</button>
+        </nav>
+        <p v-if="busy" class="pg-meta" role="status">Executando operação…</p>
+
+        <section v-if="section === 'estrutura'">
+          <p v-if="!detail">Selecione um objeto no catálogo para inspecionar sua estrutura.</p>
+          <template v-else>
+            <div class="pg-toolbar pg-spread"><h2>{{ schema }}.{{ detail.name }}</h2><button v-if="canBrowse" class="button" :disabled="busy" @click="sample('select')">Montar SELECT</button></div>
+            <p class="pg-meta">{{ kinds[selected.kind] }} · proprietário {{ detail.owner }}</p>
+            <p v-if="detail.comment">{{ detail.comment }}</p>
+            <pre v-if="detail.definition" class="pg-code">{{ detail.definition }}</pre>
+            <p v-if="detail.labels?.length">{{ detail.labels.join(', ') }}</p>
+            <p v-if="detail.base && detail.base !== '-'">Tipo base {{ detail.base }}</p>
+            <div v-if="detail.columns?.length" class="table-scroll"><table>
+              <thead><tr><th>Coluna</th><th>Tipo</th><th>Aceita NULL</th><th>Padrão</th></tr></thead>
+              <tbody><tr v-for="column in detail.columns" :key="column.name"><td>{{ column.name }}</td><td>{{ column.type }}</td>
+                <td>{{ column.nullable ? 'Sim' : 'Não' }}</td><td class="mono">{{ column.default || (column.identity ? 'IDENTITY' : '—') }}</td></tr></tbody>
+            </table></div>
+            <h3 v-if="detail.constraints?.length">Restrições</h3>
+            <dl v-if="detail.constraints?.length" class="pg-definitions"><template v-for="item in detail.constraints" :key="item.name"><dt>{{ item.name }}</dt><dd>{{ item.definition }}</dd></template></dl>
+            <h3 v-if="detail.indexes?.length">Índices</h3>
+            <dl v-if="detail.indexes?.length" class="pg-definitions"><template v-for="item in detail.indexes" :key="item.name"><dt>{{ item.name }}{{ item.valid ? '' : ' · inválido' }}</dt><dd>{{ item.definition }}</dd></template></dl>
+          </template>
+        </section>
+
+        <section v-if="section === 'sql'">
+          <div class="pg-toolbar pg-spread">
+            <h2>Editor SQL</h2>
+            <label class="pg-inline">Modelo
+              <select value="" @change="event => { sample(event.target.value); event.target.value = ''; }">
+                <option value="" disabled>Inserir instrução</option>
+                <option v-for="[key, label] in [['select','SELECT'], ['plan','EXPLAIN'], ['schema','CREATE SCHEMA'], ['table','CREATE TABLE'], ['column','ADD COLUMN'], ['insert','INSERT'], ['update','UPDATE'], ['delete','DELETE'], ['grant','GRANT'], ['role','CREATE ROLE'], ['vacuum','VACUUM']]" :key="key" :value="key">{{ label }}</option>
+              </select>
+            </label>
+          </div>
+          <label>Instrução SQL
+            <textarea v-model="statement" class="pg-editor mono" placeholder="SELECT current_database();" spellcheck="false" maxlength="65536" rows="9" @keydown.ctrl.enter.prevent="runSelection" @keydown.meta.enter.prevent="runSelection"/>
+          </label>
+          <div class="pg-toolbar">
+            <label class="pg-inline">Execução
+              <select v-model="mode"><option value="read">Somente leitura</option><option value="write">Gravação em transação</option><option value="maintenance">Manutenção (autocommit)</option></select>
+            </label>
+            <button class="button primary" :disabled="busy || !statement.trim()" @click="executeSql()">Executar</button>
+          </div>
+        </section>
+
+        <section v-if="section === 'dados' && grid">
+          <div class="pg-toolbar pg-spread"><h2>{{ schema }}.{{ selected.name }}</h2>
+            <div v-if="canEditRows" class="pg-toolbar"><button v-if="canOpenRowEditor" class="button primary" :disabled="busy" @click="openRow()">Novo registro</button>
+              <button class="button" :disabled="busy" @click="sample('insert')">Montar INSERT</button>
+              <button class="button" :disabled="busy" @click="sample('update')">Montar UPDATE</button>
+              <button class="button" :disabled="busy" @click="sample('delete')">Montar DELETE</button></div>
+          </div>
+          <div class="pg-toolbar"><button class="button" :disabled="busy || dataPage <= 1" @click="browse(dataPage - 1)">Anterior</button>
+            <span>Página {{ dataPage }}</span><button class="button" :disabled="busy || !grid.more" @click="browse(dataPage + 1)">Próxima</button>
+          </div>
+        </section>
+
+        <section v-if="(section === 'sql' && result) || (section === 'dados' && grid)" class="pg-result">
+          <div v-for="data in [section === 'sql' ? result : grid]" :key="section">
+            <div class="pg-toolbar pg-spread"><p role="status">{{ data.command }}<span v-if="data.columns.length"> · {{ data.rows.length }} linha(s) exibida(s)</span><span v-if="data.truncated"> · resultado limitado</span></p>
+              <button v-if="data.columns.length" class="button" @click="downloadGrid(data)"><Icon name="download"/> CSV</button></div>
+            <div v-if="data.columns.length" class="table-scroll pg-grid">
+              <table><thead><tr><th v-if="section === 'dados' && canEditExisting">Ações</th><th v-for="(column, index) in data.columns" :key="index">{{ column }}</th></tr></thead>
+                <tbody><tr v-for="(row, index) in data.rows" :key="index">
+                  <td v-if="section === 'dados' && canEditExisting"><div class="pg-toolbar">
+                    <button class="icon-button" aria-label="Editar registro" title="Editar registro" :disabled="busy" @click="openRow(index)"><Icon name="edit"/></button>
+                    <button class="icon-button" aria-label="Excluir registro" title="Excluir registro" :disabled="busy" @click="removeRow(index)"><Icon name="trash"/></button>
+                  </div></td>
+                  <td v-for="(cell, cellIndex) in row" :key="cellIndex" class="mono"><em v-if="cell === null">NULL</em><template v-else>{{ cell }}</template></td>
+                </tr></tbody></table>
+            </div>
+          </div>
+        </section>
+
+        <section v-if="section === 'servidor' && server">
+          <h2>Sessões</h2>
+          <div class="table-scroll"><table><thead><tr><th>PID</th><th>Base</th><th>Usuário</th><th>Aplicação</th><th>Estado</th><th>Espera</th><th>Bloqueado por</th></tr></thead>
+            <tbody><tr v-for="item in server.sessions" :key="item.pid"><td>{{ item.pid }}</td><td>{{ item.database }}</td><td>{{ item.username }}</td><td>{{ item.application }}</td>
+              <td>{{ item.state || '—' }}</td><td>{{ item.wait_event || '—' }}</td><td>{{ item.blocked_by.join(', ') || '—' }}</td></tr></tbody></table></div>
+          <h2>Papéis PostgreSQL</h2>
+          <div class="table-scroll"><table><thead><tr><th>Nome</th><th>Login</th><th>Criar bases</th><th>Criar papéis</th><th>Superusuário</th></tr></thead>
+            <tbody><tr v-for="item in server.roles" :key="item.name"><td>{{ item.name }}</td><td>{{ item.login ? 'Sim' : '—' }}</td>
+              <td>{{ item.create_database ? 'Sim' : '—' }}</td><td>{{ item.create_role ? 'Sim' : '—' }}</td><td>{{ item.superuser ? 'Sim' : '—' }}</td></tr></tbody></table></div>
+        </section>
+
+        <section v-if="section === 'historico'">
+          <h2>Alterações e manutenção</h2>
+          <p v-if="!history.length">Nenhuma operação registrada.</p>
+          <div v-else class="table-scroll"><table><thead><tr><th>Data</th><th>Operador</th><th>Login PostgreSQL</th><th>Base</th><th>Operação</th><th>Estado</th></tr></thead>
+            <tbody><tr v-for="entry in history" :key="entry.id"><td>{{ entry.created_at }}</td><td>{{ entry.actor }}</td><td>{{ entry.details.postgres_role }}</td>
+              <td>{{ entry.database }}</td><td>{{ entry.details.operation }}</td><td>{{ entry.action }}</td></tr></tbody></table></div>
+        </section>
+      </div>
+    </section>
+
+    <BaseModal v-if="actionForm" :title="actionForm.action === 'create' ? 'Criar base PostgreSQL' : 'Renomear base PostgreSQL'" narrow @close="!busy && (actionForm = null)">
+      <form id="pg-database-action" @submit.prevent="submitDatabase">
+        <label>Nome da base<input v-model="actionForm.name" maxlength="63" required autofocus></label>
+        <p v-if="error" class="message error" role="alert">{{ error }}</p>
+      </form>
+      <template #footer><button class="button" :disabled="busy" @click="actionForm = null">Cancelar</button>
+        <button class="button primary" form="pg-database-action" :disabled="busy || !actionForm.name.trim()">Salvar</button></template>
+    </BaseModal>
+    <BaseModal v-if="rowForm" :title="rowForm.action === 'insert' ? 'Novo registro' : 'Editar registro'" :subtitle="schema + '.' + selected.name" wide @close="!busy && (rowForm = null)">
+      <form id="pg-row-form" class="pg-row-form" @submit.prevent="saveRow">
+        <div v-for="field in rowForm.fields" :key="field.name">
+          <label>{{ field.name }} · {{ field.type }}
+            <textarea v-model="field.value" rows="2" :disabled="busy || field.useDefault || field.nullValue" maxlength="65536"/>
+          </label>
+          <div class="pg-toolbar">
+            <label v-if="field.nullable" class="pg-inline"><input v-model="field.nullValue" type="checkbox" :disabled="busy || field.useDefault"> NULL</label>
+            <label v-if="rowForm.action === 'insert'" class="pg-inline"><input v-model="field.useDefault" type="checkbox" :disabled="busy"> Usar padrão</label>
+          </div>
+        </div>
+        <p v-if="error" class="message error" role="alert">{{ error }}</p>
+      </form>
+      <template #footer><button class="button" :disabled="busy" @click="rowForm = null">Cancelar</button>
+        <button class="button primary" form="pg-row-form" :disabled="busy">Salvar registro</button></template>
+    </BaseModal>
+  </div>
+</template>
+
+<style scoped>
+.pg-layout { display:grid; grid-template-columns:minmax(13rem, 17rem) minmax(0, 1fr); gap:1rem; align-items:start; }
+.connection-form { display:grid; gap:1rem; max-width:30rem; }
+.connection-form .button { justify-self:start; }
+.pg-catalog, .pg-content { min-width:0; }
+.pg-catalog { display:grid; gap:.75rem; }
+.pg-toolbar, .pg-inline { display:flex; gap:.55rem; align-items:center; flex-wrap:wrap; }
+.pg-toolbar h2 { margin:0; }
+.pg-spread { justify-content:space-between; }
+.pg-tabs { border-bottom:1px solid var(--line, #ddd); padding-bottom:.75rem; margin-bottom:1rem; }
+.pg-tabs .button { min-height:2.15rem; }
+.pg-meta { margin:.2rem 0; color:var(--muted, #555); font-size:.875rem; }
+.pg-objects { list-style:none; margin:0; padding:0; max-height:55vh; overflow:auto; }
+.pg-objects button { display:grid; gap:.15rem; width:100%; text-align:left; background:transparent;
+  border:0; padding:.43rem; border-radius:.35rem; color:inherit; overflow-wrap:anywhere; }
+.pg-objects button:hover,.pg-objects button[aria-pressed="true"] { background:#e9edf1; }
+.pg-objects small { color:var(--muted, #555); }
+.pg-code,.pg-editor { background:#f3f5f7; color:#172338; tab-size:2; }
+.pg-code { max-height:18rem; overflow:auto; padding:.7rem; white-space:pre-wrap; overflow-wrap:anywhere; }
+.pg-editor { width:100%; min-height:11rem; resize:vertical; }
+.pg-result,.pg-definitions { margin-top:.75rem; }
+.pg-result .pg-toolbar p { margin:.3rem 0; }
+.pg-grid { max-height:36vh; }
+.pg-grid td { white-space:pre-wrap; min-width:4rem; max-width:23rem; overflow-wrap:anywhere; }
+.pg-definitions dt { font-weight:600; }
+.pg-definitions dd { margin:.2rem 0 .65rem; overflow-wrap:anywhere; }
+.pg-row-form { display:grid; gap:.75rem; }
+@media (max-width:850px) { .pg-layout { grid-template-columns:minmax(0, 1fr); } .pg-objects { max-height:14rem; } }
+</style>

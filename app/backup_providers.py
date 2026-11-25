@@ -112,12 +112,12 @@ def access_token(c, secret, transport):
     return secret['access_token']
 
 
-def s3_headers(method, uri, host, region, secret, payload_hash, extra):
+def s3_headers(method, uri, host, region, secret, payload_hash, extra, *, canonical_query=''):
     date = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     headers = {'host': host, 'x-amz-date': date, 'x-amz-content-sha256': payload_hash, **extra}
     if secret.get('session_token'): headers['x-amz-security-token'] = secret['session_token']
     names = ';'.join(sorted(headers))
-    canonical = '\n'.join([method, uri, '', ''.join(k + ':' + headers[k] + '\n' for k in sorted(headers)), names, payload_hash])
+    canonical = '\n'.join([method, uri, canonical_query, ''.join(k + ':' + headers[k] + '\n' for k in sorted(headers)), names, payload_hash])
     scope = date[:8] + '/' + region + '/s3/aws4_request'
     string = '\n'.join(['AWS4-HMAC-SHA256', date, scope, hashlib.sha256(canonical.encode()).hexdigest()])
     signing = ('AWS4' + secret['secret_access_key']).encode()

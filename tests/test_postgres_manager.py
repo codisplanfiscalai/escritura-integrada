@@ -1,0 +1,158 @@
+"""Fronteira HTTP e operações nativas em bases descartáveis."""
+import os
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+from app.api import create_app
+
+ROOT = '/api/postgres-manager'
+DSN = os.environ.get('ESCRITURA_POSTGRES_TEST_DSN')
+
+
+class ManagerAccessTests(unittest.TestCase):
+    def test_status_requires_sysadmin_and_sqlite_does_not_load_driver(self):
+        with TemporaryDirectory() as data, patch.dict(os.environ, {'ESCRITURA_DATABASE_BACKEND': 'sqlite'}):
+            with TestClient(create_app(data)) as client:
+                self.assertEqual(401, client.get(ROOT).status_code)
+                setup = client.post('/api/setup', json={'username': 'gestor', 'password': 'Senha-Escritura-123!'})
+                self.assertEqual(200, setup.status_code, setup.text)
+                client.headers['x-csrf-token'] = setup.json()['csrf_token']
+                self.assertFalse(client.get(ROOT).json()['available'])
+                unavailable = client.post(ROOT + '/cluster', json={'username': 'operador', 'password': 'teste'})
+                self.assertEqual(409, unavailable.status_code, unavailable.text)
+                new_user = client.post('/api/users', json={
+                    'username': 'consulta', 'password': 'Senha-consulta-123!', 'role': 'viewer',
+                })
+                self.assertEqual(201, new_user.status_code, new_user.text)
+                login = client.post('/api/login', json={'username': 'consulta', 'password': 'Senha-consulta-123!'})
+                self.assertEqual(200, login.status_code, login.text)
+                client.headers['x-csrf-token'] = login.json()['csrf_token']
+                self.assertEqual(403, client.get(ROOT).status_code)
+                self.assertEqual(403, client.post(ROOT + '/query', json={
+                    'username': 'operador', 'password': 'teste', 'database': 'teste', 'statement': 'SELECT 1',
+                }).status_code)
+
+
+@unittest.skipUnless(DSN, 'Requires disposable PostgreSQL 17')
+class PostgresManagerTests(unittest.TestCase):
+    def setUp(self):
+        import psycopg
+        from psycopg import sql
+        from psycopg.conninfo import conninfo_to_dict
+        from app.postgres_operational import OperationalDatabase, PostgresSettings
+
+        suffix = uuid4().hex[:16]
+        self.active = conninfo_to_dict(DSN)['dbname']
+        self.operator = 'gestor_' + suffix
+        self.schema = 'escritura_' + suffix
+        self.target = 'base_' + suffix
+        self.renamed = self.target + '_nova'
+        self.role_secret = uuid4().hex
+        self.addCleanup(self.drop_fixture)
+        self.tmp = self.enterContext(TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, {
+            'ESCRITURA_DATABASE_BACKEND': 'postgresql', 'ESCRITURA_DATABASE_URL': DSN,
+            'ESCRITURA_DATABASE_SCHEMA': self.schema,
+        }))
+        with psycopg.connect(DSN, autocommit=True) as conn:
+            conn.execute(sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(self.schema)))
+            conn.execute(sql.SQL('CREATE ROLE {} LOGIN CREATEDB PASSWORD {}').format(
+                sql.Identifier(self.operator), sql.Literal(self.role_secret)))
+        OperationalDatabase(PostgresSettings(DSN, schema=self.schema), self.tmp, initialize=True)
+        self.client = self.enterContext(TestClient(create_app(self.tmp)))
+        setup = self.client.post('/api/setup', json={'username': 'gestor', 'password': 'Senha-Escritura-123!'})
+        self.assertEqual(200, setup.status_code, setup.text)
+        self.client.headers['x-csrf-token'] = setup.json()['csrf_token']
+
+    def drop_fixture(self):
+        import psycopg
+        from psycopg import sql
+
+        with psycopg.connect(DSN, autocommit=True) as conn:
+            for database in (self.target, self.renamed):
+                conn.execute(sql.SQL('DROP DATABASE IF EXISTS {} WITH (FORCE)').format(sql.Identifier(database)))
+            conn.execute(sql.SQL('DROP SCHEMA IF EXISTS {} CASCADE').format(sql.Identifier(self.schema)))
+            conn.execute(sql.SQL('DROP ROLE IF EXISTS {}').format(sql.Identifier(self.operator)))
+
+    def post(self, path, expected=200, **body):
+        payload = {'username': self.operator, 'password': self.role_secret} | body
+        response = self.client.post(ROOT + path, json=payload)
+        self.assertEqual(expected, response.status_code, response.text)
+        return response.json()
+
+    def query(self, statement, *, mode='read', limit=200, expected=200):
+        return self.post('/query', expected, database=self.target, statement=statement, mode=mode, limit=limit)
+
+    def test_create_browse_edit_query_audit_and_drop_database(self):
+        self.assertEqual(self.active, self.client.get(ROOT).json()['active_database'])
+        cluster = self.post('/cluster')
+        self.assertTrue(cluster['role']['create_database'])
+        self.assertIn(self.active, [item['name'] for item in cluster['databases']])
+
+        self.post('/database-action', database=self.active, action='create', name=self.target)
+        metadata = self.post('/database', database=self.target)
+        self.assertIn('public', [item['name'] for item in metadata['schemas']])
+        self.query('CREATE TABLE "Amostra de dados" (id int PRIMARY KEY, nome text, observacao text)', mode='write')
+        self.query('INSERT INTO "Amostra de dados" VALUES (2, $$Turno; noite$$, NULL), (1, $$Ação$$, $$Z$$)', mode='write')
+        self.assertEqual('CREATE VIEW', self.query(
+            'CREATE VIEW painel AS SELECT id FROM "Amostra de dados"', mode='write')['command'])
+        self.query('CREATE SCHEMA controle', mode='write')
+        items = self.post('/objects', database=self.target, schema_name='public')['items']
+        table = next(item for item in items if item['kind'] == 'table')
+        target = {'database': self.target, 'schema_name': 'public', 'oid': table['oid'], 'kind': table['kind']}
+        self.assertEqual(['id', 'nome', 'observacao'], [c['name'] for c in self.post('/detail', **target)['columns']])
+        page1 = self.post('/data', **target, limit=1)
+        self.assertTrue(page1['more'])
+        self.assertEqual([['1', 'Ação', 'Z']], page1['rows'])
+        self.assertEqual([['2', 'Turno; noite', None]], self.post('/data', **target, limit=1, page=2)['rows'])
+        first = {'key': {'id': '1'}, 'version': page1['row_versions'][0]}
+        self.assertEqual(1, self.post('/row', **target, action='update', values={'observacao': None}, **first)['affected'])
+        self.assertEqual('pg_row_changed', self.post('/row', 409, **target, action='delete', **first)['code'])
+        self.assertEqual(1, self.post('/row', **target, action='insert', values={'id': '3', 'nome': 'Grade'})['affected'])
+        page3 = self.post('/data', **target, limit=1, page=3)
+        self.assertEqual([['3', 'Grade', None]], page3['rows'])
+        self.assertEqual(1, self.post('/row', **target, action='delete', key={'id': '3'},
+                                      version=page3['row_versions'][0])['affected'])
+        self.assertEqual('pg_object_missing', self.post('/detail', 404, **(target | {'schema_name': 'outro'}))['code'])
+
+        self.assertEqual('25006', self.query('UPDATE "Amostra de dados" SET nome = $$X$$', expected=400)['code'])
+        self.assertEqual('42601', self.query('SELECT 1; SELECT 2;', expected=400)['code'])
+        update = self.query('UPDATE "Amostra de dados" SET nome=$$Atualizado$$ WHERE id=1 RETURNING nome', mode='write')
+        self.assertEqual([['Atualizado']], update['rows'])
+        self.assertEqual('UPDATE 1', update['command'])
+        limited = self.query('SELECT id FROM "Amostra de dados" ORDER BY id', limit=1)
+        self.assertTrue(limited['truncated'])
+        self.assertEqual([['1']], limited['rows'])
+        self.assertEqual(['v'], self.query('SELECT NULL AS v WHERE false')['columns'])
+        self.assertEqual('pg_copy', self.query('COPY "Amostra de dados" TO STDOUT', expected=422)['code'])
+        self.assertEqual('VACUUM', self.query('VACUUM (ANALYZE) "Amostra de dados"', mode='maintenance')['command'])
+        self.assertIn(self.operator, [item['name'] for item in self.post('/server')['roles']])
+
+        history = self.client.get(ROOT + '/history').json()['items']
+        self.assertTrue(any(item['details'].get('sql_sha256') for item in history))
+        self.assertNotIn('Atualizado', str(history))
+        self.assertNotIn(self.role_secret, str(history))
+        self.post('/database-action', 409, database=self.active, action='drop', name=self.active, confirmation=self.active)
+        self.post('/database-action', database=self.target, action='rename', name=self.renamed)
+        self.post('/database-action', 422, database=self.renamed, action='drop', name=self.renamed)
+        self.post('/database-action', database=self.renamed, action='drop', name=self.renamed, confirmation=self.renamed)
+
+    def test_requires_csrf_scram_and_a_nonprivileged_postgres_role(self):
+        import psycopg
+        from psycopg import sql
+
+        self.assertEqual('pg_connection', self.post('/cluster', 403, password='Invalid-synthetic-secret')['code'])
+        response = self.client.post(ROOT + '/cluster', headers={'x-csrf-token': ''},
+                                    json={'username': self.operator, 'password': self.role_secret})
+        self.assertEqual('invalid_csrf', response.json()['code'])
+        with psycopg.connect(DSN, autocommit=True) as conn:
+            conn.execute(sql.SQL('GRANT pg_read_server_files TO {}').format(sql.Identifier(self.operator)))
+        self.assertEqual('pg_privileged_role', self.post('/cluster', 403)['code'])
+
+
+if __name__ == '__main__':
+    unittest.main()

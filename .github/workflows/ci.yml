@@ -40,6 +40,14 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U fixture -d escritura_backend_test"
           --health-interval 5s --health-timeout 5s --health-retries 12
+      minio:
+        image: ghcr.io/codisplanfiscalai/escritura-integrada-minio:RELEASE.2025-10-15T17-29-55Z-463c5a3deedda741
+        env:
+          MINIO_ROOT_USER: fixture-manager
+          MINIO_ROOT_PASSWORD: Fixture-only-MinIO-manager-123
+          MINIO_BROWSER: 'off'
+        ports:
+          - 9000:9000
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,6 +61,14 @@ jobs:
           python -m pip install --only-binary=:all: --require-hashes -r docker/runtime.lock
           python -m pip install -c build/runtime-constraints.txt -r requirements-test.txt -r requirements-postgres.txt
           python -m pip check
+      - name: Testar buckets e objetos com MinIO real
+        env:
+          PYTHONPATH: .
+          ESCRITURA_DATA_DIR: /tmp/escritura-minio-manager-ci
+          ESCRITURA_MINIO_TEST_ENDPOINT: http://127.0.0.1:9000
+          ESCRITURA_MINIO_TEST_KEY: fixture-manager
+          ESCRITURA_MINIO_TEST_SECRET: Fixture-only-MinIO-manager-123
+        run: python -m unittest -v tests.test_minio_manager
       - name: Exigir servidor real e executar provas em schemas descartáveis
         env:
           PYTHONPATH: .
@@ -63,6 +79,7 @@ jobs:
           python tests/test_postgres_backend.py
           python tests/test_postgres_migration_stage.py
           python tests/test_postgres_operational.py
+          python tests/test_postgres_manager.py
           python tests/test_dockge_bootstrap.py
       - name: Provar bloqueio de retorno SQLite e recuperação nativa acima de 512 MiB
         env:
