@@ -13,7 +13,7 @@
       ],
       "depends_on": {
         "app-data-init": {
-          "condition": "service_completed_successfully"
+          "condition": "service_healthy"
         }
       }
     },
@@ -25,7 +25,8 @@
       "entrypoint": [
         "python",
         "-m",
-        "app.container_data"
+        "app.container_data",
+        "--serve"
       ],
       "volumes": [
         {
@@ -45,15 +46,29 @@
       "cap_add": [
         "CHOWN",
         "DAC_OVERRIDE",
-        "FOWNER"
+        "FOWNER",
+        "SETUID",
+        "SETGID"
       ],
       "security_opt": [
         "no-new-privileges:true"
       ],
-      "restart": "no",
+      "restart": "unless-stopped",
       "healthcheck": {
-        "disable": true
-      }
+        "test": [
+          "CMD",
+          "test",
+          "-f",
+          "/run/escritura-init/ready"
+        ],
+        "interval": "2s",
+        "timeout": "2s",
+        "retries": 3,
+        "start_period": "60s"
+      },
+      "tmpfs": [
+        "/run/escritura-init:rw,noexec,nosuid,nodev,size=1m,uid=10001,gid=10001,mode=0700"
+      ]
     }
   }
 }

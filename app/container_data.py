@@ -1,7 +1,8 @@
-"""One-shot preparation of the app volume, before the unprivileged API starts."""
+"""Prepare operational volumes and advertise readiness to Compose."""
 import json
 import os
 from pathlib import Path
+import signal
 import stat
 import sys
 
@@ -67,21 +68,36 @@ def prepare(root=Path('/data'), uid=10001, gid=10001):
 
 
 def main():
+    args = sys.argv[1:]
+    serve = '--serve' in args
+    args = [arg for arg in args if arg != '--serve']
+    ready = Path('/run/escritura-init/ready')
     try:
         if os.geteuid() != 0:
             raise ValueError('A preparação deve ser executada pelo contêiner de inicialização.')
-        if sys.argv[1:] == ['--minio']:
+        if serve:
+            ready.unlink(missing_ok=True)
+        if args == ['--minio']:
             descriptor = os.open('/data', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             try:
                 # Preserve ownership and modes within the existing MinIO store.
                 _private(descriptor, 10001, 10001, 0o700)
             finally:
                 os.close(descriptor)
-            print('Volume do MinIO preparado para 10001:10001.')
-        elif not sys.argv[1:]:
-            print(json.dumps(prepare()))
+            print('Volume do MinIO preparado para 10001:10001.', flush=True)
+        elif not args:
+            print(json.dumps(prepare()), flush=True)
         else:
             raise ValueError('Argumento de preparação desconhecido.')
+        if serve:
+            os.setgroups([])
+            os.setgid(10001)
+            os.setuid(10001)
+            signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+            signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
+            ready.touch(mode=0o600)
+            while True:
+                signal.pause()
     except (OSError, ValueError) as exc:
         print('Preparação do volume recusada: ' + str(exc), file=sys.stderr)
         return 1

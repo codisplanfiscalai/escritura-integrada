@@ -26,6 +26,7 @@ def docker(*args, env=None):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--proxy-ca',type=Path,help='CA bundle supplied only as a BuildKit secret')
+    parser.add_argument('--image-manifest', type=Path, help='Reuse the locally validated release image')
     args=parser.parse_args()
     secret=['--secret','id=proxy_ca,src='+str(args.proxy_ca.resolve(strict=True))] if args.proxy_ca else []
     # CI's local daemon only; never follow a developer's remote Docker context.
@@ -39,6 +40,8 @@ def main():
     catalog = json.loads((ROOT / 'docker/images.lock.json').read_text())
     prefix = 'escritura-a1-fixture-' + uuid.uuid4().hex
     base, runtime = prefix + ':base', prefix + ':runtime'
+    if args.image_manifest:
+        runtime = json.loads(args.image_manifest.read_text())['images']['app']['reference']
     created = []
     images = []
     try:
@@ -53,12 +56,13 @@ def main():
         assert mounts['/run/escritura/reception-vault']['type'] == 'volume'
         assert app['read_only'] and app['cap_drop'] == ['ALL']
         assert config['volumes']['reception_vault']['name'] == prefix + '_reception_vault'
-        docker('build', *secret, '-f', 'docker/base.Dockerfile', '--build-arg',
-               'PYTHON_IMAGE=' + catalog['upstreams']['python']['reference'], '-t', base, '.')
-        images.append(base)
-        docker('build', *secret, '--target', 'reception-runtime', '--build-arg', 'RUNTIME_IMAGE=' + base,
-               '--build-arg', 'NODE_IMAGE=' + catalog['upstreams']['node']['reference'], '-t', runtime, '.')
-        images.append(runtime)
+        if not args.image_manifest:
+            docker('build', *secret, '-f', 'docker/base.Dockerfile', '--build-arg',
+                   'PYTHON_IMAGE=' + catalog['upstreams']['python']['reference'], '-t', base, '.')
+            images.append(base)
+            docker('build', *secret, '--target', 'reception-runtime', '--build-arg', 'RUNTIME_IMAGE=' + base,
+                   '--build-arg', 'NODE_IMAGE=' + catalog['upstreams']['node']['reference'], '-t', runtime, '.')
+            images.append(runtime)
         for name in ('data', 'vault', 'empty-vault', 'wrong-vault', 'backup', 'key-backup', 'restored-data', 'restored-vault'):
             volume = prefix + '-' + name
             docker('volume', 'create', '--label', 'escritura.fixture=' + prefix, volume)

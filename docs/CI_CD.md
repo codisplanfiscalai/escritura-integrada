@@ -6,7 +6,8 @@ O repositório usa `main` para versões estáveis e `develop` para entregas de d
 
 | Arquivo | Disparo | Resultado | Permissões de escrita |
 |---|---|---|---|
-| `ci.yml` | PR para `main` ou `develop` | Testes, navegador e validação das seis imagens. Alterações na política de entrega também geram binários de teste para Windows e macOS. | Nenhuma permissão de escrita no repositório ou no GHCR |
+| `ci.yml` | PR para `main` ou `develop` | Testes, navegador e validação das seis imagens. A PR usa uma versão provisória para testar o código integrado. O workflow de
+release gera os instaladores e as imagens de distribuição após o merge.
 | `release.yml` | Push em `main`/`develop` ou execução manual | Commit de versão, gates e GHCR; bundles e release completos em main e develop; sincronização após main | `contents: write` nos jobs que alteram refs/releases; `packages: write` somente em publicação; `actions: write` somente para dispatch e limpeza de caches em job separado |
 | `cache-cleanup.yml` | Diariamente às 04:23 UTC na branch padrão; manual em `main`/`develop`; também ao terminar release confiável | Plano ou exclusão limitada de caches elegíveis, com relatório | `actions: write`; não exclui releases |
 
@@ -20,7 +21,16 @@ Alterações na política de entrega também geram binários de teste na PR. Os 
 
 A modalidade `ghcr_only` continua coberta para uma pausa explícita futura em `develop`, controlada pela constante versionada. `main` exige a distribuição completa.
 
-Na PR e na release, três runners Linux testam grupos distintos de módulos Python. Chromium usa a mesma interface compilada e roda em paralelo. O gate Linux confere versão, SHA e inventário dos grupos antes de consolidar o relatório. Windows verifica o executável e o instalador. macOS verifica instalação e interface nas duas arquiteturas. A release também executa os testes nativos de A1 e publica somente após a aprovação dos gates.
+A PR distribui os testes de domínio em três grupos Linux, com Chromium em
+paralelo e uma compilação da interface para a execução das provas. A publicação
+reaproveita os relatórios de uma PR aprovada quando a árvore testada coincide
+com a integrada. Um push direto, teste ausente ou árvore diferente aciona a
+validação completa. Os artefatos da PR retêm a versão e o SHA que foram testados.
+
+A construção de imagens e binários ocorre na release. Windows, macOS e Docker
+executam em paralelo com os testes dos próprios instaladores e imagens. A prova
+do cofre A1 aproveita a imagem construída para a publicação.
+
 
 ## Política SemVer
 

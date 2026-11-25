@@ -93,6 +93,10 @@ def create_app(data_dir=None, demo=False):
     register_docker_updates(application, core)
     from .backups import register as register_backups
     register_backups(application, core)
+    from .postgres_manager import register as register_postgres_manager
+    register_postgres_manager(application, database)
+    from .minio_manager import register as register_minio_manager
+    register_minio_manager(application, database)
     from .integrations import register as register_integrations
     register_integrations(application, database)
     frontend = Path(__file__).resolve().parents[1] / "frontend" / "dist"
@@ -168,7 +172,8 @@ def create_app(data_dir=None, demo=False):
                     permission_cid = session['active_company_id']
                 if routine and permission_cid is None and not (routine=='lookup' and session['user']['role']=='admin'):
                     return JSONResponse({'detail':'Ative uma empresa antes de acessar esta rotina.','code':'no_company'},409)
-                writing = mutating and path not in {'/api/context', '/api/logout'}
+                from .tool_access import read_only_route
+                writing = mutating and path not in {'/api/context', '/api/logout'} and not read_only_route(path, method)
                 try:
                     await run_in_threadpool(core.authorize, session['user'], permission_cid, writing, privileged, routine, action or 'read')
                 except DomainError as exc:
