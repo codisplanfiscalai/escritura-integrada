@@ -131,6 +131,8 @@ def route_policy(path, method, query, payload, session):
     if path == '/api/sped/obligations' and method == 'GET':
         # Global metadata only; authentication remains enforced by middleware.
         return None, None, False
+    if re.match(r'^/api/(postgres-manager|minio-manager)(/|$)', path):
+        return None, None, True
     if path in {'/api/context', '/api/logout', '/api/permissions/me', '/api/permissions/catalog'}:
         return None, None, False
     if re.match(r'^/api/(users|groups|access-audit|storage|docker-updates|backups)(/|$)', path):
