@@ -8,8 +8,9 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-IMAGE_NAMES = ("base", "app", "redis", "postgres", "mysql", "minio")
 OPTIONAL_NAMES = ("redis", "postgres", "mysql", "minio")
+SERVICE_IMAGE_NAMES = (*OPTIONAL_NAMES, "pgadmin", "opens3")
+IMAGE_NAMES = ("base", "app", *SERVICE_IMAGE_NAMES)
 GHCR_PREFIX = "ghcr.io/codisplanfiscalai/escritura-integrada"
 SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$")
 DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -47,15 +48,16 @@ def load_catalog(root=ROOT):
     if catalog.get("schema_version") != 1 or catalog.get("platforms") != ["linux/amd64"]:
         raise ValueError("Catálogo deve declarar schema 1 e linux/amd64.")
     if set(catalog["images"]) != set(IMAGE_NAMES):
-        raise ValueError("Catálogo deve conter app, base, redis, postgres, mysql e minio.")
+        raise ValueError("Catálogo de imagens incompleto ou com entradas inesperadas.")
     for name, item in catalog["images"].items():
         expected = GHCR_PREFIX + ("" if name == "app" else "-" + name)
         if item["repository"] != expected or not (root / item["dockerfile"]).is_file():
             raise ValueError("Repositório ou Dockerfile inválido: " + name)
     for name, item in catalog["upstreams"].items():
-        if not DIGEST.fullmatch(item["digest"]) or "latest" in item["tag"]:
+        tag = item["tag"]
+        if not DIGEST.fullmatch(item["digest"]) or (tag is not None and (not tag or "latest" in tag)):
             raise ValueError("Upstream sem versão/digest fixo: " + name)
-        if item["reference"] != item["repository"] + ":" + item["tag"] + "@" + item["digest"]:
+        if item["reference"] != item["repository"] + (":" + tag if tag else "") + "@" + item["digest"]:
             raise ValueError("Referência upstream incoerente: " + name)
     source = catalog["minio_source"]
     if not SHA.fullmatch(source["commit"]) or not re.fullmatch(r"[0-9a-f]{64}", source["sha256"]):
@@ -114,7 +116,8 @@ def image_plan(version, channel, revision, root=ROOT):
                        ("golang", cat["upstreams"]["golang"]["reference"].encode()),
                        ("base", images["base"]["content_id"].encode())]
         else:
-            paths += ["docker/mirrors/" + name + "-entrypoint.sh"]
+            if name not in {"pgadmin", "opens3"}:
+                paths += ["docker/mirrors/" + name + "-entrypoint.sh"]
             values += [("upstream", cat["upstreams"][name]["reference"].encode())]
         values += [(path, (root / path).read_bytes()) for path in paths]
         item["content_id"] = content_id(values)
@@ -124,7 +127,7 @@ def image_plan(version, channel, revision, root=ROOT):
             item["tag"] = "py" + cat["upstreams"]["python"]["tag"].split("-")[0] + "-" + item["content_id"][:16]
         else:
             upstream_tag = cat["minio_source"]["version"] if name == "minio" else cat["upstreams"][name]["tag"]
-            item["tag"] = upstream_tag + "-" + item["content_id"][:16]
+            item["tag"] = (upstream_tag or "snapshot") + "-" + item["content_id"][:16]
         item.update(reference=item["repository"] + ":" + item["tag"], digest=None, image_id=None)
         images[name] = item
     return {"schema_version": 1, "version": version, "channel": channel,
@@ -139,7 +142,7 @@ def validate_manifest(data, require_published=True):
     if data.get("platform") != "linux/amd64" or not SHA.fullmatch(data.get("source_sha", "")):
         raise ValueError("Plataforma/SHA inválidos no manifesto.")
     if set(data.get("images", {})) != set(IMAGE_NAMES):
-        raise ValueError("Manifesto deve incluir as seis imagens.")
+        raise ValueError("Manifesto deve incluir todas as imagens do catálogo.")
     if require_published and data.get("status") != "published":
         raise ValueError("Pacote distribuível exige manifesto de publicação, não de planejamento/validação.")
     for name, item in data["images"].items():

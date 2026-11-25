@@ -8,10 +8,10 @@ import sys
 import zipfile
 from pathlib import Path
 
-from image_tools import ROOT, OPTIONAL_NAMES, read_json, sha256_file, validate_manifest, write_json
+from image_tools import ROOT, SERVICE_IMAGE_NAMES, read_json, sha256_file, validate_manifest, write_json
 
 
-def deployment_env(manifest, environment):
+def deployment_env(manifest, environment, *, support_aliases=False):
     if environment not in {"production", "develop"}:
         raise ValueError("Ambiente de deploy inválido.")
     port = "8000" if environment == "production" else "8001"
@@ -24,9 +24,10 @@ def deployment_env(manifest, environment):
             "ESCRITURA_APP_DATA_BIND=", "ESCRITURA_POSTGRES_DATA_BIND=", "ESCRITURA_DATABASE_SCHEMA=public", "ESCRITURA_MIGRATION_SOURCE=",
             "ESCRITURA_BIND=127.0.0.1", "ESCRITURA_PORT=" + port,
             "ESCRITURA_IMAGE=" + app_reference, "ESCRITURA_COOKIE_SECURE=0", "",
-            "# PostgreSQL operacional obrigatório; demais serviços opcionais."]
-    for name in OPTIONAL_NAMES:
-        rows.append(name.upper() + "_IMAGE=" + manifest["images"][name]["reference"])
+            "# PostgreSQL operacional e pgAdmin; Redis, MySQL, MinIO e OpenS3 opcionais."]
+    for name in SERVICE_IMAGE_NAMES:
+        image = manifest["images"][name]
+        rows.append(name.upper() + "_IMAGE=" + (image["repository"] + ":latest" if support_aliases else image["reference"]))
     rows += ["", "# POSTGRES_PASSWORD obrigatório; mínimo 16 caracteres por senha.",
              "REDIS_PASSWORD=", "POSTGRES_DB=escritura", "POSTGRES_USER=escritura", "POSTGRES_PASSWORD=",
              "MYSQL_DATABASE=escritura", "MYSQL_USER=escritura", "MYSQL_PASSWORD=", "MYSQL_ROOT_PASSWORD=",
@@ -42,7 +43,7 @@ def release_compose(manifest):
     """Override explícito: só imagens/pull policy, nunca dados ou configuração privada."""
     services = {
         name: {"image": manifest["images"][name]["reference"], "pull_policy": "missing"}
-        for name in ("app", *OPTIONAL_NAMES)
+        for name in ("app", *SERVICE_IMAGE_NAMES)
     }
     services['app-data-init'] = dict(services['app'])
     services['minio-data-init'] = dict(services['app'])
@@ -65,7 +66,7 @@ def package(manifest, output_dir, root=ROOT):
             "compose.yaml": (root / "deploy" / environment / "compose.yaml").read_bytes(),
             "compose.ferramentas.yaml": (root / "deploy" / "compose.ferramentas.yaml").read_bytes(),
             ".env": deployment_env(manifest, environment).encode(),
-            ".env.example": deployment_env(manifest, environment).encode(),
+            ".env.example": deployment_env(manifest, environment, support_aliases=True).encode(),
             "images.json": (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode(),
             "LEIA-ME.txt": readme(manifest, environment).encode(),
             "DEPLOY.md": (root / "docs/DEPLOY.md").read_text(encoding="utf-8").replace("(DOCKER_STORAGE.md", "(STORAGE.md").encode(),

@@ -10,7 +10,7 @@ SYNC = {'Windows-x64': ('windows-x64', '.exe'), 'macOS-arm64': ('macos-arm64', '
         'macOS-x64': ('macos-x64', '.dmg'), 'Linux-amd64': ('linux-amd64', '.deb')}
 
 
-def prepare(source, output, version, sync_version, full=True):
+def sync_packages(source, sync_version):
     packages = []
     for label, (platform, extension) in SYNC.items():
         folder = source / ('Escritura-Sync-' + label)
@@ -23,6 +23,11 @@ def prepare(source, output, version, sync_version, full=True):
         if expected.get(path.name) != build_hash:
             raise ValueError(f'Checksum do binário Sync divergente para {label}.')
         packages.append(('sync', sync_version, platform, path, f'EscrituraSync-{sync_version}-{platform}{extension}'))
+    return packages
+
+
+def prepare(source, output, version, sync_version, full=True):
+    packages = sync_packages(source, sync_version)
     if full:
         prefix = 'EscrituraIntegrada-' + version
         windows = source / 'windows-dist'

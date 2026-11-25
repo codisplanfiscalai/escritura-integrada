@@ -89,7 +89,9 @@ const menus=[
 {id:'groups',label:'Grupos de usuários',icon:'layers',component:GroupsView,module:'system',admin:true},
 {id:'storage',label:'Arquivos e backup',icon:'folder',component:StorageView,module:'system',routine:'system.storage'},
 {id:'audit',label:'Auditoria',icon:'shield',component:SettingsView,module:'system',routine:'system.audit',props:{initialSection:'audit'}}];
-const permittedMenus=computed(()=>menus.filter(m=>(!m.admin||state.session?.user?.role==='admin')&&(!m.routine||can(m.routine))&&(!m.tool||state.session?.tools?.includes(m.tool))));
+const permittedMenus=computed(()=>menus
+  .filter(m=>(!m.admin||state.session?.user?.role==='admin')&&(!m.routine||can(m.routine))&&(!m.tool||state.session?.tools?.includes(m.tool)))
+  .map(m=>m.tool==='postgres'&&state.session?.vendor_tools?.postgres?{...m,label:'pgAdmin 4'}:m));
 const navGroups=computed(()=>Object.entries({registrations:'Cadastros',...moduleNames,tools:'Ferramentas'}).map(([id,name])=>({id,name,items:permittedMenus.value.filter(m=>m.module===id)})).filter(g=>g.items.length));
 
 const workspaceKey=ref(0);let navigationId=0;

@@ -175,6 +175,36 @@
           "os": "linux"
         }
       ]
+    },
+    "opens3": {
+      "repository": "docker.io/opens3/console",
+      "tag": null,
+      "digest": "sha256:5cd26c5c3dab49eca5cf1da012e9389db9602e1996f2f4cbffb9d22207a73aae",
+      "reference": "docker.io/opens3/console@sha256:5cd26c5c3dab49eca5cf1da012e9389db9602e1996f2f4cbffb9d22207a73aae",
+      "source_url": "https://github.com/opens3/console/tree/78fe28aac68393f3762899b544bccd4b5b2f616e",
+      "verified_by": "Docker Registry API v2 manifest and binary VCS revision",
+      "platforms": [
+        {"architecture": "amd64", "os": "linux"},
+        {"architecture": "arm64", "os": "linux"}
+      ]
+    },
+    "pgadmin": {
+      "repository": "docker.io/dpage/pgadmin4",
+      "tag": "9.19",
+      "digest": "sha256:3591b3d02910dcd817dec6fcaa681c278ba6966945283dd0ea0042731c330c83",
+      "reference": "docker.io/dpage/pgadmin4:9.19@sha256:3591b3d02910dcd817dec6fcaa681c278ba6966945283dd0ea0042731c330c83",
+      "source_url": "https://github.com/pgadmin-org/pgadmin4",
+      "verified_by": "Docker Registry API v2 manifest bytes + Docker-Content-Digest",
+      "platforms": [
+        {
+          "architecture": "amd64",
+          "os": "linux"
+        },
+        {
+          "architecture": "arm64",
+          "os": "linux"
+        }
+      ]
     }
   },
   "minio_source": {
@@ -210,6 +240,14 @@
     "minio": {
       "repository": "ghcr.io/codisplanfiscalai/escritura-integrada-minio",
       "dockerfile": "docker/minio.Dockerfile"
+    },
+    "pgadmin": {
+      "repository": "ghcr.io/codisplanfiscalai/escritura-integrada-pgadmin",
+      "dockerfile": "docker/mirrors/pgadmin.Dockerfile"
+    },
+    "opens3": {
+      "repository": "ghcr.io/codisplanfiscalai/escritura-integrada-opens3",
+      "dockerfile": "docker/mirrors/opens3.Dockerfile"
     }
   }
 }

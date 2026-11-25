@@ -13,6 +13,7 @@ O aplicativo é uma única imagem: API Python e interface Vue compilada, com per
 | `escritura-integrada-redis` | Redis upstream + validação de credenciais | Perfil `redis`, opcional e interno |
 | `escritura-integrada-postgres` | PostgreSQL upstream + validação de credenciais | Banco operacional obrigatório e interno |
 | `escritura-integrada-mysql` | MySQL upstream + validação de credenciais | Perfil `mysql`, opcional e interno |
+| `escritura-integrada-pgadmin` | pgAdmin 4 oficial espelhado no GHCR da Codisplan | Administração do PostgreSQL pela sessão do Escritura |
 | `escritura-integrada-minio` | MinIO compilado do fonte oficial fixado | Perfil `minio`, opcional e interno |
 
 O serviço de arquivos usa o MinIO quando configurado no ambiente do app. O LEIA-ME.txt do pacote descreve a migração para PostgreSQL e a conferência dos objetos no bucket.
@@ -85,7 +86,7 @@ Para consumo privado, o GitHub orienta token com permissão de leitura de pacote
 
 ## Imagens para uso offline
 
-Baixe também `EscrituraIntegrada-<versão>-linux-amd64-images.tar.gz`, seu `.sha256` e `.manifest.json`. O arquivo inclui as seis imagens, sem depender do download de bases ou mirrors durante a instalação. Docker Engine/Desktop e Compose devem estar instalados previamente; o pacote de imagens não instala o Docker.
+Baixe também `EscrituraIntegrada-<versão>-linux-amd64-images.tar.gz`, seu `.sha256` e `.manifest.json`. O arquivo inclui as sete imagens do catálogo, inclusive o pgAdmin, sem depender do download de bases ou mirrors durante a instalação. Docker Engine/Desktop e Compose devem estar instalados previamente; o pacote de imagens não instala o Docker.
 
 Confira a integridade:
 
@@ -97,7 +98,9 @@ docker load -i EscrituraIntegrada-<versão>-linux-amd64-images.tar.gz
 docker compose up -d --pull never
 ```
 
-No PowerShell, `Get-FileHash -Algorithm SHA256 <arquivo>` permite comparar o hash com o manifesto. `docker load` aceita o arquivo comprimido. Para fixar a publicação offline, altere somente ESCRITURA_IMAGE e REDIS_IMAGE, POSTGRES_IMAGE, MYSQL_IMAGE e MINIO_IMAGE no .env para os campos reference correspondentes de images.json. Preserve projeto, portas, dados e credenciais. O manifesto guarda digests e IDs para conferência; o tar contém as tags versionadas, não os canais móveis. Não é necessário outro Compose e não se depende da preservação de RepoDigests por docker save/load.
+No PowerShell, `Get-FileHash -Algorithm SHA256 <arquivo>` permite comparar o hash com o manifesto. `docker load` aceita o arquivo comprimido. Para fixar a publicação offline, altere somente `ESCRITURA_IMAGE`, `REDIS_IMAGE`, `POSTGRES_IMAGE`, `MYSQL_IMAGE`, `MINIO_IMAGE` e `PGADMIN_IMAGE` no `.env` para os campos reference correspondentes de images.json. Preserve projeto, portas, dados e credenciais. O manifesto guarda digests e IDs para conferência; o tar contém as tags versionadas, não os canais móveis. Não é necessário outro Compose e não se depende da preservação de RepoDigests por docker save/load.
+
+O Compose usa o espelho `ghcr.io/codisplanfiscalai/escritura-integrada-pgadmin`. A CI usa o upstream fixado por digest para produzir o espelho. O arquivo offline inclui a mesma imagem publicada e validada. O OpenS3 é um console complementar distribuído separadamente.
 
 O exportador grava o tar comprimido por streaming. No runner isolado, `--verify-load` recusa containers em uso, remove somente as tags do manifesto, carrega o bundle, confere os IDs e executa novamente o smoke com `--pull never`. `offline_load_verified: true` só é escrito depois desse teste real. A ausência dessa marca significa que a carga ainda não foi demonstrada por esse artefato.
 

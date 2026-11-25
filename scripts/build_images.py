@@ -129,7 +129,7 @@ def build_args(name, manifest, catalog, publish):
     args = {"CONTENT_ID": images[name]["content_id"], "SOURCE_REVISION": manifest["source_sha"]}
     if name == "base":
         args["PYTHON_IMAGE"] = catalog["upstreams"]["python"]["reference"]
-    elif name in {"redis", "postgres", "mysql"}:
+    elif name in {"redis", "postgres", "mysql", "pgadmin", "opens3"}:
         args["UPSTREAM_IMAGE"] = catalog["upstreams"][name]["reference"]
     else:
         base = images["base"]

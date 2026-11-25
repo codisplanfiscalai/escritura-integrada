@@ -6,14 +6,23 @@ import argparse
 import json
 from pathlib import Path
 
-from image_tools import ROOT, OPTIONAL_NAMES, image_plan
+from image_tools import ROOT, OPTIONAL_NAMES, SERVICE_IMAGE_NAMES, image_plan
 from deploy_storage import TARGETS
 
 
 def sync(root=ROOT, check=False):
     root = Path(root)
     plan = image_plan((root / "VERSION").read_text().strip(), "develop", "0" * 40, root)
+    consoles_path = root / "deploy" / "compose.ferramentas.yaml"
+    consoles = json.loads(consoles_path.read_text())
+    for name in ("pgadmin", "opens3"):
+        consoles["services"][name]["image"] = "${" + name.upper() + "_IMAGE:-" + plan["images"][name]["reference"] + "}"
     changed = []
+    wanted = json.dumps(consoles, ensure_ascii=False, indent=2) + "\n"
+    if consoles_path.read_text() != wanted:
+        changed.append(str(consoles_path.relative_to(root)))
+        if not check:
+            consoles_path.write_text(wanted)
     for environment in ("production", "develop"):
         folder = root / "deploy" / environment
         path = folder / "compose.yaml"
@@ -21,6 +30,13 @@ def sync(root=ROOT, check=False):
         # ESCRITURA_IMAGE pode apontar para os aliases mutáveis develop/latest.
         # Referências fixadas no .env e --pull never preservam o fluxo offline.
         data["services"]["app"]["pull_policy"] = "always"
+        # Dockge starts one Compose file. Keep the retrofit overlay and both
+        # default deployments synchronized.
+        data["services"]["app"]["environment"].update(consoles["services"]["app"]["environment"])
+        for name in ("pgadmin", "opens3"):
+            data["services"][name] = consoles["services"][name]
+        # Compose rejects duplicate security_opt values when loading the overlay.
+        data["services"]["opens3"] = {**consoles["services"]["opens3"], "security_opt": ["no-new-privileges:true"]}
         for name, target in TARGETS.items():
             if name in {"app", "postgres"}:
                 continue
@@ -42,7 +58,8 @@ def sync(root=ROOT, check=False):
             "type": "volume", "source": "reception_vault",
             "target": "/run/escritura/reception-vault",
         }]
-        data["volumes"] = {"reception_vault": {}, "app_data": {}, "postgres_data": {}}
+        data["volumes"] = {"reception_vault": {}, "app_data": {}, "postgres_data": {},
+                           "pgadmin_data": consoles["volumes"]["pgadmin_data"]}
         for name in OPTIONAL_NAMES:
             data["services"][name]["image"] = "${" + name.upper() + "_IMAGE:-" + plan["images"][name]["reference"] + "}"
         wanted = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
@@ -52,9 +69,14 @@ def sync(root=ROOT, check=False):
                 path.write_text(wanted)
         env_path = folder / ".env.example"
         lines = env_path.read_text().splitlines()
-        for name in OPTIONAL_NAMES:
+        for name in SERVICE_IMAGE_NAMES:
             key = name.upper() + "_IMAGE="
-            lines = [key + plan["images"][name]["reference"] if line.startswith(key) else line for line in lines]
+            reference = key + plan["images"][name]["repository"] + ":latest"
+            if any(line.startswith(key) for line in lines):
+                lines = [reference if line.startswith(key) else line for line in lines]
+            else:
+                last_image = max(i for i, line in enumerate(lines) if "_IMAGE=" in line)
+                lines.insert(last_image + 1, reference)
         wanted_env = "\n".join(lines) + "\n"
         if env_path.read_text() != wanted_env:
             changed.append(str(env_path.relative_to(root)))

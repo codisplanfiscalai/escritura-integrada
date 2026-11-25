@@ -1,84 +1,105 @@
-# Run alongside the Escritura Compose file. Both consoles listen only on
-# loopback in the app network namespace; the Escritura checks every request.
-services:
-  app:
-    environment:
-      ESCRITURA_PGADMIN_ENABLED: "1"
-      ESCRITURA_OPENS3_ENABLED: "1"
-
-  pgadmin:
-    image: dpage/pgadmin4:9.19@sha256:3591b3d02910dcd817dec6fcaa681c278ba6966945283dd0ea0042731c330c83
-    pull_policy: missing
-    network_mode: service:app
-    restart: unless-stopped
-    environment:
-      SCRIPT_NAME: /ferramentas/pgadmin
-      PGADMIN_DISABLE_POSTFIX: "1"
-      PGADMIN_LISTEN_ADDRESS: 127.0.0.1
-      PGADMIN_LISTEN_PORT: "5050"
-      PGADMIN_DEFAULT_EMAIL: bootstrap@admin.escritura.example.com
-      PGADMIN_SERVER_JSON_FILE: /tmp/escritura-servers.json
-      PGADMIN_CONFIG_AUTHENTICATION_SOURCES: "['webserver']"
-      PGADMIN_CONFIG_WEBSERVER_AUTO_CREATE_USER: "True"
-      PGADMIN_CONFIG_WEBSERVER_REMOTE_USER: "'HTTP_X_ESCRITURA_USER'"
-      PGADMIN_CONFIG_WEBSERVER_REMOTE_USER_FROM_HEADER: "True"
-      PGADMIN_CONFIG_WEBSERVER_TRUSTED_PROXIES: "['127.0.0.1']"
-      PGADMIN_CONFIG_CHECK_EMAIL_DELIVERABILITY: "False"
-      PGADMIN_CONFIG_SESSION_COOKIE_NAME: "'escritura_pgadmin'"
-      PGADMIN_CONFIG_ALLOW_SAVE_PASSWORD: "False"
-      ESCRITURA_PGADMIN_BOOTSTRAP_SECRET: "${POSTGRES_PASSWORD:?Defina a senha PostgreSQL}"
-      ESCRITURA_PGADMIN_DATABASE: "${POSTGRES_DB:-escritura}"
-      ESCRITURA_PGADMIN_USER: "${POSTGRES_USER:-escritura}"
-    entrypoint:
-      - /bin/sh
-      - -ec
-      - |
-        exec /venv/bin/python3 - <<'PY'
-        from hashlib import sha256
-        import json
-        import os
-        from pathlib import Path
-        from secrets import token_urlsafe
-        secret = os.environ.pop('ESCRITURA_PGADMIN_BOOTSTRAP_SECRET')
-        os.environ['PGADMIN_CONFIG_WEBSERVER_SHARED_SECRET'] = repr(sha256(
-            b'escritura-pgadmin-webserver-v1\0' + secret.encode()).hexdigest())
-        os.environ['PGADMIN_DEFAULT_PASSWORD'] = token_urlsafe(32)
-        # pgAdmin's documented key hook unlocks the Webserver-authenticated session.
-        hook = Path('/var/lib/pgadmin/.escritura-master-key')
-        try:
-            with os.fdopen(os.open(hook, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o700), 'w') as stream:
-                stream.write("#!/bin/sh\nprintf '%s\\n' " + token_urlsafe(32) + "\n")
-        except FileExistsError:
-            pass
-        os.environ['PGADMIN_CONFIG_MASTER_PASSWORD_HOOK'] = repr(str(hook))
-        with open(os.environ['PGADMIN_SERVER_JSON_FILE'], 'w', encoding='utf-8') as stream:
-            json.dump({'Servers': {'1': {'Name': 'PostgreSQL do Escritura', 'Group': 'Escritura',
-                       'Host': 'postgres', 'Port': 5432, 'MaintenanceDB': os.environ['ESCRITURA_PGADMIN_DATABASE'],
-                       'Username': os.environ['ESCRITURA_PGADMIN_USER'], 'SSLMode': 'prefer', 'Shared': True}}}, stream)
-        os.execv('/entrypoint.sh', ['/entrypoint.sh'])
-        PY
-    volumes:
-      - pgadmin_data:/var/lib/pgadmin
-
-  opens3:
-    image: opens3/console@sha256:5cd26c5c3dab49eca5cf1da012e9389db9602e1996f2f4cbffb9d22207a73aae
-    pull_policy: missing
-    profiles: [opens3]
-    network_mode: service:app
-    restart: unless-stopped
-    command: ["--certs-dir", "/tmp/console-certs"]
-    environment:
-      CONSOLE_HOSTNAME: 127.0.0.1
-      CONSOLE_PORT: "9090"
-      CONSOLE_SUBPATH: /ferramentas/opens3
-      CONSOLE_MINIO_SERVER: "${ESCRITURA_MINIO_ENDPOINT:-http://minio:9000}"
-      CONSOLE_MINIO_REGION: "${ESCRITURA_MINIO_REGION:-us-east-1}"
-      CONSOLE_PBKDF_PASSPHRASE: "${ESCRITURA_OPENS3_PASSPHRASE:-${POSTGRES_PASSWORD:?Defina a senha PostgreSQL}}"
-      CONSOLE_PBKDF_SALT: "${ESCRITURA_OPENS3_SALT:-escritura-opens3-v1}"
-    read_only: true
-    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=8m"]
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-
-volumes:
-  pgadmin_data: {}
+{
+  "services": {
+    "app": {
+      "environment": {
+        "ESCRITURA_PGADMIN_ENABLED": "1",
+        "ESCRITURA_OPENS3_ENABLED": "1"
+      }
+    },
+    "pgadmin": {
+      "image": "${PGADMIN_IMAGE:-ghcr.io/codisplanfiscalai/escritura-integrada-pgadmin:9.19-a3db8d58d831fb57}",
+      "pull_policy": "missing",
+      "network_mode": "service:app",
+      "restart": "unless-stopped",
+      "environment": {
+        "SCRIPT_NAME": "/ferramentas/pgadmin",
+        "PGADMIN_DISABLE_POSTFIX": "1",
+        "PGADMIN_LISTEN_ADDRESS": "127.0.0.1",
+        "PGADMIN_LISTEN_PORT": "5050",
+        "PGADMIN_DEFAULT_EMAIL": "bootstrap@admin.escritura.example.com",
+        "PGADMIN_SERVER_JSON_FILE": "/tmp/escritura-servers.json",
+        "PGADMIN_CONFIG_AUTHENTICATION_SOURCES": "['webserver']",
+        "PGADMIN_CONFIG_WEBSERVER_AUTO_CREATE_USER": "True",
+        "PGADMIN_CONFIG_WEBSERVER_REMOTE_USER": "'HTTP_X_ESCRITURA_USER'",
+        "PGADMIN_CONFIG_WEBSERVER_REMOTE_USER_FROM_HEADER": "True",
+        "PGADMIN_CONFIG_WEBSERVER_TRUSTED_PROXIES": "['127.0.0.1']",
+        "PGADMIN_CONFIG_CHECK_EMAIL_DELIVERABILITY": "False",
+        "PGADMIN_CONFIG_SESSION_COOKIE_NAME": "'escritura_pgadmin'",
+        "PGADMIN_CONFIG_ALLOW_SAVE_PASSWORD": "False",
+        "ESCRITURA_PGADMIN_BOOTSTRAP_SECRET": "${POSTGRES_PASSWORD:?Defina a senha PostgreSQL}",
+        "ESCRITURA_PGADMIN_DATABASE": "${POSTGRES_DB:-escritura}",
+        "ESCRITURA_PGADMIN_USER": "${POSTGRES_USER:-escritura}"
+      },
+      "entrypoint": [
+        "/bin/sh",
+        "-ec",
+        "exec /venv/bin/python3 - <<'PY'\nfrom hashlib import sha256\nimport json\nimport os\nfrom pathlib import Path\nfrom secrets import token_urlsafe\nsecret = os.environ.pop('ESCRITURA_PGADMIN_BOOTSTRAP_SECRET')\nos.environ['PGADMIN_CONFIG_WEBSERVER_SHARED_SECRET'] = repr(sha256(\n    b'escritura-pgadmin-webserver-v1\\0' + secret.encode()).hexdigest())\nos.environ['PGADMIN_DEFAULT_PASSWORD'] = token_urlsafe(32)\n# pgAdmin's documented key hook unlocks the Webserver-authenticated session.\nhook = Path('/var/lib/pgadmin/.escritura-master-key')\ntry:\n    with os.fdopen(os.open(hook, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o700), 'w') as stream:\n        stream.write(\"#!/bin/sh\\nprintf '%s\\\\n' \" + token_urlsafe(32) + \"\\n\")\nexcept FileExistsError:\n    pass\nos.environ['PGADMIN_CONFIG_MASTER_PASSWORD_HOOK'] = repr(str(hook))\nwith open(os.environ['PGADMIN_SERVER_JSON_FILE'], 'w', encoding='utf-8') as stream:\n    json.dump({'Servers': {'1': {'Name': 'PostgreSQL do Escritura', 'Group': 'Escritura',\n               'Host': 'postgres', 'Port': 5432, 'MaintenanceDB': os.environ['ESCRITURA_PGADMIN_DATABASE'],\n               'SharedUsername': os.environ['ESCRITURA_PGADMIN_USER'], 'SSLMode': 'prefer', 'Shared': True}}}, stream)\nos.execv('/entrypoint.sh', ['/entrypoint.sh'])\nPY\n"
+      ],
+      "volumes": [
+        "pgadmin_data:/var/lib/pgadmin"
+      ],
+      "platform": "linux/amd64",
+      "depends_on": {
+        "app": {
+          "condition": "service_started",
+          "restart": true
+        }
+      },
+      "cap_drop": [
+        "ALL"
+      ],
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "/venv/bin/python3",
+          "-c",
+          "import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:5050/ferramentas/pgadmin/misc/ping', timeout=3).read()==b'PING'"
+        ],
+        "interval": "30s",
+        "timeout": "5s",
+        "start_period": "90s",
+        "retries": 4
+      }
+    },
+    "opens3": {
+      "image": "${OPENS3_IMAGE:-ghcr.io/codisplanfiscalai/escritura-integrada-opens3:snapshot-6988d615102968de}",
+      "pull_policy": "missing",
+      "profiles": [
+        "minio",
+        "opens3"
+      ],
+      "platform": "linux/amd64",
+      "network_mode": "service:app",
+      "depends_on": {
+        "app": {
+          "condition": "service_started",
+          "restart": true
+        }
+      },
+      "restart": "unless-stopped",
+      "command": [
+        "--certs-dir",
+        "/tmp/console-certs"
+      ],
+      "environment": {
+        "CONSOLE_HOSTNAME": "127.0.0.1",
+        "CONSOLE_PORT": "9090",
+        "CONSOLE_SUBPATH": "/ferramentas/opens3",
+        "CONSOLE_MINIO_SERVER": "${ESCRITURA_MINIO_ENDPOINT:-http://minio:9000}",
+        "CONSOLE_MINIO_REGION": "${ESCRITURA_MINIO_REGION:-us-east-1}",
+        "CONSOLE_PBKDF_PASSPHRASE": "${ESCRITURA_OPENS3_PASSPHRASE:-${POSTGRES_PASSWORD:?Defina a senha PostgreSQL}}",
+        "CONSOLE_PBKDF_SALT": "${ESCRITURA_OPENS3_SALT:-escritura-opens3-v1}"
+      },
+      "read_only": true,
+      "tmpfs": [
+        "/tmp:rw,noexec,nosuid,nodev,size=8m"
+      ],
+      "cap_drop": [
+        "ALL"
+      ]
+    }
+  },
+  "volumes": {
+    "pgadmin_data": {}
+  }
+}
