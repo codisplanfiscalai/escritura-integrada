@@ -164,7 +164,10 @@ except DomainError as error:
                 self.assertTrue(app['read_only']);self.assertIn('ALL',app['cap_drop'])
                 self.assertEqual(target,app['environment']['ESCRITURA_RECEPTION_VAULT_DIR'])
                 self.assertEqual([legacy_mount],[v for v in app['volumes'] if isinstance(v,dict) and v['target']==target])
-                self.assertEqual({'reception_vault':{},'app_data':{},'postgres_data':{}},config['volumes'])
+                self.assertEqual(
+                    {'reception_vault': {}, 'app_data': {}, 'postgres_data': {}, 'pgadmin_data': {}},
+                    config['volumes'],
+                )
                 self.assertNotIn('name',config['volumes']['reception_vault'])
                 self.assertIn('${ESCRITURA_APP_DATA_BIND:-app_data}:/data',app['volumes'])
                 self.assertNotIn(target,app.get('tmpfs',[]))
