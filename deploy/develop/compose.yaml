@@ -31,7 +31,8 @@
         "ESCRITURA_POSTGRES_MANAGER_PASSWORD": "${ESCRITURA_POSTGRES_MANAGER_PASSWORD:-}",
         "ESCRITURA_MINIO_MANAGER_ACCESS_KEY": "${ESCRITURA_MINIO_MANAGER_ACCESS_KEY:-}",
         "ESCRITURA_MINIO_MANAGER_SECRET_KEY": "${ESCRITURA_MINIO_MANAGER_SECRET_KEY:-}",
-        "ESCRITURA_PGADMIN_ENABLED": "1"
+        "ESCRITURA_PGADMIN_ENABLED": "1",
+        "ESCRITURA_OPENS3_ENABLED": "1"
       },
       "volumes": [
         "${ESCRITURA_APP_DATA_BIND:-app_data}:/data",
@@ -406,6 +407,46 @@
         "start_period": "90s",
         "retries": 4
       }
+    },
+    "opens3": {
+      "image": "${OPENS3_IMAGE:-ghcr.io/codisplanfiscalai/escritura-integrada-opens3:snapshot-6988d615102968de}",
+      "pull_policy": "missing",
+      "profiles": [
+        "minio",
+        "opens3"
+      ],
+      "platform": "linux/amd64",
+      "network_mode": "service:app",
+      "depends_on": {
+        "app": {
+          "condition": "service_started",
+          "restart": true
+        }
+      },
+      "restart": "unless-stopped",
+      "command": [
+        "--certs-dir",
+        "/tmp/console-certs"
+      ],
+      "environment": {
+        "CONSOLE_HOSTNAME": "127.0.0.1",
+        "CONSOLE_PORT": "9090",
+        "CONSOLE_SUBPATH": "/ferramentas/opens3",
+        "CONSOLE_MINIO_SERVER": "${ESCRITURA_MINIO_ENDPOINT:-http://minio:9000}",
+        "CONSOLE_MINIO_REGION": "${ESCRITURA_MINIO_REGION:-us-east-1}",
+        "CONSOLE_PBKDF_PASSPHRASE": "${ESCRITURA_OPENS3_PASSPHRASE:-${POSTGRES_PASSWORD:?Defina a senha PostgreSQL}}",
+        "CONSOLE_PBKDF_SALT": "${ESCRITURA_OPENS3_SALT:-escritura-opens3-v1}"
+      },
+      "read_only": true,
+      "tmpfs": [
+        "/tmp:rw,noexec,nosuid,nodev,size=8m"
+      ],
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ]
     }
   },
   "networks": {

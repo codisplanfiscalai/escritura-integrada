@@ -177,6 +177,14 @@ class InfrastructureTests(unittest.TestCase):
                     self.assertNotIn('ports', service)
                     self.assertNotIn('environment', service)
                     continue
+                if name == "opens3":
+                    self.assertEqual(service['network_mode'], 'service:app')
+                    self.assertEqual(service['depends_on']['app'], {'condition': 'service_started', 'restart': True})
+                    self.assertEqual(service['profiles'], ['minio', 'opens3'])
+                    self.assertEqual(service['environment']['CONSOLE_HOSTNAME'], '127.0.0.1')
+                    self.assertEqual(data['services']['app']['environment']['ESCRITURA_OPENS3_ENABLED'], '1')
+                    self.assertNotIn('ports', service)
+                    continue
                 if name == "pgadmin":
                     self.assertEqual(service["network_mode"], "service:app")
                     self.assertEqual(service["depends_on"]["app"], {"condition": "service_started", "restart": True})
@@ -321,6 +329,8 @@ class InfrastructureTests(unittest.TestCase):
             self.assertEqual(data, original)
         example = (ROOT / "deploy/develop/.env.example").read_text()
         self.assertIn("ESCRITURA_IMAGE=" + GHCR_PREFIX + ":develop\n", example)
+        for name in SERVICE_IMAGE_NAMES:
+            self.assertIn(f'{name.upper()}_IMAGE={GHCR_PREFIX}-{name}:latest\n', example)
 
     def test_release_override_pins_only_images_and_policy_without_touching_state(self):
         data = published_fixture()
@@ -369,9 +379,10 @@ class InfrastructureTests(unittest.TestCase):
             validate_compose_templates(manifest)
         self.assertEqual(calls[0], ["docker", "compose", "version"])
         configs = calls[1:]
-        self.assertEqual(len(configs), 20)  # 2 environments x 2 modes x (app + 4 profiles).
+        profiles = (*OPTIONAL_NAMES, 'opens3')
+        self.assertEqual(len(configs), 4 * (1 + len(profiles)))  # 2 environments x 2 modes.
         self.assertTrue(all(command.count("--file") == 1 for command in configs))
-        for profile in OPTIONAL_NAMES:
+        for profile in profiles:
             self.assertEqual(sum(profile in command for command in configs), 4)
 
     def test_manifest_rejects_plan_foreign_images_missing_digests_and_env_injection(self):

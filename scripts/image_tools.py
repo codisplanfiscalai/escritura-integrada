@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OPTIONAL_NAMES = ("redis", "postgres", "mysql", "minio")
-SERVICE_IMAGE_NAMES = (*OPTIONAL_NAMES, "pgadmin")
+SERVICE_IMAGE_NAMES = (*OPTIONAL_NAMES, "pgadmin", "opens3")
 IMAGE_NAMES = ("base", "app", *SERVICE_IMAGE_NAMES)
 GHCR_PREFIX = "ghcr.io/codisplanfiscalai/escritura-integrada"
 SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$")
@@ -54,9 +54,10 @@ def load_catalog(root=ROOT):
         if item["repository"] != expected or not (root / item["dockerfile"]).is_file():
             raise ValueError("Repositório ou Dockerfile inválido: " + name)
     for name, item in catalog["upstreams"].items():
-        if not DIGEST.fullmatch(item["digest"]) or "latest" in item["tag"]:
+        tag = item["tag"]
+        if not DIGEST.fullmatch(item["digest"]) or (tag is not None and (not tag or "latest" in tag)):
             raise ValueError("Upstream sem versão/digest fixo: " + name)
-        if item["reference"] != item["repository"] + ":" + item["tag"] + "@" + item["digest"]:
+        if item["reference"] != item["repository"] + (":" + tag if tag else "") + "@" + item["digest"]:
             raise ValueError("Referência upstream incoerente: " + name)
     source = catalog["minio_source"]
     if not SHA.fullmatch(source["commit"]) or not re.fullmatch(r"[0-9a-f]{64}", source["sha256"]):
@@ -114,7 +115,7 @@ def image_plan(version, channel, revision, root=ROOT):
                        ("golang", cat["upstreams"]["golang"]["reference"].encode()),
                        ("base", images["base"]["content_id"].encode())]
         else:
-            if name != "pgadmin":
+            if name not in {"pgadmin", "opens3"}:
                 paths += ["docker/mirrors/" + name + "-entrypoint.sh"]
             values += [("upstream", cat["upstreams"][name]["reference"].encode())]
         values += [(path, (root / path).read_bytes()) for path in paths]
@@ -125,7 +126,7 @@ def image_plan(version, channel, revision, root=ROOT):
             item["tag"] = "py" + cat["upstreams"]["python"]["tag"].split("-")[0] + "-" + item["content_id"][:16]
         else:
             upstream_tag = cat["minio_source"]["version"] if name == "minio" else cat["upstreams"][name]["tag"]
-            item["tag"] = upstream_tag + "-" + item["content_id"][:16]
+            item["tag"] = (upstream_tag or "snapshot") + "-" + item["content_id"][:16]
         item.update(reference=item["repository"] + ":" + item["tag"], digest=None, image_id=None)
         images[name] = item
     return {"schema_version": 1, "version": version, "channel": channel,

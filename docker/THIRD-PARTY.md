@@ -12,6 +12,7 @@ O catálogo [images.lock.json](images.lock.json) registra referências upstream,
 | Redis 8 | [Licenciamento oficial](https://redis.io/legal/licenses/): opções AGPLv3, RSALv2 ou SSPLv1; [fonte Redis](https://github.com/redis/redis), [empacotamento oficial](https://github.com/redis/docker-library-redis) |
 | PostgreSQL | [Licença PostgreSQL](https://www.postgresql.org/about/licence/), [empacotamento oficial](https://github.com/docker-library/postgres) |
 | pgAdmin 4 | [Imagem oficial](https://hub.docker.com/r/dpage/pgadmin4), [código-fonte e licença PostgreSQL](https://github.com/pgadmin-org/pgadmin4/blob/REL-9_19/LICENSE) |
+| OpenS3 Console | [Imagem do projeto](https://hub.docker.com/r/opens3/console), [código-fonte correspondente](https://github.com/opens3/console/tree/78fe28aac68393f3762899b544bccd4b5b2f616e) e [licença GNU AGPLv3](https://github.com/opens3/console/blob/78fe28aac68393f3762899b544bccd4b5b2f616e/LICENSE). O arquivo verificável da origem, com a licença e os scripts de construção, está em `/usr/share/opens3-source/source.tar.gz` na imagem. |
 | MySQL Community | [Fonte e licenças](https://github.com/mysql/mysql-server), [empacotamento oficial](https://github.com/docker-library/mysql); avisos upstream preservados |
 | Go | [Licença](https://go.dev/LICENSE); usado somente para compilar o MinIO |
 | MinIO Community | AGPL-3.0-or-later; [LICENSE no commit utilizado](https://github.com/minio/minio/blob/9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a/LICENSE) |
