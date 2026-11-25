@@ -16,7 +16,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from image_tools import OPTIONAL_NAMES, read_json, run, validate_manifest, write_json
+from image_tools import OPTIONAL_NAMES, SERVICE_IMAGE_NAMES, read_json, run, validate_manifest, write_json
 from image_tools import ROOT
 from package_deploy import deployment_env
 
@@ -34,7 +34,7 @@ def validate_compose_templates(manifest):
                 contents = original
                 if mode == 'fixed':
                     pins = {('ESCRITURA_IMAGE' if name == 'app' else name.upper() + '_IMAGE'):manifest['images'][name]['reference']
-                            for name in ('app', *OPTIONAL_NAMES)}
+                            for name in ('app', *SERVICE_IMAGE_NAMES)}
                     contents = '\n'.join(line.split('=',1)[0]+'='+pins[line.split('=',1)[0]]
                                            if line.split('=',1)[0] in pins else line
                                            for line in original.splitlines())+'\n'
@@ -95,6 +95,7 @@ def smoke_fresh_minio(images):
                'ESCRITURA_MIGRATION_SOURCE':'',
                'ESCRITURA_IMAGE':images['app']['reference'], 'POSTGRES_IMAGE':images['postgres']['reference'],
                'POSTGRES_USER':'escritura','POSTGRES_DB':'escritura','POSTGRES_PASSWORD':secrets.token_hex(24),
+               'PGADMIN_IMAGE':images['pgadmin']['reference'],
                'MINIO_IMAGE':images['minio']['reference'],'MINIO_ROOT_USER':'smoke-admin',
                'MINIO_ROOT_PASSWORD':secrets.token_hex(24),'ESCRITURA_MINIO_ENDPOINT':'http://minio:9000',
                'ESCRITURA_MINIO_BUCKET':'arquivos-fresh-ci','ESCRITURA_MINIO_CREATE_BUCKET':'1'}
@@ -104,6 +105,19 @@ def smoke_fresh_minio(images):
             run([*compose,'up','-d','--pull','never'],env=env)
             app = run([*compose,'ps','-q','app'],capture=True,env=env).stdout.strip()
             wait_healthy(app)
+            pgadmin = run([*compose,'ps','-q','pgadmin'],capture=True,env=env).stdout.strip()
+            wait_healthy(pgadmin)
+            assert_no_public_ports(pgadmin)
+            # Check the published image through the very same gateway used in Dockge.
+            opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+            url = container_url(app)
+            entry = '/ferramentas/pgadmin/'
+            http_json(opener, url + '/api/setup', {'username': 'smoke-pgadmin', 'password': secrets.token_urlsafe(32)})
+            if http_json(opener, url + '/api/session').get('vendor_tools', {}).get('postgres') != entry:
+                raise RuntimeError('O Compose não habilitou o pgAdmin na sessão do Escritura.')
+            with opener.open(url + entry, timeout=15) as response:
+                if not response.url.endswith(entry + 'browser/') or b'pgAdmin 4' not in response.read():
+                    raise RuntimeError('A interface oficial do pgAdmin não abriu pelo Escritura.')
             run([*compose,'exec','-T','app','python','-c',
                  "from app.object_store import MinioFiles; from pathlib import Path; "
                  "assert Path('/data/backup-control').is_dir(); assert MinioFiles().request('HEAD')[0] == 200"],env=env)
@@ -135,7 +149,7 @@ def smoke(manifest):
         from smoke_container_data import smoke as smoke_container_data
         results['checks'].extend(smoke_container_data(images['app']['reference']))
         smoke_fresh_minio(images)
-        results['checks'].append('Compose novo: diretório do MinIO, bucket privado e API prontos numa única subida')
+        results['checks'].append('Compose novo: bucket MinIO e pgAdmin 4 autenticado, sem porta adicional e usando apenas imagens locais')
         run(["docker", "run", "--rm", "--pull", "never", "--network", "none", images["base"]["reference"], "python", "-m", "pip", "check"])
         results["checks"].append("base: dependências Python consistentes")
         pg_name=prefix+'-operational-postgres'

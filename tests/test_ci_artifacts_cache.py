@@ -13,6 +13,7 @@ from scripts.ci.artifacts import archive_source, assemble
 from scripts.ci.cleanup_actions import cleanup, select_caches
 from scripts.ci.merge import git
 from scripts.ci.release import ReleaseError, file_hash, validate_assets, write_json
+from scripts.image_tools import IMAGE_NAMES
 from test_ci_release import plan, repo
 
 
@@ -68,7 +69,7 @@ class ArtifactGatesTests(unittest.TestCase):
         images = {'version': self.plan['version'], 'source_sha': self.plan['source_sha'],
                   'channel': self.plan['channel'], 'status': 'published', 'public_pullable': False,
                   'smoke': {'status': 'passed'},
-                  'images': {name: {'digest': 'sha256:' + '1' * 64} for name in ('app', 'base', 'redis', 'postgres', 'mysql', 'minio')}}
+                  'images': {name: {'digest': 'sha256:' + '1' * 64} for name in IMAGE_NAMES}}
         self.images = self.root / 'images-published.json'
         write_json(self.images, images)
         write_json(self.reports / 'images-validated.json', dict(images, status='validated'))
