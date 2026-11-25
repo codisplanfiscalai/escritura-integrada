@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onDeactivated, onActivated, ref } from 'vue';
+import { computed, onDeactivated, onActivated, reactive, ref, watch } from 'vue';
 import BaseModal from '../components/BaseModal.vue';
 import Icon from '../components/Icon.vue';
 import { api, ask, notify, saveDownload, state } from '../lib/workspace';
@@ -13,19 +13,56 @@ const availability = ref(null);
 const isAdmin = computed(() => !!availability.value?.admin);
 const cluster = ref(null), database = ref(''), schema = ref(''), schemas = ref([]), info = ref(null);
 const objects = ref([]), selected = ref(null), detail = ref(null), filter = ref(''), objectLimit = ref(false);
+const visibleCount = ref(200);
 const section = ref('estrutura'), grid = ref(null), dataPage = ref(1);
-const statement = ref(''), mode = ref('read'), result = ref(null), server = ref(null), history = ref([]);
+const server = ref(null), history = ref([]);
 const busy = ref(false), error = ref(''), actionForm = ref(null), rowForm = ref(null);
-const restoreForm = ref(null);
+const restoreForm = ref(null), catalogForm = ref(null);
+const previousDatabase = ref('');
+const workspaces = reactive(new Map());
+let nextQueryId = 0;
 let connectionGeneration = 0;
+
+const workspace = computed(() => workspaces.get(database.value));
+const queryTab = computed(() => workspace.value?.tabs.find(tab => tab.id === workspace.value.active));
+function queryValue(property, fallback) {
+  return computed({
+    get: () => queryTab.value?.[property] ?? fallback,
+    set: value => { if (queryTab.value) queryTab.value[property] = value; },
+  });
+}
+const statement = queryValue('statement', ''), mode = queryValue('mode', 'read'), result = queryValue('result', null);
+watch(() => state.session?.user?.id, () => {
+  workspaces.clear();
+  previousDatabase.value = '';
+});
+function addQuery() {
+  const current = workspace.value;
+  if (!current || current.tabs.length >= 8) return;
+  const id = ++nextQueryId;
+  current.tabs.push({id, label: 'Consulta ' + current.sequence++, statement: '', mode: 'read', result: null});
+  current.active = id;
+}
+function closeQuery(id) {
+  const current = workspace.value;
+  const index = current.tabs.findIndex(tab => tab.id === id);
+  current.tabs.splice(index, 1);
+  if (!current.tabs.length) addQuery();
+  else if (current.active === id) current.active = current.tabs[Math.max(0, index - 1)].id;
+}
 
 const activeDb = computed(() => cluster.value?.databases.find(item => item.name === database.value));
 const protectedDb = computed(() => database.value === availability.value?.active_database);
+const canManageSchema = computed(() => isAdmin.value && schema.value && !schema.value.startsWith('pg_')
+  && schema.value !== 'information_schema' && !(protectedDb.value && schema.value === availability.value?.active_schema));
+const canManageObject = computed(() => canManageSchema.value
+  && ['table', 'partitioned', 'view', 'materialized', 'sequence'].includes(selected.value?.kind));
 const visibleObjects = computed(() => {
   const term = filter.value.trim().toLocaleLowerCase();
   return objects.value.filter(item => [item.name, kinds[item.kind], item.signature]
     .some(value => value?.toLocaleLowerCase().includes(term)));
 });
+watch(filter, () => { visibleCount.value = 200; });
 const canBrowse = computed(() => ['table', 'partitioned', 'view', 'materialized', 'foreign', 'sequence']
   .includes(selected.value?.kind));
 const canEditRows = computed(() => isAdmin.value && ['table', 'partitioned', 'foreign'].includes(selected.value?.kind));
@@ -58,15 +95,13 @@ function disconnect() {
   selected.value = null;
   detail.value = null;
   grid.value = null;
-  result.value = null;
-  statement.value = '';
-  mode.value = 'read';
   history.value = [];
   server.value = null;
   section.value = 'estrutura';
   actionForm.value = null;
   restoreForm.value = null;
   rowForm.value = null;
+  catalogForm.value = null;
   error.value = '';
 }
 onDeactivated(disconnect);
@@ -92,7 +127,7 @@ async function loadCluster(current) {
   const data = await request('/cluster');
   if (!current()) return;
   cluster.value = data;
-  const desired = data.databases.find(item => item.name === database.value && item.connect)
+  const desired = data.databases.find(item => item.name === (database.value || previousDatabase.value) && item.connect)
     || data.databases.find(item => item.name === availability.value.active_database && item.connect)
     || data.databases.find(item => item.connect);
   if (desired) await loadDatabase(desired.name, current);
@@ -101,10 +136,15 @@ async function loadDatabase(name, current) {
   const data = await request('/database', { database: name });
   if (!current()) return;
   database.value = name;
+  previousDatabase.value = name;
+  if (isAdmin.value && !workspace.value) {
+    if (workspaces.size >= 6) workspaces.delete(workspaces.keys().next().value);
+    workspaces.set(name, {tabs: [], active: null, sequence: 1});
+    addQuery();
+  }
   info.value = data.info;
   schemas.value = data.schemas;
   server.value = null;
-  result.value = null;
   const access = data.schemas.filter(item => item.access);
   const desired = access.find(item => item.name === schema.value)
     || access.find(item => item.name === availability.value.active_schema)
@@ -119,6 +159,7 @@ async function loadSchema(name, current) {
   objectLimit.value = data.truncated;
   selected.value = null;
   filter.value = '';
+  visibleCount.value = 200;
   detail.value = null;
   grid.value = null;
   dataPage.value = 1;
@@ -157,6 +198,49 @@ function openSection(name) {
   if (name === 'historico') return work(async current => {
     const data = await api('/postgres-manager/history');
     if (current()) history.value = data.items;
+  });
+}
+function openCatalogForm(resource, action) {
+  error.value = '';
+  const name = resource === 'schema' ? schema.value : selected.value.name;
+  catalogForm.value = {resource, action, name: action === 'create' ? '' : name};
+}
+function submitCatalog() {
+  const form = catalogForm.value;
+  const name = form.name.trim();
+  return work(async current => {
+    if (form.resource === 'schema') {
+      const data = await request('/schema-action', {database: database.value, schema_name: form.action === 'create' ? name : schema.value,
+        action: form.action, new_name: form.action === 'rename' ? name : null});
+      if (!current()) return;
+      schema.value = data.name;
+      await loadDatabase(database.value, current);
+    } else {
+      const item = selected.value;
+      await request('/relation-action', {...objectTarget(item), action: 'rename', new_name: name});
+      await loadSchema(schema.value, current);
+    }
+    if (!current()) return;
+    catalogForm.value = null;
+    notify('Catálogo atualizado.');
+  });
+}
+async function removeCatalogItem(resource) {
+  const item = selected.value;
+  const name = resource === 'schema' ? schema.value : item.name;
+  const confirmation = await ask({title: 'Excluir ' + (resource === 'schema' ? 'schema?' : 'objeto?'),
+    message: 'A exclusão de “' + name + '” exige que não haja objetos dependentes.',
+    inputLabel: 'Digite o nome para confirmar', required: true, confirmLabel: 'Excluir', danger: true});
+  if (!confirmation) return;
+  await work(async current => {
+    if (resource === 'schema') {
+      await request('/schema-action', {database: database.value, schema_name: name, action: 'drop', confirmation});
+      await loadDatabase(database.value, current);
+    } else {
+      await request('/relation-action', {...objectTarget(item), action: 'drop', confirmation});
+      await loadSchema(schema.value, current);
+    }
+    if (current()) notify('Catálogo atualizado.');
   });
 }
 function quoteIdentifier(value) { return '"' + value.replaceAll('"', '""') + '"'; }
@@ -384,14 +468,22 @@ function downloadGrid(data) {
             <option v-for="item in schemas" :key="item.name" :value="item.name" :disabled="!item.access">{{ item.name }}</option>
           </select>
         </label>
+        <div v-if="isAdmin && database" class="pg-toolbar">
+          <button class="button small" :disabled="busy" @click="openCatalogForm('schema', 'create')">Novo schema</button>
+          <button v-if="canManageSchema" class="button small" :disabled="busy" @click="openCatalogForm('schema', 'rename')">Renomear schema</button>
+          <button v-if="canManageSchema" class="button small danger" :disabled="busy" @click="removeCatalogItem('schema')">Excluir schema</button>
+        </div>
         <label>Filtrar objetos<input v-model="filter" type="search" placeholder="Nome ou tipo"></label>
         <p v-if="objectLimit" class="pg-meta">Exibindo os primeiros 5.000 objetos do schema.</p>
         <p v-if="!visibleObjects.length" class="pg-meta">Nenhum objeto encontrado.</p>
         <ul class="pg-objects">
-          <li v-for="item in visibleObjects" :key="item.kind + ':' + item.oid">
+          <li v-for="item in visibleObjects.slice(0, visibleCount)" :key="item.kind + ':' + item.oid">
             <button type="button" :aria-pressed="selected?.oid === item.oid && selected?.kind === item.kind" :disabled="busy" @click="selectObject(item)">
               <strong>{{ item.name }}</strong><small>{{ kinds[item.kind] }}<span v-if="item.signature"> · {{ item.signature }}</span></small>
             </button>
+          </li>
+          <li v-if="visibleObjects.length > visibleCount">
+            <button type="button" :disabled="busy" @click="visibleCount += 200">Exibir mais objetos</button>
           </li>
         </ul>
       </aside>
@@ -403,6 +495,10 @@ function downloadGrid(data) {
             @click="key === 'dados' ? browse() : openSection(key)">{{ label }}</button>
         </nav>
         <p v-if="busy" class="pg-meta" role="status">Executando operação…</p>
+        <div v-if="section === 'estrutura' && canManageObject" class="pg-toolbar">
+          <button class="button small" :disabled="busy" @click="openCatalogForm('object', 'rename')">Renomear objeto</button>
+          <button class="button small danger" :disabled="busy" @click="removeCatalogItem('object')">Excluir objeto</button>
+        </div>
 
         <section v-if="section === 'estrutura'">
           <p v-if="!detail">Selecione um objeto no catálogo para inspecionar sua estrutura.</p>
@@ -438,6 +534,14 @@ function downloadGrid(data) {
               </select>
             </label>
           </div>
+          <nav v-if="workspace" class="pg-toolbar pg-query-tabs" aria-label="Consultas abertas">
+            <div v-for="tab in workspace.tabs" :key="tab.id" class="pg-query-tab">
+              <button class="button small" :class="{primary: workspace.active === tab.id}"
+                :aria-pressed="workspace.active === tab.id" :disabled="busy" @click="workspace.active = tab.id">{{ tab.label }}</button>
+              <button class="icon-button" :aria-label="'Fechar ' + tab.label" :disabled="busy" @click="closeQuery(tab.id)">×</button>
+            </div>
+            <button class="button small" :disabled="busy || workspace.tabs.length >= 8" @click="addQuery">Nova consulta</button>
+          </nav>
           <label>Instrução SQL
             <textarea v-model="statement" class="pg-editor mono" placeholder="SELECT current_database();" spellcheck="false" maxlength="65536" rows="9" @keydown.ctrl.enter.prevent="runSelection" @keydown.meta.enter.prevent="runSelection"/>
           </label>
@@ -519,6 +623,16 @@ function downloadGrid(data) {
       </div>
     </section>
 
+    <BaseModal v-if="catalogForm" :title="catalogForm.action === 'create' ? 'Novo schema' : 'Renomear ' + (catalogForm.resource === 'schema' ? 'schema' : 'objeto')"
+      narrow @close="!busy && (catalogForm = null)">
+      <form id="pg-catalog-form" @submit.prevent="submitCatalog">
+        <label>Nome<input v-model="catalogForm.name" maxlength="63" required></label>
+        <p v-if="error" class="message error" role="alert">{{ error }}</p>
+      </form>
+      <template #footer><button class="button" :disabled="busy" @click="catalogForm = null">Cancelar</button>
+        <button class="button primary" form="pg-catalog-form" :disabled="busy || !catalogForm.name.trim()">Salvar</button></template>
+    </BaseModal>
+
     <BaseModal v-if="restoreForm" title="Restaurar em nova base" narrow @close="!busy && (restoreForm = null)">
       <form id="pg-restore-form" @submit.prevent="restoreBackup">
         <label>Nome da nova base<input v-model="restoreForm.database" maxlength="63" required></label>
@@ -573,6 +687,8 @@ function downloadGrid(data) {
 .pg-code,.pg-editor { background:#f3f5f7; color:#172338; tab-size:2; }
 .pg-code { max-height:18rem; overflow:auto; padding:.7rem; white-space:pre-wrap; overflow-wrap:anywhere; }
 .pg-editor { width:100%; min-height:11rem; resize:vertical; }
+.pg-query-tabs { margin:.5rem 0; }
+.pg-query-tab { display:flex; align-items:center; gap:.15rem; }
 .pg-result,.pg-definitions { margin-top:.75rem; }
 .pg-result .pg-toolbar p { margin:.3rem 0; }
 .pg-grid { max-height:36vh; }

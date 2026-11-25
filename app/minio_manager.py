@@ -7,13 +7,16 @@ from hashlib import md5, sha256
 import http.client
 import json
 import os
+from pathlib import Path
 import re
+from tempfile import TemporaryDirectory
 from typing import Annotated, Literal
 from urllib.parse import quote, unquote_plus, urlencode, urlsplit
 from xml.etree import ElementTree
 
 from fastapi import APIRouter, Form, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, SecretStr
 from starlette.background import BackgroundTask
 
@@ -23,6 +26,7 @@ from . import tool_access
 
 ROOT = '/api/minio-manager'
 MAX_UPLOAD = 24 * 1024 * 1024
+MAX_STREAM_UPLOAD = 512 * 1024 * 1024
 MAX_XML = 2 * 1024 * 1024
 PAGE_SIZE = 100
 S3_XMLNS = 'http://s3.amazonaws.com/doc/2006-03-01/'
@@ -58,6 +62,11 @@ class Versions(Object):
 class ObjectCopy(Object):
     target_bucket: str = Field(min_length=3, max_length=63)
     target_key: str = Field(min_length=1, max_length=1024)
+
+
+class ObjectBatch(Bucket):
+    keys: list[Annotated[str, Field(min_length=1, max_length=1024)]] = Field(min_length=1, max_length=100)
+    confirmation: str = Field(max_length=63)
 
 
 class BucketAction(Bucket):
@@ -165,7 +174,7 @@ class MinioManager:
             return None
         return cls(endpoint, os.getenv('ESCRITURA_MINIO_BUCKET', ''), credentials)
 
-    def connect(self, method, *, bucket='', key='', query=None, body=b'', extra=None, statuses=(200,)):
+    def connect(self, method, *, bucket='', key='', query=None, body=b'', body_sha=None, extra=None, statuses=(200,)):
         uri = '/' + (validate_bucket(bucket) if bucket else '')
         if key:
             uri += '/' + quote(validate_key(key), safe='/-_.~')
@@ -173,7 +182,7 @@ class MinioManager:
         target = uri + ('?' + canonical if canonical else '')
         secret = {'access_key_id': self.credentials.access_key,
                   'secret_access_key': self.credentials.secret_key.get_secret_value()}
-        headers = s3_headers(method, uri, self.endpoint.netloc, 'us-east-1', secret, sha256(body).hexdigest(),
+        headers = s3_headers(method, uri, self.endpoint.netloc, 'us-east-1', secret, body_sha or sha256(body).hexdigest(),
                              extra or {}, canonical_query=canonical)
         connection_type = http.client.HTTPSConnection if self.endpoint.scheme == 'https' else http.client.HTTPConnection
         conn = connection_type(self.endpoint.hostname, self.endpoint.port, timeout=30)
@@ -295,6 +304,12 @@ class MinioManager:
                           extra={'if-none-match': '*', 'content-type': 'application/octet-stream'}) as reply:
             return {'key': target.key, 'etag': (reply.getheader('ETag') or '').strip('"')}
 
+    def put_stream(self, target, path, size, digest):
+        headers = {'if-none-match': '*', 'content-type': 'application/octet-stream', 'content-length': str(size)}
+        with path.open('rb') as body, self.request('PUT', bucket=target.bucket, key=target.key, body=body,
+                                                  extra=headers, body_sha=digest) as reply:
+            return {'key': target.key, 'size': size, 'etag': (reply.getheader('ETag') or '').strip('"')}
+
     def copy_object(self, target):
         destination = Object(bucket=validate_bucket(target.target_bucket), key=validate_key(target.target_key))
         with self.request('GET', **self.object_args(target)) as reply:
@@ -311,6 +326,25 @@ class MinioManager:
     def delete(self, target):
         with self.request('DELETE', statuses=(204,), **self.object_args(target)):
             return {'key': target.key}
+
+    def delete_many(self, target):
+        keys = list(dict.fromkeys(map(validate_key, target.keys)))
+        request = ElementTree.Element('Delete', {'xmlns': S3_XMLNS})
+        for key in keys:
+            ElementTree.SubElement(ElementTree.SubElement(request, 'Object'), 'Key').text = key
+        body = ElementTree.tostring(request, encoding='utf-8')
+        headers = {'content-type': 'application/xml',
+                   'content-md5': b64encode(md5(body, usedforsecurity=False).digest()).decode('ascii')}
+        with self.request('POST', bucket=target.bucket, query={'delete': ''}, body=body, extra=headers) as reply:
+            raw = reply.read(MAX_XML + 1)
+        if len(raw) > MAX_XML:
+            raise DomainError('O resultado da exclusão em lote excedeu o limite.', 502, 'minio_xml')
+        result = parse_xml(raw)
+        deleted = [item.findtext('Key') for item in result.findall('Deleted')]
+        errors = [{'key': item.findtext('Key'), 'code': item.findtext('Code')} for item in result.findall('Error')]
+        if set(deleted).union(item['key'] for item in errors) != set(keys):
+            raise DomainError('Confira os objetos do bucket após uma resposta incompleta do MinIO.', 502, 'minio_xml')
+        return {'deleted': deleted, 'errors': errors}
 
     def version_status(self, target):
         root = self.xml(bucket=target.bucket, query={'versioning': ''})
@@ -364,7 +398,8 @@ def register(app, db):
     @router.get('')
     def status(request: Request):
         _, access = operator(request, available=False)
-        return {'available': manager is not None, 'upload_limit': MAX_UPLOAD, 'archive_limit': transfer.MAX_ARCHIVE, 'admin': access['admin']}
+        return {'available': manager is not None, 'upload_limit': MAX_UPLOAD, 'stream_upload_limit': MAX_STREAM_UPLOAD,
+                'archive_limit': transfer.MAX_ARCHIVE, 'admin': access['admin']}
 
     @router.post('/buckets')
     def buckets(request: Request):
@@ -444,6 +479,13 @@ def register(app, db):
         target = Object(bucket=payload.target_bucket, key=payload.target_key)
         return mutate(user, 'object_copy', target, lambda: manager.copy_object(payload), key=target.key)
 
+    @router.post('/delete-objects')
+    def delete_objects(request: Request, payload: ObjectBatch):
+        user, _ = operator(request, payload, admin=True)
+        if payload.confirmation != payload.bucket:
+            raise DomainError('Digite o nome do bucket para confirmar a exclusão.', 422, 'minio_confirmation')
+        return mutate(user, 'objects_delete_batch', payload, lambda: manager.delete_many(payload))
+
     @router.post('/folder')
     def create_folder(request: Request, payload: Directory):
         user, _ = operator(request, admin=True)
@@ -464,6 +506,33 @@ def register(app, db):
         if len(data) > MAX_UPLOAD:
             raise DomainError('O upload pelo gerenciador aceita arquivos de até 24 MiB.', 413, 'minio_upload_limit')
         return mutate(user, 'object_upload', target, lambda: manager.put(target, data), key=key)
+
+    @router.post('/upload-stream')
+    async def upload_stream(request: Request, bucket: Annotated[str, Query(min_length=3, max_length=63)],
+                            key: Annotated[str, Query(min_length=1, max_length=1024)]):
+        target = Object(bucket=validate_bucket(bucket), key=validate_key(key))
+        user, _ = await run_in_threadpool(operator, request, target, admin=True)
+        limit_message = 'Cada arquivo pode ter até 512 MiB.'
+        declared = integer_size(request.headers.get('Content-Length'))
+        if declared is not None and declared > MAX_STREAM_UPLOAD:
+            raise DomainError(limit_message, 413, 'minio_upload_limit')
+        digest, size = sha256(), 0
+        try:
+            with TemporaryDirectory(prefix='.minio-upload-', dir=db.data_dir) as work:
+                path = Path(work) / 'object'
+                with path.open('xb') as output:
+                    async for chunk in request.stream():
+                        size += len(chunk)
+                        if size > MAX_STREAM_UPLOAD:
+                            raise DomainError(limit_message, 413, 'minio_upload_limit')
+                        digest.update(chunk)
+                        await run_in_threadpool(output.write, chunk)
+                if declared is not None and size != declared:
+                    raise DomainError('O upload recebido está incompleto.', 400, 'minio_upload_incomplete')
+                return await run_in_threadpool(mutate, user, 'object_upload', target,
+                                               lambda: manager.put_stream(target, path, size, digest.hexdigest()), key=key)
+        except OSError as error:
+            raise DomainError('O armazenamento local não conseguiu preparar o upload.', 507, 'minio_upload_storage') from error
 
     @router.get('/backup')
     def backup(request: Request, bucket: Annotated[str, Query(min_length=3, max_length=63)],

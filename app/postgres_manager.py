@@ -68,6 +68,18 @@ class DatabaseAction(Target):
     confirmation: Identifier | None = None
 
 
+class SchemaAction(SchemaTarget):
+    action: Literal['create', 'rename', 'drop']
+    new_name: Identifier | None = None
+    confirmation: Identifier | None = None
+
+
+class RelationAction(ObjectTarget):
+    action: Literal['rename', 'drop']
+    new_name: Identifier | None = None
+    confirmation: Identifier | None = None
+
+
 class Query(Target):
     schema_name: Identifier | None = None
     statement: str = Field(min_length=1, max_length=65_536)
@@ -442,6 +454,53 @@ class PostgresManager:
             conn.execute(sql.SQL('ALTER DATABASE {} RENAME TO {}').format(sql.Identifier(database), sql.Identifier(name)))
         return {'name': name, 'action': target.action}
 
+    def manageable_schema(self, database, name):
+        ident = identifier(name)
+        if (ident == 'information_schema' or ident.startswith('pg_')
+                or (database == self.active_database and ident == self.active_schema)):
+            raise DomainError('O schema do sistema está reservado.', 409, 'pg_protected_schema')
+        return ident
+
+    def schema_action(self, conn, target):
+        from psycopg import sql
+
+        name = self.manageable_schema(target.database, target.schema_name)
+        source = sql.Identifier(name)
+        if target.action == 'create':
+            conn.execute(sql.SQL('CREATE SCHEMA {}').format(source))
+        elif target.action == 'rename':
+            if not target.new_name:
+                raise DomainError('Informe o novo nome do schema.', 422, 'pg_schema_name')
+            name = self.manageable_schema(target.database, target.new_name)
+            conn.execute(sql.SQL('ALTER SCHEMA {} RENAME TO {}').format(source, sql.Identifier(name)))
+        else:
+            if target.confirmation != name:
+                raise DomainError('Digite o nome do schema para confirmar a exclusão.', 422, 'pg_confirmation')
+            conn.execute(sql.SQL('DROP SCHEMA {} RESTRICT').format(source))
+        return {'name': name, 'action': target.action}
+
+    def relation_action(self, conn, target):
+        from psycopg import sql
+
+        kinds = {'table': 'TABLE', 'partitioned': 'TABLE', 'view': 'VIEW',
+                 'materialized': 'MATERIALIZED VIEW', 'sequence': 'SEQUENCE'}
+        kind = kinds.get(target.kind)
+        if kind is None:
+            raise DomainError('Selecione uma tabela, visão ou sequência.', 422, 'pg_data_kind')
+        self.manageable_schema(target.database, target.schema_name)
+        name = self.relation(conn, target)['name']
+        source = sql.Identifier(target.schema_name, name)
+        if target.action == 'rename':
+            if not target.new_name:
+                raise DomainError('Informe o novo nome do objeto.', 422, 'pg_object_name')
+            name = identifier(target.new_name)
+            conn.execute(sql.SQL('ALTER {} {} RENAME TO {}').format(sql.SQL(kind), source, sql.Identifier(name)))
+        else:
+            if target.confirmation != name:
+                raise DomainError('Digite o nome do objeto para confirmar a exclusão.', 422, 'pg_confirmation')
+            conn.execute(sql.SQL('DROP {} {} RESTRICT').format(sql.SQL(kind), source))
+        return {'name': name, 'action': target.action}
+
     def query(self, conn, target):
         from psycopg import sql
 
@@ -491,8 +550,10 @@ def register(application, db):
             details['name'] = payload.name
             if payload.action == 'create':
                 details['database'] = payload.name
-        if isinstance(payload, RowAction):
+        if isinstance(payload, (RowAction, RelationAction)):
             details.update(schema=payload.schema_name, relation_oid=payload.oid)
+        if isinstance(payload, (SchemaAction, RelationAction)):
+            details.update(schema=payload.schema_name, name=payload.new_name)
         if statement is not None:
             details['sql_sha256'] = sha256(statement.encode()).hexdigest()
             details['schema'] = payload.schema_name
@@ -620,6 +681,26 @@ def register(application, db):
         if payload.mode == 'read':
             return run()
         return mutate(user, 'sql_' + payload.mode, payload, run, payload.statement)
+
+    @router.post('/schema-action')
+    def schema_action(request: Request, payload: SchemaAction):
+        user, _ = operator(request, payload, admin=True)
+
+        def run():
+            with manager.connect(payload.database) as conn:
+                return manager.schema_action(conn, payload)
+
+        return mutate(user, 'schema_' + payload.action, payload, run)
+
+    @router.post('/relation-action')
+    def relation_action(request: Request, payload: RelationAction):
+        user, _ = operator(request, payload, admin=True)
+
+        def run():
+            with manager.connect(payload.database) as conn, conn.transaction():
+                return manager.relation_action(conn, payload)
+
+        return mutate(user, 'relation_' + payload.action, payload, run)
 
     @router.get('/backup')
     def backup(request: Request, database: Identifier):

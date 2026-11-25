@@ -87,6 +87,24 @@ class MinioManagerRealTests(unittest.TestCase):
         self.assertEqual(expected, result.status_code, result.text)
         return result.json()
 
+    def test_streaming_upload_and_batch_delete(self):
+        keys = ['lotes/arquivo + 100%.bin', 'lotes/outro & menor.bin']
+        self.addCleanup(lambda: [self.minio.delete(Object(bucket=self.protected, key=key)) for key in keys])
+        large = b'a' * (25 * 1024 * 1024)
+        for key, content in zip(keys, (large, b'outro')):
+            payload = self.client.post(ROOT + '/upload-stream', params={'bucket': self.protected, 'key': key},
+                                       content=content, headers={'content-type': 'application/octet-stream'})
+            self.assertEqual(200, payload.status_code, payload.text)
+            self.assertEqual(len(content), payload.json()['size'])
+        duplicate = self.client.post(ROOT + '/upload-stream', params={'bucket': self.protected, 'key': keys[0]},
+                                     content=b'substituir', headers={'content-type': 'application/octet-stream'})
+        self.assertEqual(409, duplicate.status_code, duplicate.text)
+        self.post('/delete-objects', 422, bucket=self.protected, keys=keys, confirmation='outro')
+        result = self.post('/delete-objects', bucket=self.protected, keys=keys, confirmation=self.protected).json()
+        self.assertCountEqual(keys, result['deleted'])
+        self.assertEqual([], result['errors'])
+        self.post('/metadata', 404, bucket=self.protected, key=keys[0])
+
     def test_export_and_import_preserve_keys_and_existing_objects(self):
         key = 'origem/relatório + 100%.txt'
         self.upload(key, b'origem', bucket=self.protected)
