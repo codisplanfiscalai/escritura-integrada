@@ -15,7 +15,8 @@ def sync(root=ROOT, check=False):
     plan = image_plan((root / "VERSION").read_text().strip(), "develop", "0" * 40, root)
     consoles_path = root / "deploy" / "compose.ferramentas.yaml"
     consoles = json.loads(consoles_path.read_text())
-    consoles["services"]["pgadmin"]["image"] = "${PGADMIN_IMAGE:-" + plan["images"]["pgadmin"]["reference"] + "}"
+    for name in ("pgadmin", "opens3"):
+        consoles["services"][name]["image"] = "${" + name.upper() + "_IMAGE:-" + plan["images"][name]["reference"] + "}"
     changed = []
     wanted = json.dumps(consoles, ensure_ascii=False, indent=2) + "\n"
     if consoles_path.read_text() != wanted:
@@ -29,11 +30,13 @@ def sync(root=ROOT, check=False):
         # ESCRITURA_IMAGE pode apontar para os aliases mutáveis develop/latest.
         # Referências fixadas no .env e --pull never preservam o fluxo offline.
         data["services"]["app"]["pull_policy"] = "always"
-        # Dockge starts one Compose file. Keep the existing retrofit overlay usable
-        # and copy only the PostgreSQL console into the default stack.
-        data["services"]["app"]["environment"]["ESCRITURA_PGADMIN_ENABLED"] = consoles[
-            "services"]["app"]["environment"]["ESCRITURA_PGADMIN_ENABLED"]
-        data["services"]["pgadmin"] = consoles["services"]["pgadmin"]
+        # Dockge starts one Compose file. Keep the retrofit overlay and both
+        # default deployments synchronized.
+        data["services"]["app"]["environment"].update(consoles["services"]["app"]["environment"])
+        for name in ("pgadmin", "opens3"):
+            data["services"][name] = consoles["services"][name]
+        # Compose rejects duplicate security_opt values when loading the overlay.
+        data["services"]["opens3"] = {**consoles["services"]["opens3"], "security_opt": ["no-new-privileges:true"]}
         for name, target in TARGETS.items():
             if name in {"app", "postgres"}:
                 continue
@@ -68,7 +71,12 @@ def sync(root=ROOT, check=False):
         lines = env_path.read_text().splitlines()
         for name in SERVICE_IMAGE_NAMES:
             key = name.upper() + "_IMAGE="
-            lines = [key + plan["images"][name]["reference"] if line.startswith(key) else line for line in lines]
+            reference = key + plan["images"][name]["repository"] + ":latest"
+            if any(line.startswith(key) for line in lines):
+                lines = [reference if line.startswith(key) else line for line in lines]
+            else:
+                last_image = max(i for i, line in enumerate(lines) if "_IMAGE=" in line)
+                lines.insert(last_image + 1, reference)
         wanted_env = "\n".join(lines) + "\n"
         if env_path.read_text() != wanted_env:
             changed.append(str(env_path.relative_to(root)))

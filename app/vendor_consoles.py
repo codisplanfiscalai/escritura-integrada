@@ -4,6 +4,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from hashlib import sha256
 from http.cookies import CookieError, SimpleCookie
+import logging
 import os
 import re
 from urllib.parse import unquote, urlsplit, urlunsplit
@@ -19,6 +20,7 @@ from websockets.exceptions import WebSocketException
 from .core import Core
 from .object_store import configured
 
+logger = logging.getLogger('uvicorn.error')
 ROOT = '/ferramentas/'
 COOKIE = 'escritura_session'
 STYLES = b"""<style>
@@ -83,21 +85,37 @@ def page_error(code, message):
     )
 
 
+def request_origin(conn):
+    if 'origin' in conn.headers:
+        return conn.headers['origin']
+    referer = conn.headers.get('referer')
+    if referer:
+        try:
+            parts = urlsplit(referer)
+        except ValueError:
+            return 'null'
+        return f'{parts.scheme}://{parts.netloc}'
+    return None
+
+
 def browser_origin(conn):
     parsed = urlsplit(str(conn.url))
     scheme = 'https' if parsed.scheme in {'https', 'wss'} else 'http'
+    # A host proxy may terminate TLS outside the trusted ASGI proxy chain.
+    # Browser Fetch Metadata independently confirms that the HTTPS source is
+    # the same origin. Never derive the public scheme from forwarding headers.
+    if (scheme == 'http' and conn.headers.get('sec-fetch-site') == 'same-origin'
+            and request_origin(conn) == f'https://{parsed.netloc}'):
+        scheme = 'https'
     return f'{scheme}://{parsed.netloc}'
 
 
 def same_origin(conn):
-    supplied = conn.headers.get('origin')
-    if supplied:
-        return supplied == browser_origin(conn)
-    referer = conn.headers.get('referer')
-    if referer:
-        parsed = urlsplit(referer)
-        return f'{parsed.scheme}://{parsed.netloc}' == browser_origin(conn)
-    return conn.headers.get('sec-fetch-site') == 'same-origin'
+    site = conn.headers.get('sec-fetch-site')
+    if site in {'cross-site', 'same-site'}:
+        return False
+    supplied = request_origin(conn)
+    return supplied == browser_origin(conn) if supplied is not None else site == 'same-origin'
 
 
 def app_session(core, conn):
@@ -217,11 +235,17 @@ async def forward(request, console, session):
         if console == OPENS3 and (entry := await enter_opens3(client, request, headers)):
             await client.aclose()
             return entry
-        body = request.stream() if request.method not in SAFE else None
+        body = None
+        if request.method in SAFE:
+            headers.pop('content-length', None)
+        elif headers.get('content-length') != '0':
+            body = request.stream()
         outbound = client.build_request(request.method, url, headers=headers, content=body)
         upstream = await client.send(outbound, stream=True)
-    except httpx.HTTPError:
+    except httpx.HTTPError as exc:
         await client.aclose()
+        logger.warning('Console %s: falha no encaminhamento de %s (%s).',
+                       console.key, request.method, type(exc).__name__)
         message = ('O pgAdmin 4 está iniciando ou indisponível. Confira o serviço pgadmin no Docker.'
                    if console == PGADMIN else 'O gerenciador está indisponível.')
         return page_error(503, message)

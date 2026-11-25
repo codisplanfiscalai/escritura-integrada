@@ -11,6 +11,7 @@ import secrets
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 import uuid
 from datetime import datetime, timezone
@@ -43,7 +44,7 @@ def validate_compose_templates(manifest):
                 config = ["docker", "compose", "--env-file", env_file,
                           "--file", ROOT / "deploy" / environment / "compose.yaml"]
                 run([*config, "config", "--quiet"])
-                for profile in OPTIONAL_NAMES:
+                for profile in (*OPTIONAL_NAMES, 'opens3'):
                     run([*config, "--profile", profile, "config", "--quiet"])
 
 
@@ -82,6 +83,58 @@ def assert_no_public_ports(name):
         raise RuntimeError("Serviço opcional publicou porta no host: " + name)
 
 
+def smoke_pgadmin(opener, url, entry, username, password):
+    referer = url + entry + 'browser/'
+    with opener.open(url + entry, timeout=15) as response:
+        if response.url != referer or b'pgAdmin 4' not in response.read():
+            raise RuntimeError('A interface oficial do pgAdmin não abriu pelo Escritura.')
+    with opener.open(url + entry + 'browser/js/utils.js', timeout=15) as response:
+        javascript = response.read().decode()
+    token = re.search(r"pgAdmin\['csrf_token'\]\s*=\s*'([^']+)'", javascript)
+    if token is None:
+        raise RuntimeError('O pgAdmin não entregou o token CSRF da sessão.')
+    headers = {'Origin': url, 'Referer': referer, 'Sec-Fetch-Site': 'same-origin',
+               'Content-Type': 'application/json', 'X-pgA-CSRFToken': token[1]}
+    unlock = urllib.request.Request(url + entry + 'browser/master_password', b'{}', headers)
+    with opener.open(unlock, timeout=15) as response:
+        if not json.load(response)['data']['present']:
+            raise RuntimeError('O hook do pgAdmin não inicializou a chave da sessão.')
+    # The clean pgAdmin volume has the default group (1), Escritura (2), and its first server (1).
+    endpoint = url + entry + 'browser/server/connect/2/1'
+    prompt = urllib.request.Request(endpoint, b'{}', headers)
+    try:
+        with opener.open(prompt, timeout=15):
+            raise RuntimeError('O pgAdmin deveria solicitar a senha do servidor compartilhado.')
+    except urllib.error.HTTPError as exc:
+        if exc.code != 428 or json.load(exc)['result']['username'] != username:
+            raise RuntimeError(f'O pgAdmin falhou ao selecionar a credencial PostgreSQL (HTTP {exc.code}).') from None
+    body = json.dumps({'password': password}).encode()
+    with opener.open(urllib.request.Request(endpoint, body, headers), timeout=15) as response:
+        result = json.load(response)
+    if result.get('success') != 1 or not result['data']['connected']:
+        raise RuntimeError('O pgAdmin não se conectou ao PostgreSQL pelo proxy do Escritura.')
+
+
+def smoke_opens3(opener, url, entry, bucket):
+    headers = {'Referer': url + '/', 'Sec-Fetch-Site': 'same-origin'}
+    home = urllib.request.Request(url + entry, headers=headers)
+    for attempt in range(10):
+        try:
+            with opener.open(home, timeout=10) as response:
+                if b'OpenS3 Console' not in response.read():
+                    raise RuntimeError('O console OpenS3 não abriu pelo Escritura.')
+            break
+        except urllib.error.HTTPError as exc:
+            if exc.code != 503 or attempt == 9:
+                raise
+            time.sleep(1)
+    buckets = urllib.request.Request(url + entry + 'api/v1/buckets', headers=headers)
+    with opener.open(buckets, timeout=10) as response:
+        listed = json.load(response)['buckets']
+    if bucket not in {item['name'] for item in listed}:
+        raise RuntimeError('O OpenS3 não listou o bucket usando a sessão do Escritura.')
+
+
 def smoke_fresh_minio(images):
     project = 'escritura-first-' + uuid.uuid4().hex[:10]
     with tempfile.TemporaryDirectory(prefix=project+'-') as directory:
@@ -96,6 +149,7 @@ def smoke_fresh_minio(images):
                'ESCRITURA_IMAGE':images['app']['reference'], 'POSTGRES_IMAGE':images['postgres']['reference'],
                'POSTGRES_USER':'escritura','POSTGRES_DB':'escritura','POSTGRES_PASSWORD':secrets.token_hex(24),
                'PGADMIN_IMAGE':images['pgadmin']['reference'],
+               'OPENS3_IMAGE':images['opens3']['reference'],
                'MINIO_IMAGE':images['minio']['reference'],'MINIO_ROOT_USER':'smoke-admin',
                'MINIO_ROOT_PASSWORD':secrets.token_hex(24),'ESCRITURA_MINIO_ENDPOINT':'http://minio:9000',
                'ESCRITURA_MINIO_BUCKET':'arquivos-fresh-ci','ESCRITURA_MINIO_CREATE_BUCKET':'1'}
@@ -108,16 +162,18 @@ def smoke_fresh_minio(images):
             pgadmin = run([*compose,'ps','-q','pgadmin'],capture=True,env=env).stdout.strip()
             wait_healthy(pgadmin)
             assert_no_public_ports(pgadmin)
+            opens3 = run([*compose,'ps','-q','opens3'],capture=True,env=env).stdout.strip()
+            assert_no_public_ports(opens3)
             # Check the published image through the very same gateway used in Dockge.
             opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
             url = container_url(app)
             entry = '/ferramentas/pgadmin/'
             http_json(opener, url + '/api/setup', {'username': 'smoke-pgadmin', 'password': secrets.token_urlsafe(32)})
-            if http_json(opener, url + '/api/session').get('vendor_tools', {}).get('postgres') != entry:
-                raise RuntimeError('O Compose não habilitou o pgAdmin na sessão do Escritura.')
-            with opener.open(url + entry, timeout=15) as response:
-                if not response.url.endswith(entry + 'browser/') or b'pgAdmin 4' not in response.read():
-                    raise RuntimeError('A interface oficial do pgAdmin não abriu pelo Escritura.')
+            tools = http_json(opener, url + '/api/session').get('vendor_tools', {})
+            if tools.get('postgres') != entry or tools.get('minio') != '/ferramentas/opens3/':
+                raise RuntimeError('O Compose não habilitou os consoles na sessão do Escritura.')
+            smoke_pgadmin(opener, url, entry, env['POSTGRES_USER'], env['POSTGRES_PASSWORD'])
+            smoke_opens3(opener, url, tools['minio'], env['ESCRITURA_MINIO_BUCKET'])
             run([*compose,'exec','-T','app','python','-c',
                  "from app.object_store import MinioFiles; from pathlib import Path; "
                  "assert Path('/data/backup-control').is_dir(); assert MinioFiles().request('HEAD')[0] == 200"],env=env)
@@ -149,7 +205,7 @@ def smoke(manifest):
         from smoke_container_data import smoke as smoke_container_data
         results['checks'].extend(smoke_container_data(images['app']['reference']))
         smoke_fresh_minio(images)
-        results['checks'].append('Compose novo: bucket MinIO e pgAdmin 4 autenticado, sem porta adicional e usando apenas imagens locais')
+        results['checks'].append('Compose novo: pgAdmin conectado ao PostgreSQL e OpenS3 listando o bucket MinIO com a sessão do Escritura')
         run(["docker", "run", "--rm", "--pull", "never", "--network", "none", images["base"]["reference"], "python", "-m", "pip", "check"])
         results["checks"].append("base: dependências Python consistentes")
         pg_name=prefix+'-operational-postgres'

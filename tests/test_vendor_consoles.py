@@ -6,7 +6,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from app.api import create_app
-from app.vendor_consoles import PGADMIN, cookie_key, forwarded_headers, route_redirect
+from app.vendor_consoles import PGADMIN, cookie_key, forwarded_headers, route_redirect, same_origin
 from starlette.requests import Request
 
 
@@ -62,3 +62,24 @@ class VendorConsoleTests(unittest.TestCase):
         self.assertEqual('escritura_pgadmin=sessao-pgadmin', headers['cookie'])
         self.assertEqual(PGADMIN.path + '/browser/', route_redirect('/browser/', request, PGADMIN))
         self.assertIsNone(route_redirect('https://fora.example/browser/', request, PGADMIN))
+
+    def test_pgadmin_allows_browser_requests_after_external_https_termination(self):
+        host = b'escritura.example'
+        origin = b'https://' + host
+        for source in ([(b'origin', origin)], [(b'referer', origin + PGADMIN.path.encode() + b'/browser/')]):
+            with self.subTest(source=source):
+                request = Request({'type': 'http', 'scheme': 'http', 'path': PGADMIN.path + '/browser/',
+                                   'headers': [(b'host', host), (b'sec-fetch-site', b'same-origin'),
+                                               (b'x-forwarded-proto', b'http'), *source]})
+                self.assertTrue(same_origin(request))
+                upstream = forwarded_headers(request, PGADMIN, {'user': {'id': 42}})
+                self.assertEqual('https', upstream['x-scheme'])
+                self.assertEqual('443', upstream['x-forwarded-port'])
+
+        for site, supplied in ((b'cross-site', origin), (b'same-site', origin), (b'same-origin', b'null'),
+                               (b'same-origin', b'https://fora.example'), (b'none', origin)):
+            with self.subTest(site=site, supplied=supplied):
+                request = Request({'type': 'http', 'scheme': 'http', 'path': PGADMIN.path + '/browser/',
+                                   'headers': [(b'host', host), (b'sec-fetch-site', site), (b'origin', supplied),
+                                               (b'x-forwarded-proto', b'https')]})
+                self.assertFalse(same_origin(request))

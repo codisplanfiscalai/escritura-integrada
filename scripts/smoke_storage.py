@@ -60,6 +60,7 @@ def legacy_sqlite_layout(config):
     config['services'].pop('app-data-init', None)
     config['services'].pop('minio-data-init', None)
     config['services'].pop('pgadmin', None)
+    config['services'].pop('opens3', None)
     config['services']['minio'].pop('depends_on', None)
     for name in ('redis', 'mysql', 'minio'):
         config['services'][name]['volumes'][0]['bind']['create_host_path'] = False

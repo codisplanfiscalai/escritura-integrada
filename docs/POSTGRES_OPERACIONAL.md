@@ -386,7 +386,9 @@ O administrador abre as interfaces pelo menu **Ferramentas**. São páginas pró
 - **MinIO** abre o OpenS3 Console, com gestão de buckets, objetos, identidades e políticas. O Escritura usa as credenciais MinIO configuradas no servidor para iniciar a sessão. Se o MinIO recusar a autenticação automática, o console abre sua tela de acesso.
 - **SQLite** abre o sqlite-web no aplicativo, inclusive no desktop. A ferramenta consulta a base operacional e permite baixar uma cópia. A base ativa é aberta em modo somente leitura.
 
-O `compose.yaml` padrão inclui o pgAdmin pelo GHCR da Codisplan. O pacote offline carrega essa mesma imagem com `docker load`. Para atualizar a stack no Dockge, use o Compose do ambiente correspondente, preserve o `.env` e os volumes existentes e clique em **Atualizar**. O pgAdmin guarda sua configuração em um volume separado, `pgadmin_data`. Nenhuma porta pública adicional é usada.
+O `compose.yaml` padrão inclui o pgAdmin e inicia o OpenS3 quando o perfil `minio` ou `opens3` está ativo. As duas imagens são distribuídas pelo GHCR da Codisplan e no pacote offline carregado com `docker load`. Para atualizar a stack no Dockge, use o Compose do ambiente correspondente, preserve o `.env` e os volumes existentes e clique em **Atualizar**. O pgAdmin guarda sua configuração no volume `pgadmin_data`. Os dois consoles são acessados pela porta do Escritura.
+
+As imagens de suporte têm a tag `latest`, atualizada após a validação das imagens no workflow de release. Os exemplos de `.env` usam `latest` para Redis, PostgreSQL, MySQL, MinIO, pgAdmin e OpenS3. O pacote de implantação usa as tags fixas da sua publicação e informa os digests em `images.json` para instalações reproduzíveis e offline.
 
 Em uma instalação que ainda usa o Compose anterior, inicie o pgAdmin com o arquivo complementar da release que já contém a integração.
 
@@ -394,6 +396,6 @@ Em uma instalação que ainda usa o Compose anterior, inicie o pgAdmin com o arq
 docker compose -f compose.yaml -f compose.ferramentas.yaml up -d pgadmin
 ```
 
-O arquivo complementar também permite iniciar o OpenS3. Se o MinIO pertence à própria stack, acrescente `--profile minio --profile opens3` antes de `up`. Para um MinIO externo já configurado no Escritura, ative apenas `--profile opens3`. Os consoles usam portas internas no loopback da aplicação. O proxy HTTPS externo deve continuar encaminhando as requisições ao Escritura, inclusive upgrades WebSocket.
+Para o MinIO da própria stack, use `COMPOSE_PROFILES=minio` no `.env`. Para um MinIO externo já configurado no Escritura, use `COMPOSE_PROFILES=opens3`. Os consoles usam portas internas no loopback da aplicação. O proxy HTTPS externo deve preservar o cabeçalho `Host` e encaminhar as requisições ao Escritura, inclusive upgrades WebSocket.
 
 Projetos usados: [pgAdmin 4](https://www.pgadmin.org/), [OpenS3 Console](https://github.com/opens3/console) e [sqlite-web](https://github.com/coleifer/sqlite-web).

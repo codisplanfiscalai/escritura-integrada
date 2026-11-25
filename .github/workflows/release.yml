@@ -527,6 +527,10 @@ jobs:
           password: ${{ github.token }}
       - name: Publicar imagens por versão e digest
         run: python scripts/build_images.py publish --version "$RELEASE_VERSION" --channel "$RELEASE_CHANNEL" --revision "$SOURCE_SHA" --output artifacts/images-published.json --handoff artifacts/image-handoff
+      - name: Atualizar latest das imagens de suporte verificadas
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -m scripts.ci.support_aliases
       - name: Preparar os dois ambientes Compose
         if: needs.prepare.outputs.delivery_mode == 'full'
         run: python scripts/package_deploy.py --version "$RELEASE_VERSION" --channel "$RELEASE_CHANNEL" --images-manifest artifacts/images-published.json --output-dir artifacts/deploy
@@ -556,6 +560,7 @@ jobs:
             artifacts/publication.json
             artifacts/reservation.json
             artifacts/images-published*.json
+            artifacts/support-aliases.json
             artifacts/release/*manifest.json
             artifacts/release/*SHA256SUMS.txt
           retention-days: 30
