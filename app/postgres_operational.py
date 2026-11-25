@@ -15,21 +15,21 @@ import psycopg
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from .postgres_backend import PostgresDatabase, PostgresSettings, Migration, MigrationHistoryError
+from .postgres_intake_history import align_intake_history, backup_plan
 
 DATA = Path(__file__).parent / 'data' / 'postgres'
 MODEL = json.loads((DATA / 'source.json').read_text())
+_assisted_catalog = json.loads((DATA / 'assisted_model.json').read_text())
+MODEL['tables'].update(_assisted_catalog['tables'])
+MODEL['objects'].extend(_assisted_catalog['objects'])
 
 
-ASSISTED_TABLES={
-    'rtc_files':'id company_id env kind hash origin acquired raw ticket actor',
-    'rtc_rows':'file_id period doc role identity changed fingerprint data',
-    'rtc_receipts':'company_id receipt issues',
-    'rtc_profiles':'company_id env base version secret hours uid next_run',
-    'rtc_requests':'id company_id base env kind consumer credential created state ticket next_try detail actor',
-    'rtc_ibs_parts':'company_id env request_id part filename state retry detail created',
+ASSISTED_TABLES = {name for name in _assisted_catalog['tables'] if name.startswith('rtc_')}
+TABLE_INTRODUCED = {
+    name: (3 if name in ASSISTED_TABLES else 5) for name in _assisted_catalog['tables']
 }
-for table,fields in ASSISTED_TABLES.items():
-    MODEL['tables'][table]={'columns':fields.split(),'identity':'id' if fields.startswith('id ') else None}
+TABLE_INTRODUCED.update(intake_bindings=6, sync_installations=7)
+
 
 ACCOUNTING_RESPONSIBILITY_TABLES = {
     'accounting_offices': 'company_id',
@@ -37,11 +37,11 @@ ACCOUNTING_RESPONSIBILITY_TABLES = {
 }
 for table, fields in ACCOUNTING_RESPONSIBILITY_TABLES.items():
     MODEL['tables'][table] = {'columns': fields.split(), 'identity': None}
+    TABLE_INTRODUCED[table] = 4
 
 def tables_at(version):
-    return {k: v for k, v in MODEL['tables'].items()
-            if (version >= 3 or k not in ASSISTED_TABLES)
-            and (version >= 4 or k not in ACCOUNTING_RESPONSIBILITY_TABLES)}
+    return {name: model for name, model in MODEL['tables'].items()
+            if TABLE_INTRODUCED.get(name, 1) <= version}
 
 
 def qmark(statement):
@@ -114,12 +114,16 @@ def migrations():
     return (Migration(1,'operational_schema',((DATA/'001.sql').read_text(), (DATA/'002_triggers.sql').read_text())),
             Migration(2,'service_register',((DATA/'003_service_register.sql').read_text(),)),
             Migration(3,'assisted_receipts',((DATA/'004_assisted_receipts.sql').read_text(),)),
-            Migration(4, 'accounting_responsibility', ((DATA/'005_accounting_responsibility.sql').read_text(),)))
+            Migration(4,'accounting_responsibility',((DATA/'005_accounting_responsibility.sql').read_text(),)),
+            Migration(5,'intake_tables',((DATA/'006_intake_tables.sql').read_text(),)),
+            Migration(6,'intake_bindings',((DATA/'004_intake_bindings.sql').read_text(),)),
+            Migration(7,'sync_installations',((DATA/'005_sync_installations.sql').read_text(),)))
 
 
-def reset_sequences(conn, reservations=None, version=None):
+def reset_sequences(conn, reservations=None, version=None, *, tables=None):
     reservations=reservations or {}
-    for table, model in tables_at(version or migrations()[-1].version).items():
+    models = tables_at(version or migrations()[-1].version) if tables is None else tables
+    for table, model in models.items():
         column=model['identity']
         if not column: continue
         maximum=conn.execute(sql.SQL('SELECT COALESCE(MAX({}),0) AS n FROM {}').format(sql.Identifier(column),sql.Identifier(table))).fetchone()['n']
@@ -159,11 +163,19 @@ class OperationalDatabase(PostgresDatabase):
                 seed(conn)
             history=conn.execute('SELECT version,name,checksum FROM _escritura_migrations ORDER BY version').fetchall()
             available=migrations()
-            if history != [dict(version=m.version,name=m.name,checksum=m.checksum) for m in available[:len(history)]]:
-                raise MigrationHistoryError('Histórico operacional incompatível; atualização recusada.')
-            if not upgrade and len(history)!=len(available):
+            def records(plan):
+                return [dict(version=m.version, name=m.name, checksum=m.checksum) for m in plan[:len(history)]]
+            completed = len(history)
+            if not history or history != records(available):
+                plan = backup_plan([row['checksum'] for row in history], available, DATA)
+                if plan is None or history != records(plan):
+                    raise MigrationHistoryError('Histórico operacional incompatível; atualização recusada.')
+                if not upgrade:
+                    raise MigrationHistoryError("Aplique as migrações da aplicação antes da conferência.")
+                completed = align_intake_history(conn, completed, available, plan)
+            if not upgrade and completed != len(available):
                 raise MigrationHistoryError("Aplique as migrações da aplicação antes da conferência.")
-            for m in available[len(history):]:
+            for m in available[completed:]:
                 for statement in m.statements:conn.execute(statement)
                 conn.execute('INSERT INTO _escritura_migrations(version,name,checksum) VALUES(%s,%s,%s)',(m.version,m.name,m.checksum))
             tables=tables_at(available[-1].version)

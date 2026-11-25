@@ -1028,6 +1028,12 @@ def _qif(filename, data, company, result, digest):
 def _zip(filename, data, company, result, state, depth):
     if depth >= MAX_ARCHIVE_DEPTH:
         raise ImportProblem("ARCHIVE_DEPTH", "ZIP excede dois níveis de contêiner (arquivo principal e um ZIP interno).")
+    for name, child in zip_members(data, state):
+        _parse(f"{filename}!/{name}", child, company, result, state, depth + 1)
+    return "zip"
+
+
+def zip_members(data, state):
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile:
@@ -1064,9 +1070,8 @@ def _zip(filename, data, company, result, state, depth):
             except (RuntimeError, NotImplementedError, zipfile.BadZipFile, EOFError, zlib.error):
                 raise ImportProblem("ZIP_MEMBER_INVALID", "Membro ZIP corrompido, protegido ou com compressão não suportada.") from None
             state["expanded"] += len(child)
-            child_name = f"{filename}!/{member.filename.replace(chr(92), '/')}"
-            _parse(child_name, child, company, result, state, depth + 1)
-    return "zip"
+            yield member.filename.replace(chr(92), '/'), child
+
 
 
 def _parse(filename, data, company, result, state, depth):
@@ -1112,7 +1117,12 @@ def _parse(filename, data, company, result, state, depth):
             fmt = _xml_document(filename, data, company, result, digest, state)
         elif suffix in (".txt", ".sped", ".csv", ".efd"):
             preview = _decode(data, _options(company))
-            if preview.lstrip().startswith("|0000|"):
+            if preview.startswith("ESCRITURA|") and digest in _options(company).get("intake_layouts",{}):
+                from .intake_txt import documents
+                layout=_options(company)["intake_layouts"][digest]
+                result["documents"].extend(documents(data,company,filename,digest,layout["columns"],layout["delimiter"]))
+                fmt="fiscal_txt"
+            elif preview.lstrip().startswith("|0000|"):
                 fmt = _sped(filename, data, company, result, digest)
             else:
                 fmt = _bank_table(filename, data, company, result, digest)

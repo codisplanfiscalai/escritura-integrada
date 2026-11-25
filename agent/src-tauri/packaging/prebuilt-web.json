@@ -1,0 +1,1 @@
+{"build":{"beforeBuildCommand":"node ./scripts/prepare-tauri-resources.mjs"}}

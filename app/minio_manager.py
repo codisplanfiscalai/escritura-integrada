@@ -151,7 +151,7 @@ class MinioManager:
         self.credentials = credentials
 
     @classmethod
-    def from_env(cls):
+    def from_env(cls, *, operational=False):
         try:
             endpoint = urlsplit(os.getenv('ESCRITURA_MINIO_ENDPOINT', ''))
             port = endpoint.port
@@ -161,8 +161,8 @@ class MinioManager:
                 or endpoint.username is not None or endpoint.query or endpoint.fragment
                 or endpoint.path not in ('', '/')):
             return None
-        access_key = os.getenv('ESCRITURA_MINIO_MANAGER_ACCESS_KEY')
-        secret_key = os.getenv('ESCRITURA_MINIO_MANAGER_SECRET_KEY')
+        access_key = None if operational else os.getenv('ESCRITURA_MINIO_MANAGER_ACCESS_KEY')
+        secret_key = None if operational else os.getenv('ESCRITURA_MINIO_MANAGER_SECRET_KEY')
         if not access_key and not secret_key:
             access_key, secret_key = (os.getenv('ESCRITURA_MINIO_ACCESS_KEY'),
                                       os.getenv('ESCRITURA_MINIO_SECRET_KEY'))

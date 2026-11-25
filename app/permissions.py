@@ -128,6 +128,8 @@ def route_policy(path, method, query, payload, session):
     """Toda rota de dados recebe rotina/ação explícitas; novas rotas falham fechadas."""
     write = method not in {'GET', 'HEAD', 'OPTIONS'}
     action = {'POST': 'create', 'PUT': 'edit', 'PATCH': 'edit', 'DELETE': 'delete'}.get(method, 'read')
+    if not write and (path == '/api/downloads' or path.startswith('/api/downloads/')):
+        return None, None, False
     if path == '/api/sped/obligations' and method == 'GET':
         # Global metadata only; authentication remains enforced by middleware.
         return None, None, False
@@ -175,6 +177,10 @@ def route_policy(path, method, query, payload, session):
         return 'system.companies', 'edit' if write else 'read', False
     if root == 'assisted' and tail.endswith(('/settings','/ibs/enable')):
         return 'system.companies', 'edit' if write else 'read', False
+    if root == 'assisted' and '/parameters' in tail:
+        return 'fiscal.parameters', 'edit' if write else 'read', False
+    if root == 'assisted' and '/inbox' in tail:
+        return 'fiscal.imports', 'export' if tail.endswith('/original') else 'import' if write else 'read', False
     if root == 'assisted':
         return 'fiscal.assessments', ('export' if tail.endswith('/original') else 'create' if write else 'read'), False
     if root == 'reception':

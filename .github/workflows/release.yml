@@ -399,16 +399,25 @@ jobs:
           compression-level: 0
           overwrite: true
 
-  docker:
-    name: Construção e smoke Docker sem publicação
+  sync-installers:
+    name: Instaladores multiplataforma do Escritura Sync
     needs: prepare
     if: needs.prepare.outputs.needs_release == 'true'
+    uses: ./.github/workflows/agent-delivery.yml
+    with:
+      source_sha: ${{ needs.prepare.outputs.source_sha }}
+
+  docker:
+    name: Construção e smoke Docker sem publicação
+    needs: [prepare, sync-installers, windows, macos]
+    if: always() && !cancelled() && needs.prepare.outputs.needs_release == 'true' && needs.sync-installers.result == 'success' && ((needs.prepare.outputs.delivery_mode == 'full' && needs.windows.result == 'success' && needs.macos.result == 'success') || needs.prepare.outputs.delivery_mode == 'ghcr_only')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
       SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
       RELEASE_CHANNEL: ${{ needs.prepare.outputs.channel }}
+      DELIVERY_MODE: ${{ needs.prepare.outputs.delivery_mode }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -418,7 +427,40 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - run: python scripts/build_images.py validate --version "$RELEASE_VERSION" --channel "$RELEASE_CHANNEL" --revision "$SOURCE_SHA" --output artifacts/images-validated.json --export-handoff artifacts/image-handoff
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: Escritura-Sync-*
+          path: build/distribution
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: env.DELIVERY_MODE == 'full'
+        with:
+          name: windows-dist
+          path: build/distribution/windows-dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: env.DELIVERY_MODE == 'full'
+        with:
+          pattern: macos-*-dist
+          path: build/distribution
+      - name: Incorporar instaladores conferidos à imagem GHCR
+        run: |
+          if [ "$DELIVERY_MODE" = full ]; then
+            python -m scripts.ci.stage_downloads "$RELEASE_VERSION" --source build/distribution --output app/data/downloads
+          else
+            python -m scripts.ci.stage_downloads "$RELEASE_VERSION" --source build/distribution --output app/data/downloads --sync-only
+          fi
+          python scripts/build_images.py validate --version "$RELEASE_VERSION" --channel "$RELEASE_CHANNEL" --revision "$SOURCE_SHA" --output artifacts/images-validated.json --export-handoff artifacts/image-handoff
+      - name: Conferir instaladores no sistema de arquivos da imagem
+        run: |
+          image="$(python -c 'import json; print(json.load(open("artifacts/images-validated.json"))["images"]["app"]["reference"])')"
+          docker run --rm --pull never --network none --entrypoint python -e DELIVERY_MODE "$image" -c '
+          import hashlib, os
+          from app.installers import BUNDLE, catalog
+          files = catalog()
+          assert len(files) == (8 if os.environ["DELIVERY_MODE"] == "full" else 4), files
+          for item in files:
+              with (BUNDLE / item["name"]).open("rb") as source:
+                  assert hashlib.file_digest(source, "sha256").hexdigest() == item["sha256"], item["name"]
+          '
       - name: Testar recuperação do cofre A1 na imagem construída
         run: python scripts/probes/reception_vault_docker.py --image-manifest artifacts/images-validated.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -544,9 +586,14 @@ jobs:
         run: python -m scripts.ci.ghcr_publication
       - name: Conferir fonte sem alterações de construção
         run: git diff --exit-code
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.prepare.outputs.delivery_mode == 'full'
+        with:
+          pattern: Escritura-Sync-*
+          path: artifacts/sync
       - name: Montar assets com inventário e SHA-256
         if: needs.prepare.outputs.delivery_mode == 'full'
-        run: python -m scripts.ci.artifacts
+        run: python -m scripts.ci.artifacts --sync-dir artifacts/sync
       - name: Publicar tag e release do commit testado
         if: needs.prepare.outputs.delivery_mode == 'full'
         env:

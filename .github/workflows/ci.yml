@@ -57,7 +57,7 @@ jobs:
           ESCRITURA_MINIO_TEST_ENDPOINT: http://127.0.0.1:9000
           ESCRITURA_MINIO_TEST_KEY: fixture-manager
           ESCRITURA_MINIO_TEST_SECRET: Fixture-only-MinIO-manager-123
-        run: python -m unittest -v tests.test_minio_manager
+        run: python -m unittest -v tests.test_minio_manager tests.test_installers
       - name: Exigir servidor real e executar provas em schemas descartáveis
         env:
           PYTHONPATH: .
@@ -68,6 +68,7 @@ jobs:
           python tests/test_postgres_backend.py
           python tests/test_postgres_migration_stage.py
           python tests/test_postgres_operational.py
+          python -m unittest discover -s tests -p test_integration_intake.py -v
           python tests/test_postgres_manager.py
           python tests/test_dockge_bootstrap.py
       - name: Provar bloqueio de retorno SQLite e recuperação nativa acima de 512 MiB

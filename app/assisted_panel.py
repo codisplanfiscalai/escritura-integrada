@@ -32,7 +32,7 @@ POSITIONS = """
  sum(CASE WHEN role='ibs' THEN {DEBITO_EM_ABERTO} END) ibs_change,
  sum(CASE WHEN role='pagamento' THEN {principal} END) payments,
  sum(CASE WHEN role='recolhimento' THEN {principal} END) collections,
- {any_flag}(role='ibs') has_ibs,{any_flag}(conflict) conflict,
+ {any_flag}(role='ibs') has_ibs,({any_flag}(conflict) OR count(DISTINCT CASE WHEN role IN ('emitido','recebido') THEN role END)>1) conflict,
  {any_flag}(cancels.doc IS NOT NULL) cancelled,
  max(acquired) acquired,{origins} origin
  FROM current LEFT JOIN cancels ON current.doc=cancels.doc GROUP BY current.doc
@@ -113,7 +113,17 @@ def panel(conn, cid, env, pa, page=1, query="", status="", source="api"):
             booked.setdefault(d["key"], []).append(
                 dict(id=d["id"], period=d["period"], status=status_book)
             )
+        calculated = {}
+        for e in conn.execute(f"""SELECT DISTINCT r.doc,e.sha,e.result FROM rtc_rows r
+            JOIN rtc_files f ON f.id=r.file_id JOIN intake_evaluations e
+            ON e.company_id=f.company_id AND e.env=f.env AND e.sha=f.hash
+            WHERE f.company_id=? AND f.env=? AND r.doc IN ({marks})""",(cid,env,*keys)):
+            calculated.setdefault(e["doc"],[]).append(json.loads(e["result"]))
         for r in rows:
+            versions=calculated.get(r["doc"],[])
+            for tax in ("CBS","IBS"):
+                items=[x["amount"] for x in versions[0] if x["tax"]==tax] if len(versions)==1 else []
+                r["estimated_"+tax.lower()]=sum(items) if items and None not in items and not r["cancelled"] and not r["conflict"] else None
             r["books"] = booked.get(r["doc"], []) if env == "beta-producao" else []
     jobs = [
         dict(r)

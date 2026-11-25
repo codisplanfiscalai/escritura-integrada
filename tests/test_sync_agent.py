@@ -1,0 +1,156 @@
+import hashlib
+import os
+import unittest
+from pathlib import Path
+from app import intake
+from tests import test_core as fixtures
+from tests.test_postgres_operational import PostgresFixture
+
+
+class SyncAgentTests(unittest.TestCase):
+    setUp, tearDown = fixtures.CoreApiTests.setUp, fixtures.CoreApiTests.tearDown
+    create_company, activate, scope = (
+        fixtures.CoreApiTests.create_company,
+        fixtures.CoreApiTests.activate,
+        fixtures.CoreApiTests.scope,
+    )
+
+    def test_company_setup_rotation_revocation_and_detached_receipt(self):
+        self.a = self.create_company("SINCRONIZA", "123456780001")
+        self.activate(self.a["id"])
+        admin = self.scope("/integrations/sync")
+        issued = self.client.post(admin, json={"name": "ERP matriz", "analytics": True})
+        self.assertEqual(issued.status_code, 201, issued.text)
+        result = issued.json()
+        h = {"Authorization": "Bearer " + result["token"]}
+        base = "/integrations/v1/sync"
+        listing = self.client.get(admin)
+        self.assertEqual(listing.status_code, 200, listing.text)
+        self.assertNotIn(result["token"], listing.text)
+        binding = self.client.get(base + "/binding", headers=h)
+        self.assertEqual(binding.status_code, 200, binding.text)
+        self.assertEqual(binding.json()["establishment"], self.a["tax_id"])
+        self.assertTrue(binding.json()["local_analytics"])
+        self.assertNotIn("env", binding.json())
+        raw = (
+            (Path(__file__).parent / "fixtures/nfe_ficticia.xml")
+            .read_bytes()
+            .replace(b"<tpAmb>2", b"<tpAmb>1")
+        )
+
+        def upload(data, name, headers):
+            return self.client.post(
+                base + "/files",
+                params={"filename": name},
+                headers=headers,
+                content=data,
+            )
+
+        received = upload(raw, "nota.bin", h)
+        self.assertEqual(received.status_code, 202, received.text)
+        key = received.json()["protocol"]
+        self.assertEqual(received.json()["sha256"], hashlib.sha256(raw).hexdigest())
+        self.assertTrue(intake.process(self.core.db))
+        detail = self.client.get(base + "/receipts/" + key, headers=h)
+        self.assertEqual(detail.json()["files"][0]["state"], "disponivel", detail.text)
+        preview = self.client.post(
+            self.scope("/assisted/inbox/" + key + "/preview"),
+            json={"positions": [1], "period": "2026-11"},
+        )
+        self.assertEqual(preview.status_code, 200, preview.text)
+        testing = upload(raw.replace(b"<tpAmb>1", b"<tpAmb>2"), "ensaio.xml", h).json()[
+            "protocol"
+        ]
+        intake.process(self.core.db)
+        self.assertEqual(
+            self.client.post(
+                self.scope("/assisted/inbox/" + testing + "/preview"),
+                json={"positions": [1], "period": "2026-11"},
+            ).status_code,
+            409,
+        )
+        # Rotacionar mantém todos os recibos e a idempotência da instalação.
+        token = self.client.post(
+            admin + "/" + result["id"] + "/rotate", json={}
+        ).json()["token"]
+        self.assertEqual(self.client.get(base + "/binding", headers=h).status_code, 401)
+        h = {"Authorization": "Bearer " + token}
+        self.assertEqual(upload(raw, "outro-nome.xml", h).json()["protocol"], key)
+        self.assertEqual(
+            self.client.get(base + "/receipts/" + key, headers=h).status_code, 200
+        )
+        self.client.post(
+            admin + "/" + result["id"] + "/features", json={"analytics": False}
+        )
+        self.assertFalse(
+            self.client.get(base + "/binding", headers=h).json()["local_analytics"]
+        )
+        self.activate(self.b["id"])
+        other_admin = f"/api/companies/{self.b['id']}/integrations/sync"
+        response = self.client.post(other_admin, json={"name": "Outro ERP"})
+        self.assertEqual(response.status_code, 201, response.text)
+        other = response.json()
+        hb = {"Authorization": "Bearer " + other["token"]}
+        self.assertEqual(
+            self.client.get(base + "/receipts/" + key, headers=hb).status_code, 404
+        )
+        self.assertEqual(
+            self.client.post(
+                other_admin + "/" + result["id"] + "/rotate", json={}
+            ).status_code,
+            404,
+        )
+        self.activate(self.a["id"])
+        self.client.post(admin + "/" + result["id"] + "/revoke", json={})
+        self.assertEqual(upload(raw, "nota.xml", h).status_code, 401)
+
+
+@unittest.skipUnless(
+    os.getenv("ESCRITURA_POSTGRES_TEST_DSN"), "Requires disposable PostgreSQL"
+)
+class PostgresSyncAgentTests(PostgresFixture, SyncAgentTests):
+    pass
+
+@unittest.skipUnless(os.environ.get("ESCRITURA_POSTGRES_TEST_DSN"), "Exige PostgreSQL")
+class IntakeSchemaUpgradeTests(unittest.TestCase):
+    def test_preview_history_and_backup_keep_originals_and_protocols(self):
+        import tempfile
+        import uuid
+        from unittest.mock import patch
+        import psycopg
+        from psycopg import sql
+        from app import postgres_operational as pg, postgres_transfer as transfer
+        from app.postgres_intake_history import historical_plan, intake_tables_at
+
+        dsn = os.environ["ESCRITURA_POSTGRES_TEST_DSN"]
+        schema = "intake_legacy_" + uuid.uuid4().hex
+        settings = pg.PostgresSettings(dsn, schema=schema)
+        legacy = historical_plan(pg.migrations(), pg.DATA)
+        raw = pg.PostgresDatabase(settings)
+        with psycopg.connect(dsn, autocommit=True) as admin, tempfile.TemporaryDirectory() as folder:
+            admin.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+            try:
+                with raw.transaction() as conn:
+                    transfer.native_schema(conn, plan=legacy)
+                    conn.execute("""INSERT INTO companies(code,name,tax_id,regime,created_at,updated_at)
+                        VALUES('P93','Empresa fictícia','12345678000195','simples','2026-11-01','2026-11-01')""")
+                    conn.execute("""INSERT INTO rtc_receipts VALUES(1,'recibo-preservado',0)""")
+                    conn.execute("""INSERT INTO intake_batches
+                        (protocol,company_id,credential,establishment,env,origin,created,sha,raw,filename,state)
+                        VALUES('protocolo',1,'erp','12345678000195','documental','ERP','2026-11-01','hash',%s,'exemplo.xml','recebido')""",
+                                 (b'<exemplo/>',))
+                old_backup = Path(folder) / "historico.zip"
+                with patch.object(transfer, 'migrations', return_value=legacy), \
+                     patch.object(transfer, 'tables_at', return_value=intake_tables_at(len(legacy), legacy, pg.tables_at)):
+                    transfer.capture(raw, old_backup)
+                with self.assertRaises(pg.MigrationHistoryError):
+                    pg.OperationalDatabase(settings,folder,upgrade=False)
+                current = pg.OperationalDatabase(settings,folder)
+                with current.read() as conn:
+                    self.assertEqual(b'<exemplo/>',bytes(conn.execute("SELECT raw FROM intake_batches WHERE protocol='protocolo'").fetchone()[0]))
+                    self.assertEqual('recibo-preservado',conn.execute("SELECT receipt FROM rtc_receipts").fetchone()[0])
+                    self.assertEqual([m.name for m in pg.migrations()], [r['name'] for r in conn.execute('SELECT name FROM _escritura_migrations ORDER BY version')])
+                pg.OperationalDatabase(settings,folder,upgrade=False)
+                self.assertEqual('verified',transfer.restore_new(current,old_backup,verify_only=True)['status'])
+            finally:
+                admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
