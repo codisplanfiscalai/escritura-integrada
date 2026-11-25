@@ -40,6 +40,9 @@ def export_report(result,kind):
         return trial_balance_pdf(result)
     rows=result['rows'];keys=list(dict.fromkeys(k for r in rows for k in r))
     labels=dict(LABELS)
+    if result['kind'].startswith('services-'):
+        from .service_print import LABELS as service_labels
+        labels.update(service_labels);keys=[k for k in keys if k!='ref']
     if result.get('row_scope')=='analytical_posting_lines':
         from .fiscal_report_models import ANALYTICAL_LABELS
         labels.update(ANALYTICAL_LABELS)

@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import zipfile
 
+from ..image_tools import IMAGE_NAMES
 from .release import ReleaseError, file_hash, validate_assets, validate_plan, write_json
 from .versioning import verify_local
 
@@ -57,7 +58,7 @@ def validate_images(path, plan, *, published):
     expected = 'published' if published else 'validated'
     if data.get('version') != plan['version'] or data.get('source_sha') != plan['source_sha'] or data.get('channel') != plan['channel'] or data.get('status') != expected:
         raise ReleaseError('Manifest de imagens não corresponde ao gate/commit: ' + Path(path).name)
-    if set(data.get('images', {})) != {'app', 'base', 'redis', 'postgres', 'mysql', 'minio'}:
+    if set(data.get('images', {})) != set(IMAGE_NAMES):
         raise ReleaseError('Manifest de imagens incompleto.')
     smoke = data.get('smoke', {})
     if smoke.get('status') != 'passed':
@@ -98,13 +99,15 @@ def assemble(plan, *, root, windows_dir, reports_dir, images_manifest, deploy_di
     prefix = 'EscrituraIntegrada-' + plan['version'] + '-'
     if list(output_dir.iterdir()):
         raise ReleaseError('O diretório final deve estar vazio para evitar assets de outra execução.')
-    linux = require_report(reports_dir / 'linux-checks.json', plan)
+    validation_receipt = reports_dir / 'pr-validation.json'
+    validation_plan = read_json(validation_receipt) if validation_receipt.is_file() else plan
+    linux = require_report(reports_dir / 'linux-checks.json', validation_plan)
     if linux.get('tests_run', 0) < 1:
         raise ReleaseError('Gate Linux não executou testes.')
     browser_dir = reports_dir / 'browser'
-    screenshots = validate_browser_evidence(browser_dir, plan, checks=12, captures=3)
+    screenshots = validate_browser_evidence(browser_dir, validation_plan, checks=12, captures=3)
     tabs_dir = reports_dir / 'browser-workspace-tabs'
-    tabs_screenshots = validate_browser_evidence(tabs_dir, plan, checks=9, captures=9)
+    tabs_screenshots = validate_browser_evidence(tabs_dir, validation_plan, checks=9, captures=9)
     windows = require_report(windows_dir / 'windows-build.json', plan)
     smoke = require_report(windows_dir / 'windows-smoke.json', plan, source=False)
     if windows.get('smoke_executed') is not True or windows.get('smoke_ok') is not True or not smoke.get('packaged') or not smoke.get('shutdown_complete'):
@@ -179,6 +182,8 @@ def assemble(plan, *, root, windows_dir, reports_dir, images_manifest, deploy_di
             bundle.write(path, arcname=name)
         for name in ['report.json', *tabs_screenshots]:
             bundle.write(tabs_dir / name, arcname='browser-workspace-tabs/' + name)
+    if validation_receipt.is_file():
+        copy_file(validation_receipt, output_dir / (prefix + 'pr-validation.json'))
     archive_source(root, plan, output_dir / (prefix + 'source.zip'))
     files = sorted(path for path in output_dir.iterdir() if path.is_file())
     for path in files:

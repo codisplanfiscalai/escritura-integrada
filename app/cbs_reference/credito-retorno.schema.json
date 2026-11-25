@@ -1,0 +1,200 @@
+{
+  "$defs": {
+    "valorMonetario": {
+      "multipleOf": 0.01,
+      "type": "number"
+    }
+  },
+  "$id": "https://api.receitafederal.gov.br/schemas/credito-retorno.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "apuracao": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "creditos": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "atualizacao": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "cbs": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "apropriacao": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "aApropriar": {
+                          "$ref": "#/$defs/valorMonetario"
+                        },
+                        "apropriado": {
+                          "$ref": "#/$defs/valorMonetario"
+                        },
+                        "inapropriavel": {
+                          "$ref": "#/$defs/valorMonetario"
+                        },
+                        "prescrito": {
+                          "$ref": "#/$defs/valorMonetario"
+                        },
+                        "suspenso": {
+                          "$ref": "#/$defs/valorMonetario"
+                        },
+                        "utilizacao": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "inutilizavel": {
+                              "$ref": "#/$defs/valorMonetario"
+                            },
+                            "naoUtilizado": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "pedidoRessarcimento": {
+                                  "$ref": "#/$defs/valorMonetario"
+                                },
+                                "saldoCredor": {
+                                  "$ref": "#/$defs/valorMonetario"
+                                }
+                              },
+                              "required": [
+                                "saldoCredor"
+                              ],
+                              "type": "object"
+                            },
+                            "restabelecido": {
+                              "$ref": "#/$defs/valorMonetario"
+                            },
+                            "utilizado": {
+                              "$ref": "#/$defs/valorMonetario"
+                            }
+                          },
+                          "required": [
+                            "naoUtilizado"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "utilizacao"
+                      ],
+                      "type": "object"
+                    },
+                    "apurado": {
+                      "$ref": "#/$defs/valorMonetario"
+                    },
+                    "excedente": {
+                      "$ref": "#/$defs/valorMonetario"
+                    }
+                  },
+                  "required": [
+                    "apurado",
+                    "apropriacao"
+                  ],
+                  "type": "object"
+                },
+                "chave": {
+                  "maxLength": 100,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "documento": {
+                  "enum": [
+                    55,
+                    57,
+                    62,
+                    63,
+                    64,
+                    65,
+                    66,
+                    67,
+                    91,
+                    92,
+                    93,
+                    94,
+                    97
+                  ],
+                  "type": "integer"
+                },
+                "emissao": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "origem": {
+                  "enum": [
+                    0,
+                    20,
+                    21,
+                    22,
+                    30,
+                    31,
+                    32,
+                    50,
+                    51,
+                    52,
+                    53,
+                    54,
+                    55
+                  ],
+                  "type": "integer"
+                },
+                "registro": {
+                  "format": "date-time",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "origem",
+                "documento",
+                "chave",
+                "emissao",
+                "registro",
+                "atualizacao",
+                "cbs"
+              ],
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "pa": {
+            "pattern": "^(0[1-9]|1[0-2])\\/\\d{4}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pa",
+          "creditos"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "geradoEm": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "ni": {
+      "pattern": "^\\d{8}$",
+      "type": "string"
+    },
+    "niConsumidor": {
+      "pattern": "^(\\d{11}|\\d{14})$",
+      "type": "string"
+    },
+    "tiqueteSolicitacao": {
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "tiqueteSolicitacao",
+    "ni",
+    "niConsumidor",
+    "geradoEm",
+    "apuracao"
+  ],
+  "title": "CreditoRetorno",
+  "type": "object"
+}

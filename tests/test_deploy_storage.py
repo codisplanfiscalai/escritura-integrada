@@ -291,6 +291,21 @@ class PlanTests(unittest.TestCase):
             self.assertTrue(all(value == {"image": "sha256:" + "b" * 64, "pull_policy": "never"}
                                 for value in lock["services"].values()))
             self.assertFalse(any(call.args[0] == "registry.invalid/tag-that-moved" for call in images.call_args_list))
+            config['services']['app-data-init'] = {
+                'volumes':[dict(config['services']['app']['volumes'][0])]}
+            with mock.patch.object(storage, 'image_id', return_value='sha256:'+'b'*64), \
+                    mock.patch.object(storage, 'docker', side_effect=docker), \
+                    mock.patch.object(storage, 'volume_info', side_effect=lambda n,p,l: {'name':n,'logical':l,'created_at':'test'}):
+                prepared = storage.make_plan(root, 'develop', 'synthetic', compose)
+            self.assertEqual(prepared['images']['app'], prepared['images']['app-data-init'])
+            self.assertEqual(storage.image_lock(prepared)['services']['app'],
+                             storage.image_lock(prepared)['services']['app-data-init'])
+            config['services']['app-data-init']['volumes'][0]['source'] = 'postgres-data'
+            with mock.patch.object(storage, 'image_id', return_value='sha256:'+'b'*64), \
+                    mock.patch.object(storage, 'docker', return_value=json.dumps(config)), \
+                    self.assertRaisesRegex(storage.StorageError, 'mesmo volume'):
+                storage.make_plan(root, 'develop', 'synthetic', compose)
+            config['services'].pop('app-data-init')
             # The right project label alone does not permit swapping app and Redis volumes.
             config["services"]["app"]["volumes"].pop()  # Test original cross-service guard independently.
             config["services"]["app"]["volumes"][0]["source"] = "redis-data"

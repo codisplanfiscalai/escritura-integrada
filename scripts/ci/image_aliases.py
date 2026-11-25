@@ -8,13 +8,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, build_opener
 
-from scripts.image_tools import DIGEST, GHCR_PREFIX
+from scripts.image_tools import DIGEST, GHCR_PREFIX, SERVICE_IMAGE_NAMES
 from .github_api import GitHub, NoRedirect
 from .release import release_marker, sha, write_json
 from .versioning import release_version
@@ -105,13 +106,17 @@ def verify_release(gh, plan, branch, *, context=None):
 
 class Registry:
     """Registry v2 no host fixo; nunca segue redirects com credenciais."""
-    def __init__(self):
+    def __init__(self, service=None):
+        if service is not None and service not in SERVICE_IMAGE_NAMES:
+            raise ValueError('Pacote de suporte fora do catálogo.')
+        self.service = service
+        self.repository = REPOSITORY if service is None else REPOSITORY + '-' + service
         self.opener = build_opener(NoRedirect())
         self.token = None
 
     def authenticate(self, *, actor=None, credential=None):
         headers = {'User-Agent': 'escritura-ghcr-aliases'}
-        scope = 'repository:' + REPOSITORY + (':pull,push' if credential else ':pull')
+        scope = 'repository:' + self.repository + (':pull,push' if credential else ':pull')
         if credential:
             if not actor:
                 raise ValueError('Ator GitHub ausente.')
@@ -124,10 +129,14 @@ class Registry:
             raise RuntimeError('Não foi possível autenticar o acesso solicitado ao GHCR.') from None
 
     def manifest(self, reference, *, missing=False):
-        if reference not in ('develop', 'latest') and not DIGEST.fullmatch(reference):
-            release_version(reference)
+        if not DIGEST.fullmatch(reference):
+            if self.service:
+                if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}', reference):
+                    raise ValueError('Tag de suporte inválida.')
+            elif reference not in ('develop', 'latest'):
+                release_version(reference)
         headers = {'Authorization': 'Bearer ' + self.token, 'Accept': ', '.join(MEDIA_TYPES)}
-        request = Request('https://ghcr.io/v2/' + REPOSITORY + '/manifests/' + reference, headers=headers)
+        request = Request('https://ghcr.io/v2/' + self.repository + '/manifests/' + reference, headers=headers)
         try:
             with self.opener.open(request, timeout=30) as response:
                 raw = response.read(4 * 1024 * 1024)
@@ -146,10 +155,10 @@ class Registry:
             raise RuntimeError('Falha de rede ao consultar manifesto GHCR.') from None
 
     def put_alias(self, alias, manifest):
-        if alias not in ('develop', 'latest'):
+        if alias != 'latest' and (self.service or alias != 'develop'):
             raise ValueError('Escrita permitida somente nos aliases develop/latest.')
         headers = {'Authorization': 'Bearer ' + self.token, 'Content-Type': manifest['media_type']}
-        request = Request('https://ghcr.io/v2/' + REPOSITORY + '/manifests/' + alias,
+        request = Request('https://ghcr.io/v2/' + self.repository + '/manifests/' + alias,
                           data=manifest['raw'], headers=headers, method='PUT')
         # No implicit retries: if the result is uncertain, inspect the alias first.
         try:
@@ -177,7 +186,7 @@ def pull_identity(reference, plan, image_id):
 
 
 
-def verify_alias_visibility(registry, alias, digest, verify_proof, *, sleep=time.sleep):
+def verify_alias_visibility(registry, alias, digest, verify_proof, *, sleep=time.sleep, allow_missing=False):
     """Wait for GHCR read-after-write propagation, never repeat a PUT.
 
     Only a valid but stale digest is retried. Authentication, transport and
@@ -187,7 +196,8 @@ def verify_alias_visibility(registry, alias, digest, verify_proof, *, sleep=time
     delays = (2, 4, 8, 16, 30, 30)
     for attempt in range(len(delays) + 1):
         verify_proof()
-        observed = registry.manifest(alias)['digest']
+        result = registry.manifest(alias, missing=True) if allow_missing else registry.manifest(alias)
+        observed = result['digest'] if result else 'ausente'
         if observed == digest:
             return
         if attempt < len(delays):

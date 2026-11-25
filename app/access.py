@@ -1,4 +1,5 @@
 """Grupos, concessões pessoais e explicação das permissões efetivas."""
+from .sql_support import insert_id
 from .core import DomainError, audit, boolean, check_version, company_row, integer, now, text
 from .permissions import ACTIONS, MODULES, ROUTINES, catalog, company_access, decision, require
 
@@ -30,9 +31,11 @@ def normalize_permissions(value):
 
 class AccessMixin:
     def _user(self,conn,uid):
+        from .tool_access import grants_for
         r=conn.execute('SELECT id,username,role,active,version FROM users WHERE id=?',(uid,)).fetchone()
         if not r:raise DomainError('Usuário não encontrado.',404)
         return dict(r)|{'active':bool(r['active']),
+            'tools_access':grants_for(conn,uid),
             'company_ids':[x[0] for x in conn.execute('SELECT company_id FROM user_companies WHERE user_id=?',(uid,))],
             'group_ids':[x[0] for x in conn.execute('SELECT group_id FROM group_users WHERE user_id=?',(uid,))],
             'company_access':[dict(x) for x in conn.execute('SELECT company_id,effect FROM user_company_access WHERE user_id=?',(uid,))],
@@ -58,6 +61,7 @@ class AccessMixin:
             if cid in company_rules or row.get('effect') not in {'allow','deny'}:raise DomainError('Exceção de empresa inválida ou repetida.')
             company_rules[cid]=row['effect']
         with self.db.transaction() as conn:
+            from .tool_access import validate_grants, write_meta
             old=self._user(conn,item_id) if item_id else None
             if old:
                 check_version(old,payload)
@@ -77,11 +81,13 @@ class AccessMixin:
                 for table in ('user_companies','group_users','user_company_access','user_permissions'):
                     conn.execute('DELETE FROM '+table+' WHERE user_id=?',(item_id,))
             else:
-                item_id=conn.execute('INSERT INTO users(username,password_hash,created_at,role,active) VALUES(?,?,?,?,?)',(username,hashed,now(),role,active)).lastrowid
+                item_id=insert_id(conn,'INSERT INTO users(username,password_hash,created_at,role,active) VALUES(?,?,?,?,?)',(username,hashed,now(),role,active))
             for cid in ids:conn.execute('INSERT INTO user_companies VALUES(?,?)',(item_id,cid))
             for gid in groups:conn.execute('INSERT INTO group_users VALUES(?,?)',(gid,item_id))
             for cid,effect in company_rules.items():conn.execute('INSERT INTO user_company_access VALUES(?,?,?)',(item_id,cid,effect))
             for p in permissions:conn.execute('INSERT INTO user_permissions VALUES(?,?,?,?,?)',(item_id,p['company_id'],p['routine'],p['action'],p['effect']))
+            if 'tools_access' in payload:
+                write_meta(conn, f'tool_grants:{item_id}', validate_grants(payload['tools_access']))
             result=self._user(conn,item_id)
             audit(conn,None,actor,'update' if old else 'create','user',item_id,{'before':old,'after':result,'password_changed':bool(hashed)})
             return result
@@ -109,7 +115,7 @@ class AccessMixin:
             if old:
                 conn.execute('UPDATE access_groups SET name=?,description=?,active=?,version=version+1,updated_at=? WHERE id=?',(name,description,active,now(),item_id))
                 for table in ('group_companies','group_users','group_permissions'):conn.execute('DELETE FROM '+table+' WHERE group_id=?',(item_id,))
-            else:item_id=conn.execute('INSERT INTO access_groups(name,description,active,created_at,updated_at) VALUES(?,?,?,?,?)',(name,description,active,now(),now())).lastrowid
+            else:item_id=insert_id(conn,'INSERT INTO access_groups(name,description,active,created_at,updated_at) VALUES(?,?,?,?,?)',(name,description,active,now(),now()))
             for cid in companies:conn.execute('INSERT INTO group_companies VALUES(?,?)',(item_id,cid))
             for uid in users:conn.execute('INSERT INTO group_users VALUES(?,?)',(item_id,uid))
             for p in permissions:conn.execute('INSERT INTO group_permissions VALUES(?,?,?,?,?)',(item_id,p['company_id'],p['routine'],p['action'],p['effect']))

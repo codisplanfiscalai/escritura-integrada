@@ -12,7 +12,7 @@ from fastapi import Body, Request
 from . import backup_archive, backup_providers, backup_crypto, backup_platform, backup_workspace
 from .core import DomainError
 from .permissions import require
-from .backup_backends import select_backend
+from .backup_backends import fingerprint, select_backend
 
 ACTIVE = ('queued', 'snapshot', 'uploading')
 
@@ -229,13 +229,20 @@ class BackupService:
             row = conn.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone()
         if not row or row['state'] not in {'completed', 'uncertain', 'interrupted'} or not row['checksum']:
             raise DomainError('Backup verificado indisponível.', 409)
-        self.check_source(row)
+        sqlite_restore = self.backend.kind == 'postgresql' and row['source_backend'] == 'sqlite'
+        if sqlite_restore:
+            origin = fingerprint({'backend':'sqlite','path':str((self.db.data_dir / 'escritura.sqlite3').resolve())})
+            if row['source_id'] and row['source_id'] != origin:
+                raise DomainError('O backup pertence a outra origem SQLite.',409,'backup_source_changed')
+        else:
+            self.check_source(row)
         target = self.root / 'restores' / job_id
         work = backup_workspace.create(self.work_root, job_id)
         try:
             config = json.loads(row['config'])
             legacy=not config.get('encryption_key_id')
-            result=self.backend.restore(self.root/(job_id+('.zip' if legacy else '.eibk')),target,row['checksum'],
+            restore = self.backend.restore_sqlite if sqlite_restore else self.backend.restore
+            result=restore(self.root/(job_id+('.zip' if legacy else '.eibk')),target,row['checksum'],
                 lambda key_id:backup_crypto.load_key(key_id,self.db.data_dir),work,legacy=legacy)
         except FileExistsError:
             raise DomainError('Extração isolada já existe; nenhum arquivo foi sobrescrito.', 409, 'restore_exists') from None

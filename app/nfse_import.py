@@ -36,7 +36,17 @@ def read_document(root, filename, company, result, sha256):
     if not issuer['name'] and emit is not None:
         emit_id = value(emit,'CNPJ') or value(emit,'CPF')
         if emit_id == issuer['tax_id']: issuer['name'] = value(emit,'xNome') or ''
-    target = company['tax_id']
+    intermediary = party('interm')
+    targets = company.get('service_targets') or {company['tax_id']: None}
+    selected = company.get('import_options', {}).get('service_establishment')
+    if selected:
+        targets = {k:v for k,v in targets.items() if k == selected}
+    matches = set(targets).intersection((issuer['tax_id'], recipient['tax_id']))
+    if len(matches) != 1:
+        if len(matches) > 1 or intermediary['tax_id'] in targets:
+            raise ImportProblem('COMPANY_ROLE_AMBIGUOUS', 'Vínculo intermediado ou entre estabelecimentos da empresa. Selecione o estabelecimento e confira o papel.')
+        raise ImportProblem('COMPANY_MISMATCH', 'Estabelecimento não identificado como prestador ou tomador da NFS-e.')
+    target = matches.pop()
     roles = (target == issuer['tax_id'], target == recipient['tax_id'])
     if roles == (True, True): raise ImportProblem('COMPANY_ROLE_AMBIGUOUS', 'Empresa é prestadora e tomadora; revise a operação individualmente.')
     if not any(roles): raise ImportProblem('COMPANY_MISMATCH', 'Empresa não é prestadora nem tomadora desta NFS-e.')
@@ -70,6 +80,30 @@ def read_document(root, filename, company, result, sha256):
     for tag,tax_key in [('vPis','PIS.vPIS'),('vCofins','COFINS.vCOFINS'),('pAliqPis','PIS.pPIS'),('pAliqCofins','COFINS.pCOFINS')]:
         amount=value(dps,federal+tag)
         if amount is not None: taxes[tax_key]=_decimal(amount,money=tag.startswith('v'),allow_negative=False)
+    declared = {}
+    for field, parent, path in (
+        ('discount_conditional', dps, 'valores/vDescCondIncond/vDescCond'),
+        ('discount_unconditional', dps, 'valores/vDescCondIncond/vDescIncond'),
+        ('deductions', info, 'valores/vCalcDR'), ('rate', info, 'valores/pAliqAplic'),
+        ('dps_rate', dps, 'valores/trib/tribMun/pAliq'),
+        ('inss', dps, 'valores/trib/tribFed/vRetCP'), ('irrf', dps, 'valores/trib/tribFed/vRetIRRF'),
+        ('csll', dps, 'valores/trib/tribFed/vRetCSLL')):
+        raw = value(parent, path)
+        if raw is not None:
+            declared[field] = _decimal(raw, money=field not in ('rate','dps_rate'), allow_negative=False)
+    declared.update(gross=total, base=taxes.get('ISS.vBC'), iss=taxes.get('ISS.vISSQN'),
+                    net=taxes.get('ISS.vLiq'), total_withheld=taxes.get('ISS.vTotalRet'),
+                    iss_withheld=taxes.get('ISS.vISSRetido') if retained != '1' else None)
+    mode = value(dps, federal+'tpRetPisCofins')
+    not_applicable=[]
+    if retained=='1': not_applicable.append('iss_withheld')
+    if mode is not None and mode not in tuple('0123456789'):
+        raise ImportProblem('NFSE_WITHHOLDING','Código de retenção federal não reconhecido. Confira o XML.')
+    for field, codes, key_name in [('pis','13459','PIS.vPIS'),('cofins','13467','COFINS.vCOFINS')]:
+        if mode is not None:
+            if mode in codes: declared[field] = taxes.get(key_name)
+            else: not_applicable.append(field)
+    if mode in ('0','4','5','6') and declared.get('csll') is None: not_applicable.append('csll')
     options = company.get('import_options', {})
     posting_date = options.get('posting_date') or emitted
     doc = {'model':'NFSE','document_type':'NFSE','number':value(info,'nNFSe',True),
@@ -77,12 +111,17 @@ def read_document(root, filename, company, result, sha256):
            'issue_date':emitted,'posting_date':_date(posting_date),'declared_competence':competence,
            'posting_date_proposed':direction=='incoming' and not options.get('posting_date'),
            'partner_name':partner['name'],'partner_tax_id':partner['tax_id'],
-           'issuer':issuer,'recipient':recipient,'total':total,'taxes':taxes,'items':[],
+           'issuer':issuer,'recipient':recipient,'establishment_id':targets[target],'total':total,'taxes':taxes,'items':[],
            'cfop':'','source_cfops':[],'source':_source(filename,record='NFSe'),
            'source_hash':sha256,'declared_xml':_flatten_repeated(root),
            'signature_verified':False,'schema_validated':False,'environment':environment,
            'authorization':{'source':'national_nfse_xml','signature_verified':False},
-           'service_bookkeeping':{'declared_competence':competence,'description':value(dps,'serv/cServ/xDescServ') or ''}}
+           'service_bookkeeping':{'declared_competence':competence,'target':target,'declared':declared,
+               'municipality':value(info,'cLocIncid') or '', 'municipality_name':value(info,'xLocIncid') or '',
+               'service_code':value(dps,'serv/cServ/cTribNac') or '', 'description':value(dps,'serv/cServ/xDescServ') or '',
+               'intermediary':intermediary, 'iss_responsible':{'1':'não aplicável','2':'tomador','3':'intermediário'}.get(retained),
+               'iss_mode':retained,'federal_mode':mode,'not_applicable':not_applicable,'processed_at':value(info,'dhProc'),
+               'substituted_key':value(dps,'subst/chSubstda')}}
     result['documents'].append(doc)
     _issue(result,'DOCUMENT_REVIEW_REQUIRED','Confira as partes, competência, retenção e perfil de serviços antes de escriturar.',doc['source'],'warning')
     if environment=='2': _issue(result,'HOMOLOGATION_DOCUMENT','NFS-e de produção restrita; sem escrituração direta.',doc['source'],'warning')

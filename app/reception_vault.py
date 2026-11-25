@@ -141,6 +141,7 @@ class CompanyA1Vault:
             meta=conn.execute("SELECT value FROM meta WHERE key='reception_vault_id'").fetchone()
         if not row:return self.fallback.load(cid,target,provider,environment)
         secret=self.decrypt(company,row,meta)
-        if target!=company['tax_id']:unavailable()
+        from .reception_configuration import target_company
+        with self.db.read() as conn: target_company(conn,cid,target)
         if environment not in secret['environments'].get(provider,[]):raise DomainError('Ambiente não habilitado no A1 desta empresa.',409,'reception_environment_disabled')
         return load_a1(base64.b64decode(secret['pfx'],validate=True),secret['password'],target,provider,environment,secret['allow_adn_procuration'])

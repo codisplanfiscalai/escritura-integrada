@@ -57,6 +57,8 @@ class FiscalReportsMixin:
             rows=[];totals={};note='Relatório auxiliar interno. Valores declarados; campos ausentes permanecem em branco. Não substitui obrigação legal, PVA ou validação da incidência/crédito.'
             if any(d.get('book_cancellation') for d in docs):
                 note+=' Canceladas conforme livro validado: datas e classificação atribuídas ao livro; valores zerados, sem efeitos econômicos ou comprovação eletrônica/SEFAZ.'
+            if kind in {"fiscal-entries","fiscal-outputs","fiscal-operations","fiscal-items","fiscal-classifications"}:
+                docs=[d for d in docs if d["model"]!="NFSE"]
             document_headers=[]
             if analytical_book:
                 for d in docs:

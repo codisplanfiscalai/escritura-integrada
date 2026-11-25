@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from deploy_storage import TARGETS
 from build_images import assert_identity, remote_exists
 from export_images import save_gzip, verify_load
-from image_tools import GHCR_PREFIX, IMAGE_NAMES, OPTIONAL_NAMES, image_plan, load_catalog, validate_manifest, validate_version
+from image_tools import GHCR_PREFIX, IMAGE_NAMES, OPTIONAL_NAMES, SERVICE_IMAGE_NAMES, image_plan, load_catalog, validate_manifest, validate_version
 from package_deploy import deployment_env, package, release_compose
 from sync_deploy_templates import sync
 from smoke_images import container_url, validate_compose_templates
@@ -92,7 +92,9 @@ class InfrastructureTests(unittest.TestCase):
     def test_runtime_lock_pins_all_runtime_packages_and_windows_marker(self):
         text = (ROOT / "docker/runtime.lock").read_text()
         blocks = [b for b in text.split("\n\n") if re.search(r"(?m)^[a-z][\w.-]*==", b)]
-        self.assertEqual(len(blocks), 42)
+        self.assertEqual(len(blocks), 60)
+        for name in ('jsonschema', 'attrs', 'jsonschema-specifications', 'referencing', 'rpds-py'):
+            self.assertRegex(text, rf'(?m)^{name}==')
         self.assertIn('websockets==16.0', text)
         for block in blocks:
             self.assertRegex(block, r"--hash=sha256:[0-9a-f]{64}")
@@ -124,7 +126,7 @@ class InfrastructureTests(unittest.TestCase):
     def test_base_and_mirror_identity_stable_app_identity_tracks_source(self):
         first = image_plan("0.4.0-test.1", "develop", "a" * 40)
         second = image_plan("0.4.0-test.1", "develop", "b" * 40)
-        for name in ("base", *OPTIONAL_NAMES):
+        for name in ("base", *SERVICE_IMAGE_NAMES):
             self.assertEqual(first["images"][name]["tag"], second["images"][name]["tag"])
         self.assertNotEqual(first["images"]["app"]["content_id"], second["images"]["app"]["content_id"])
         self.assertEqual(first["images"]["app"]["tag"], second["images"]["app"]["tag"])
@@ -151,17 +153,59 @@ class InfrastructureTests(unittest.TestCase):
         for environment in ("production", "develop"):
             path = ROOT / "deploy" / environment / "compose.yaml"
             data = json.loads(path.read_text())
-            self.assertEqual(set(data["services"]), {"app", *OPTIONAL_NAMES})
+            self.assertEqual(set(data["services"]), {"app", "app-data-init", "minio-data-init", *SERVICE_IMAGE_NAMES})
             self.assertTrue(data["networks"]["internal"]["internal"])
             self.assertEqual(data["services"]["app"]["networks"], ["application", "internal"])
             count = 0
             for name, service in data["services"].items():
                 self.assertNotIn("build", service)
+                if name in {'app-data-init', 'minio-data-init'}:
+                    target = 'app' if name == 'app-data-init' else 'minio'
+                    extra = [] if target == 'app' else ['--minio']
+                    self.assertEqual(service['network_mode'], 'none')
+                    self.assertEqual(service['user'], '0:0')
+                    self.assertEqual(service['entrypoint'], ['python','-m','app.container_data', *extra, '--serve'])
+                    self.assertEqual(service['volumes'], data['services'][target]['volumes'][:1])
+                    self.assertEqual(service.get('profiles'), data['services'][target].get('profiles'))
+                    self.assertEqual(service['image'], data['services']['app']['image'])
+                    self.assertTrue(service['read_only'])
+                    self.assertEqual(service['cap_drop'], ['ALL'])
+                    self.assertEqual(set(service['cap_add']), {'CHOWN','DAC_OVERRIDE','FOWNER','SETUID','SETGID'})
+                    self.assertEqual(service['restart'], 'unless-stopped')
+                    self.assertEqual(service['healthcheck']['test'], ['CMD','test','-f','/run/escritura-init/ready'])
+                    self.assertEqual(data['services'][target]['depends_on'][name], {'condition':'service_healthy'})
+                    self.assertNotIn('ports', service)
+                    self.assertNotIn('environment', service)
+                    continue
+                if name == "opens3":
+                    self.assertEqual(service['network_mode'], 'service:app')
+                    self.assertEqual(service['depends_on']['app'], {'condition': 'service_started', 'restart': True})
+                    self.assertEqual(service['profiles'], ['minio', 'opens3'])
+                    self.assertEqual(service['environment']['CONSOLE_HOSTNAME'], '127.0.0.1')
+                    self.assertEqual(data['services']['app']['environment']['ESCRITURA_OPENS3_ENABLED'], '1')
+                    self.assertNotIn('ports', service)
+                    continue
+                if name == "pgadmin":
+                    self.assertEqual(service["network_mode"], "service:app")
+                    self.assertEqual(service["depends_on"]["app"], {"condition": "service_started", "restart": True})
+                    self.assertEqual("127.0.0.1", service["environment"]["PGADMIN_LISTEN_ADDRESS"])
+                    self.assertEqual("1", data["services"]["app"]["environment"]["ESCRITURA_PGADMIN_ENABLED"])
+                    self.assertRegex(service["image"],
+                                     r"^\$\{PGADMIN_IMAGE:-" + re.escape(GHCR_PREFIX) + r"-pgadmin:9\.19-[a-f0-9]{16}\}$")
+                    self.assertEqual(["pgadmin_data:/var/lib/pgadmin"], service["volumes"])
+                    self.assertIn("/misc/ping", service["healthcheck"]["test"][-1])
+                    self.assertNotIn("ports", service)
+                    self.assertNotIn("profiles", service)
+                    continue
                 self.assertNotIn("network_mode", service)
                 self.assertNotIn("privileged", service)
                 self.assertEqual(service["pull_policy"], "always" if name == "app" else "missing")
                 self.assertIn("healthcheck", service)
                 for mount in service.get("volumes", []):
+                    if isinstance(mount,str):
+                        self.assertIn(name, {'app','postgres'})
+                        self.assertEqual(mount, '${ESCRITURA_APP_DATA_BIND:-app_data}:/data' if name=='app' else '${ESCRITURA_POSTGRES_DATA_BIND:-postgres_data}:/var/lib/postgresql/data')
+                        continue
                     if name == "app" and mount["target"] == "/run/escritura/reception-vault":
                         self.assertEqual(mount, {"type":"volume", "source":"reception_vault", "target":"/run/escritura/reception-vault"})
                         continue
@@ -171,10 +215,15 @@ class InfrastructureTests(unittest.TestCase):
                         expected = "${ESCRITURA_APP_DATA_BIND:?Execute deploy_storage.py prepare-app antes de atualizar; init prepara instalacao nova}"
                     self.assertEqual(mount["source"], expected)
                     self.assertEqual(mount["target"], TARGETS[name])
-                    self.assertEqual(mount["bind"], {"create_host_path": False})
+                    self.assertEqual(mount["bind"], {"create_host_path": name in {'minio','mysql','redis'}})
                 count += len(service.get("ports", []))
                 if name != "app":
-                    self.assertEqual(service["profiles"], [name])
+                    if name=='postgres':
+                        self.assertNotIn('profiles',service)
+                        self.assertEqual(data['services']['app']['environment']['ESCRITURA_DATABASE_BACKEND'],'postgresql')
+                        self.assertEqual(data['services']['app']['depends_on']['postgres']['condition'],'service_healthy')
+                    else:
+                        self.assertEqual(service["profiles"], [name])
                     self.assertEqual(service["networks"], ["internal"])
                     self.assertNotIn("ports", service)
             self.assertEqual(count, 1)
@@ -188,7 +237,7 @@ class InfrastructureTests(unittest.TestCase):
         self.assertNotEqual(prod["name"], dev["name"])
         self.assertNotEqual(prod["services"]["app"]["ports"], dev["services"]["app"]["ports"])
         for data in (prod, dev):
-            self.assertEqual({"reception_vault": {}}, data["volumes"])
+            self.assertEqual({"reception_vault": {}, "app_data": {}, "postgres_data": {}, "pgadmin_data": {}}, data["volumes"])
         self.assertNotEqual(prod["services"]["redis"]["volumes"], dev["services"]["redis"]["volumes"])
         self.assertEqual((ROOT / "compose.yaml").read_bytes(), (ROOT / "deploy/production/compose.yaml").read_bytes())
 
@@ -211,8 +260,8 @@ class InfrastructureTests(unittest.TestCase):
         for environment in ("production", "develop"):
             text = (ROOT / "deploy" / environment / "compose.yaml").read_text()
             required = re.findall(r"\$\{([A-Z_]+):?\?", text)
-            self.assertEqual(required, ["ESCRITURA_IMAGE", "ESCRITURA_APP_DATA_BIND"])
-            for name in ("REDIS_PASSWORD", "POSTGRES_PASSWORD", "MYSQL_PASSWORD", "MYSQL_ROOT_PASSWORD", "MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD"):
+            self.assertEqual(set(required), {"ESCRITURA_IMAGE", "POSTGRES_PASSWORD"})
+            for name in ("REDIS_PASSWORD", "MYSQL_PASSWORD", "MYSQL_ROOT_PASSWORD", "MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD"):
                 self.assertIn("${" + name + ":-}", text)
 
     def test_deploy_examples_follow_current_content_tags(self):
@@ -275,19 +324,21 @@ class InfrastructureTests(unittest.TestCase):
                              if "=" in line and not line.startswith("#"))
                 expected = GHCR_PREFIX + ":develop" if environment == "develop" else data["images"]["app"]["reference"]
                 self.assertEqual(pairs["ESCRITURA_IMAGE"], expected)
-                for name in OPTIONAL_NAMES:
+                for name in SERVICE_IMAGE_NAMES:
                     self.assertEqual(pairs[name.upper() + "_IMAGE"], data["images"][name]["reference"])
             self.assertEqual(data, original)
         example = (ROOT / "deploy/develop/.env.example").read_text()
         self.assertIn("ESCRITURA_IMAGE=" + GHCR_PREFIX + ":develop\n", example)
+        for name in SERVICE_IMAGE_NAMES:
+            self.assertIn(f'{name.upper()}_IMAGE={GHCR_PREFIX}-{name}:latest\n', example)
 
     def test_release_override_pins_only_images_and_policy_without_touching_state(self):
         data = published_fixture()
         override = release_compose(data)
         self.assertEqual(set(override), {"services"})
-        self.assertEqual(set(override["services"]), {"app", *OPTIONAL_NAMES})
+        self.assertEqual(set(override["services"]), {"app", "app-data-init", "minio-data-init", *SERVICE_IMAGE_NAMES})
         for name, service in override["services"].items():
-            self.assertEqual(service, {"image": data["images"][name]["reference"], "pull_policy": "missing"})
+            self.assertEqual(service, {"image": data["images"]['app' if name.endswith('-data-init') else name]["reference"], "pull_policy": "missing"})
             self.assertNotIn(":develop", service["image"])
             self.assertNotIn("@", service["image"])
         # Release file is explicit, never an auto-loaded compose.override.yaml.
@@ -315,12 +366,12 @@ class InfrastructureTests(unittest.TestCase):
                 env_path = Path(command[command.index('--env-file')+1])
                 values = dict(line.split('=',1) for line in env_path.read_text().splitlines() if '=' in line and not line.startswith('#'))
                 if '-fixed.env' in env_path.name:
-                    for name in ('app', *OPTIONAL_NAMES):
+                    for name in ('app', *SERVICE_IMAGE_NAMES):
                         key = 'ESCRITURA_IMAGE' if name=='app' else name.upper()+'_IMAGE'
                         self.assertEqual(manifest['images'][name]['reference'],values[key])
                 elif env_path.name.startswith('develop-'):
                     self.assertEqual(manifest['images']['app']['repository']+':develop',values['ESCRITURA_IMAGE'])
-                self.assertEqual('',values['POSTGRES_PASSWORD'])
+                self.assertEqual('synthetic-compose-check-only',values['POSTGRES_PASSWORD'])
                 self.assertEqual('',values['REDIS_PASSWORD'])
                 self.assertNotIn("up", command)  # Configuration check never deploys the moving alias.
             return subprocess.CompletedProcess(command, 0, "", "")
@@ -328,9 +379,10 @@ class InfrastructureTests(unittest.TestCase):
             validate_compose_templates(manifest)
         self.assertEqual(calls[0], ["docker", "compose", "version"])
         configs = calls[1:]
-        self.assertEqual(len(configs), 20)  # 2 environments x 2 modes x (app + 4 profiles).
+        profiles = (*OPTIONAL_NAMES, 'opens3')
+        self.assertEqual(len(configs), 4 * (1 + len(profiles)))  # 2 environments x 2 modes.
         self.assertTrue(all(command.count("--file") == 1 for command in configs))
-        for profile in OPTIONAL_NAMES:
+        for profile in profiles:
             self.assertEqual(sum(profile in command for command in configs), 4)
 
     def test_manifest_rejects_plan_foreign_images_missing_digests_and_env_injection(self):
@@ -368,28 +420,28 @@ class InfrastructureTests(unittest.TestCase):
             for entry in result["packages"]:
                 with zipfile.ZipFile(output / entry["file"]) as archive:
                     self.assertEqual({Path(n).name for n in archive.namelist()},
-                                     {"compose.yaml", ".env", ".env.example", "images.json", "LEIA-ME.txt", "DEPLOY.md", "STORAGE.md", "COFRE_A1.md", "deploy_storage.py", "THIRD-PARTY.md"})
+                                     {"compose.yaml", "compose.ferramentas.yaml", ".env", ".env.example", "images.json", "LEIA-ME.txt", "DEPLOY.md", "STORAGE.md", "COFRE_A1.md", "deploy_storage.py", "THIRD-PARTY.md"})
                     for name in archive.namelist():
                         self.assertNotIn(poison, archive.read(name))
                     compose_name = next(name for name in archive.namelist() if Path(name).name == "compose.yaml")
                     bundled_compose = json.loads(archive.read(compose_name))
                     template = json.loads((root / "deploy" / entry["environment"] / "compose.yaml").read_text())
                     self.assertEqual(bundled_compose, template)
-                    self.assertEqual(bundled_compose['volumes'], {'reception_vault': {}})
+                    self.assertEqual(bundled_compose['volumes'], {'reception_vault': {}, 'app_data': {}, 'postgres_data': {}, 'pgadmin_data': {}})
                     self.assertNotIn('name', bundled_compose['volumes']['reception_vault'])
-                    vault_mounts = [m for m in bundled_compose['services']['app']['volumes'] if m['target']=='/run/escritura/reception-vault']
+                    vault_mounts = [m for m in bundled_compose['services']['app']['volumes'] if isinstance(m,dict) and m['target']=='/run/escritura/reception-vault']
                     self.assertEqual(vault_mounts, [{'type': 'volume', 'source': 'reception_vault', 'target': '/run/escritura/reception-vault'}])
                     self.assertEqual('/run/escritura/reception-vault', bundled_compose['services']['app']['environment']['ESCRITURA_RECEPTION_VAULT_DIR'])
                     self.assertIn(b'COFRE A1', archive.read(next(n for n in archive.namelist() if Path(n).name == 'LEIA-ME.txt')))
                     # Assert the shipped bytes, not just equality to a possibly stale template.
                     for service_name, service in bundled_compose["services"].items():
-                        self.assertEqual(service["pull_policy"], "always" if service_name == "app" else "missing")
-                    self.assertEqual(['compose.yaml'], sorted(Path(n).name for n in archive.namelist() if Path(n).suffix in {'.yaml','.yml'}))
+                        self.assertEqual(service["pull_policy"], "always" if service_name == "app" or service_name.endswith('-data-init') else "missing")
+                    self.assertEqual(['compose.ferramentas.yaml', 'compose.yaml'], sorted(Path(n).name for n in archive.namelist() if Path(n).suffix in {'.yaml','.yml'}))
                     env_text = archive.read(next(n for n in archive.namelist() if Path(n).name == '.env')).decode()
                     env_values = dict(line.split('=',1) for line in env_text.splitlines() if line and not line.startswith('#'))
                     expected_app = data['images']['app']['reference'] if entry['environment']=='production' else data['images']['app']['repository']+':develop'
                     self.assertEqual(expected_app, env_values['ESCRITURA_IMAGE'])
-                    for service_name in OPTIONAL_NAMES:
+                    for service_name in SERVICE_IMAGE_NAMES:
                         self.assertEqual(data['images'][service_name]['reference'], env_values[service_name.upper()+'_IMAGE'])
                     # The same Compose interpolates the verified pinned reference
                     # from .env, with no second file and no data/mount replacement.
@@ -400,10 +452,14 @@ class InfrastructureTests(unittest.TestCase):
                     self.assertNotIn("(DOCKER_STORAGE.md", deploy_doc)
                     readme_name = next(name for name in archive.namelist() if Path(name).name == "LEIA-ME.txt")
                     readme = archive.read(readme_name).decode()
-                    self.assertIn("docker compose up -d --pull never", readme)
-                    self.assertIn("fixe no .env ESCRITURA_IMAGE", readme)
-                    self.assertNotIn("-f compose.", readme)
-                    self.assertIn("docker compose --profile redis up -d --pull never", readme)
+                    self.assertIn("docker compose up -d", readme)
+                    self.assertIn("ESCRITURA_MIGRATION_SOURCE=/data/escritura.sqlite3", readme)
+                    self.assertEqual(env_values["ESCRITURA_MIGRATION_SOURCE"], "")
+                    self.assertEqual(bundled_compose["services"]["app"]["environment"]["ESCRITURA_MIGRATION_SOURCE"],
+                                     "${ESCRITURA_MIGRATION_SOURCE:-}")
+                    self.assertIn("ESCRITURA_IMAGE", readme)
+                    self.assertNotIn("-f compose.", readme.partition("### Interfaces de administração de código aberto")[0])
+                    self.assertIn("--acknowledge-stopped-sqlite", readme)
                     self.assertIsInstance(bundled_compose["services"]["app"]["ports"][0], str)
                 self.assertTrue((output / (entry["file"] + ".sha256")).is_file())
             self.assertEqual(result, package(data, output, root=root))

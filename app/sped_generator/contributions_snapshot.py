@@ -130,6 +130,10 @@ def contributions_snapshot(core, cid, competence):
             'source_semantic_validation_performed': False, 'generates_efd': False,
             'official_program_validated': False, 'warnings': warnings,
         }
+        from ..accounting_responsibility import responsibility_snapshot
+        responsibility = responsibility_snapshot(conn, cid)
+        if responsibility:
+            snapshot['accounting_responsibility'] = responsibility
         return {'snapshot': snapshot, 'snapshot_sha256': digest(snapshot)}
 
 

@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import build_images as builds
 from image_handoff import archive_names, verify_handoff
-from image_tools import image_plan, sha256_file, write_json
+from image_tools import IMAGE_NAMES, image_plan, sha256_file, write_json
 from scripts.ci.delivery_policy import delivery_mode
 from scripts.ci.ghcr_publication import receipt
 from scripts.ci.release import validate_plan, publish, ReleaseError
@@ -114,6 +114,12 @@ class HandoffTests(unittest.TestCase):
         with self.assertRaises(ValueError): self.check()
 
 
+class FullDeliveryTests(unittest.TestCase):
+    def test_develop_and_main_require_complete_delivery_by_default(self):
+        self.assertEqual(delivery_mode('develop'), 'full')
+        self.assertEqual(delivery_mode('main'), 'full')
+
+
 class DeliveryTests(unittest.TestCase):
     def fixture(self):
         value = full.DevelopAliasTests(); value.setUp(); self.addCleanup(value.doCleanups)
@@ -122,11 +128,12 @@ class DeliveryTests(unittest.TestCase):
         value.pub = receipt(value.ci, value.images, env)
         return value
 
-    def test_pause_applies_only_develop_and_resume_is_explicit(self):
+    def setUp(self):
+        self.enterContext(patch('scripts.ci.delivery_policy.DEVELOP_DESKTOP_ENABLED', False))
+
+    def test_pause_remains_supported_only_on_develop(self):
         self.assertEqual(delivery_mode('develop'), 'ghcr_only')
         self.assertEqual(delivery_mode('main'), 'full')
-        with patch('scripts.ci.delivery_policy.DEVELOP_DESKTOP_ENABLED', True):
-            self.assertEqual(delivery_mode('develop'), 'full')
         value = self.fixture(); value.ci.update(branch='main', channel='production', tag='v1.0.0', version='1.0.0')
         with self.assertRaises(ValueError): validate_plan(value.ci)
 
@@ -282,7 +289,7 @@ class ImmutableReuseTests(unittest.TestCase):
             before = plan()
             data = root/'app/data/account-plan-default.json'; data.write_bytes(data.read_bytes()+b'\n')
             after = plan(); self.assertNotEqual(before['app']['content_id'], after['app']['content_id'])
-            for name in ('base','redis','postgres','mysql','minio'): self.assertEqual(before[name]['content_id'], after[name]['content_id'])
+            for name in ('base','redis','postgres','mysql','minio','pgadmin'): self.assertEqual(before[name]['content_id'], after[name]['content_id'])
             before = after
             source = root/'app/sped_generator/api.py'; source.write_bytes(source.read_bytes()+b'\n# input fixture\n')
             after = plan(); self.assertNotEqual(before['app']['content_id'], after['app']['content_id'])
@@ -333,15 +340,18 @@ class BuildCompositionTests(unittest.TestCase):
             else: self.assertEqual(builds.main(),0)
         return calls
 
-    def test_cold_validate_builds_six_warm_validate_one_and_handoff_publish_zero(self):
-        for options, expected in (({},6), ({'warm':True},1), ({'handoff':True},0), ({'handoff':True,'warm':True},0)):
+    def test_cold_validate_builds_catalog_warm_validate_one_and_handoff_publish_zero(self):
+        for options, expected in (({},len(IMAGE_NAMES)), ({'warm':True},1), ({'handoff':True},0), ({'handoff':True,'warm':True},0)):
             calls = self.run_build(**options)
             self.assertEqual(sum(c[:3] == ['docker','buildx','build'] for c in calls), expected)
             self.assertEqual(sum(len(c)>1 and c[1]=='scripts/smoke_images.py' for c in calls), 1)
+            if not options:
+                pgadmin, = [c for c in calls if 'docker/mirrors/pgadmin.Dockerfile' in c]
+                self.assertTrue(any(arg.startswith('UPSTREAM_IMAGE=docker.io/dpage/pgadmin4:9.19@sha256:') for arg in pgadmin))
             if not options.get('handoff'): self.assertFalse(any(c[:2]==['docker','push'] for c in calls))
             if options.get('warm') and not options.get('handoff'):
                 pulls=[c for c in calls if c[:2]==['docker','pull']]
-                self.assertEqual(len(pulls),5); self.assertTrue(all('@sha256:' in c[-1] for c in pulls))
+                self.assertEqual(len(pulls),len(IMAGE_NAMES)-1); self.assertTrue(all('@sha256:' in c[-1] for c in pulls))
 
     def test_invalid_handoff_blocks_all_load_build_and_push_commands(self):
         calls = self.run_build(handoff=True,invalid_handoff=True)

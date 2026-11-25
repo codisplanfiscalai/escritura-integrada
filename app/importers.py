@@ -455,6 +455,12 @@ def _party(element):
 
 def _xml_document(filename, data, company, result, digest, state=None):
     root = _xml_tree(data)
+    if root.tag in ('{http://www.sped.fazenda.gov.br/nfse}NFSe','{http://www.sped.fazenda.gov.br/nfse}evento'):
+        if collector := company.get('_service_sources'):
+            collector(filename, data)
+        if root.tag.endswith('}evento'):
+            _issue(result,'SERVICE_EVENT','Evento recebido para conferência do vínculo com a nota.',_source(filename),'warning')
+            return 'nfse_evento'
     if root.tag == '{http://www.sped.fazenda.gov.br/nfse}NFSe':
         from .nfse_import import read_document
         return read_document(root,filename,company,result,digest)

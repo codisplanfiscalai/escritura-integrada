@@ -131,9 +131,14 @@ def route_policy(path, method, query, payload, session):
     if path == '/api/sped/obligations' and method == 'GET':
         # Global metadata only; authentication remains enforced by middleware.
         return None, None, False
+    if re.match(r'^/api/(postgres-manager|minio-manager)(/|$)', path):
+        from .tool_access import read_only_route
+        return None, None, write and not read_only_route(path, method)
     if path in {'/api/context', '/api/logout', '/api/permissions/me', '/api/permissions/catalog'}:
         return None, None, False
-    if re.match(r'^/api/(users|groups|access-audit|storage|docker-updates|backups)(/|$)', path):
+    if re.match(r'^/api/(minio-admin|sqlite-manager|local-storage-manager)(/|$)', path):
+        return None, None, True
+    if re.match(r'^/api/(users|groups|access-audit|storage|docker-updates|backups|accounting-offices)(/|$)', path):
         return None, None, True
     if path == '/api/companies':
         return None, None, write
@@ -148,6 +153,8 @@ def route_policy(path, method, query, payload, session):
     if tail == '':
         return 'system.companies', action, False
     root = tail.strip('/').split('/')[0]
+    if root == 'accounting-responsibility-options':
+        return 'system.companies', 'edit', False
     if root == 'integrations':
         return 'system.integrations', action, False
     if root in {'fiscal-sales-accounting', 'fiscal-purchases-accounting'}:
@@ -166,8 +173,20 @@ def route_policy(path, method, query, payload, session):
         return 'accounting.accounts', 'edit' if method == 'PUT' else 'read', False
     if root in {'reception-settings','reception-credential','reception-automation'}:
         return 'system.companies', 'edit' if write else 'read', False
+    if root == 'assisted' and tail.endswith(('/settings','/ibs/enable')):
+        return 'system.companies', 'edit' if write else 'read', False
+    if root == 'assisted':
+        return 'fiscal.assessments', ('export' if tail.endswith('/original') else 'create' if write else 'read'), False
     if root == 'reception':
         return 'fiscal.imports', 'export' if tail.endswith('/report') else 'import' if write else 'read', False
+    if root == 'service-books':
+        if '/reports/' in tail: return 'fiscal.reports','export' if query.get('format','json')!='json' else 'read',False
+        if '/journals/' in tail: return 'accounting.journals','read',False
+        if '/sources/' in tail: return 'fiscal.documents','export',False
+        if '/accounting/' in tail: return 'accounting.journals','create' if tail.endswith('/confirm') else 'read',False
+        if tail.endswith('/profiles') and write: return 'fiscal.parameters','edit',False
+        if tail.endswith(('/versions','/adjust','/classify')): return 'fiscal.documents','edit',False
+        return 'fiscal.documents','book' if write else 'read',False
     if root == 'service-bookkeeping-profile':
         if tail.endswith('/report'): return 'fiscal.reports','export',False
         return ('fiscal.parameters','edit',False) if write else ('fiscal.imports','read',False)

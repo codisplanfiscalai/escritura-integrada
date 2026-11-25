@@ -6,6 +6,22 @@ responsável. Este incremento implementa uma parte verificável desse caminho:
 **arquivo parcial do Bloco C, com NFC-e próprias de saída já escrituradas**.
 Não constitui EFD completa, não foi validado em PVA e não transmite obrigações.
 
+## Escritório e contador responsáveis
+
+Em **Cadastros → Escritórios contábeis**, selecione as empresas que representam
+escritórios. Em **Empresas → Responsáveis**, indique o escritório e o contador
+de cada empresa escriturada. O contador é selecionado no cadastro existente.
+O código IBGE do domicílio do contador pode ser informado nesse cadastro.
+
+No leiaute 020 da EFD ICMS/IPI, o recorte gerado inclui o registro 0100 e a
+abertura e o fechamento do Bloco 0 quando os dados obrigatórios do responsável
+estiverem preenchidos. O CNPJ vem da empresa que representa o escritório. Os
+dados de identificação do contabilista seguem o [Guia Prático 3.2.4, registro 0100](https://www.gov.br/sped/pt-br/assuntos/escrituracoes-digitais/efd-icms-ipi/manuais-e-documentos-tecnicos/guia-pratico-efd-versao-3-2-4.pdf/@@download/file).
+Os diagnósticos de preparação da ECD e da EFD-Contribuições incluem os vínculos
+cadastrados na empresa. Esses vínculos representam os dados vigentes no momento
+da exportação. A identificação dos signatários da ECD continua dependente da
+preparação da obrigação.
+
 ## Isolamento e dependência
 
 PR encadeada à PR36, base feat/sped-native-consolidation no commit d9697eb.

@@ -12,7 +12,7 @@ from .reception import read_nfe_distribution
 from .reception_metadata import classify
 from .reception_archive import project,select,detail,matches,decorate
 from .reception_vault import CompanyA1Vault,ENVS
-from .reception_configuration import SETTINGS,preferences,configuration,require_configuration
+from .reception_configuration import SETTINGS,preferences,configuration,require_configuration,target_company
 
 CAPABILITIES={
  'nfe_distribution':{'remote_available':True,'coverage':'Distribuição NF-e modelo 55. Consulta real/homologação externa não comprovadas nesta reconstrução.'},
@@ -24,10 +24,11 @@ class ReceptionWorkspace:
         self.core,self.db,self.reception=core,core.db,reception
     def preferences(self,conn,cid):
         return preferences(conn,cid)
-    def settings(self,cid,uid):
+    def settings(self,cid,uid,target=None):
         with self.db.read() as conn:
-            require(conn,uid,cid,'system.companies','read');company=company_row(conn,cid)
-            result={'preferences':self.preferences(conn,cid),'cursors':self.cursor_settings(conn,cid,company),'can_edit':decision(conn,uid,cid,'system.companies','edit')['allowed']}
+            require(conn,uid,cid,'system.companies','read');company=target_company(conn,cid,target)
+            from .service_register import establishments
+            result={'target':company['tax_id'],'targets':list(establishments(conn,cid)),'preferences':self.preferences(conn,cid),'cursors':self.cursor_settings(conn,cid,company),'can_edit':decision(conn,uid,cid,'system.companies','edit')['allowed']}
         return result|{'credential':CompanyA1Vault(self.db).status(cid,uid),'password_api_supported':False,'a3_available':False,'cpf_available':False}
     def cursor_settings(self,conn,cid,company):
         """Read the live automatic cursors; never maintain a separate manual copy."""
@@ -46,7 +47,7 @@ class ReceptionWorkspace:
         from .reception import nsu,adn_nsu
         from .reception_credentials import query_cnpj
         from .importers import ImportProblem
-        if not isinstance(payload,dict) or set(payload)!={'provider','environment','cursor','expected_revision','confirmed'}:
+        if not isinstance(payload,dict) or set(payload)-{'target'}!={'provider','environment','cursor','expected_revision','confirmed','reason'}:
             raise DomainError('Informe serviço, ambiente, NSU, revisão e confirmação do ajuste.')
         provider,environment=payload['provider'],payload['environment']
         self.reception._spec(provider,environment)
@@ -59,7 +60,9 @@ class ReceptionWorkspace:
         with self.db.transaction() as conn:
             require(conn,uid,cid,'system.companies','edit')
             company=company_row(conn,cid)
-            target=query_cnpj(company['tax_id'],provider)
+            from .core import text
+            reason=text(payload.get('reason'),'Motivo do ajuste de NSU',True,1000)
+            target=query_cnpj(target_company(conn,cid,payload.get('target'))['tax_id'],provider)
             key=provider+':'+environment+':'+target
             state=self.reception._state(conn,cid,key)
             current=self.cursor_snapshot(cid,target,provider,environment,state)
@@ -69,7 +72,7 @@ class ReceptionWorkspace:
                 raise DomainError('O NSU foi atualizado ou a empresa mudou. Recarregue os parâmetros antes de ajustar.',409,'stale_reception_cursor')
             if new==state['cursor']:return current
             adjustment=uuid.uuid4().hex
-            record={'provider':provider,'environment':environment,'target_tax_id':target,
+            record={'provider':provider,'environment':environment,'target_tax_id':target,'reason':reason,'actor':actor,
                     'cursor_before':state['cursor'],'cursor_after':new,'documents_changed':False,
                     'direction':'forward' if int(new)>int(state['cursor']) else 'backward'}
             # Retain all originals, receipts and official cooldown. An expired
@@ -110,6 +113,7 @@ class ReceptionWorkspace:
     def occurrences(self,conn,cid,provider,environment,target):
         cache={}
         for row,result in self.rows(conn,cid,provider,environment):
+            if (result.get('target_tax_id') or company_row(conn,cid)['tax_id'])!=target: continue
             for entry in self.local_entries(conn,cid,result,target,cache):
                 safe={k:entry[k] for k in ('nsu','schema','kind','document_type','access_key','generation_time','bytes','direction','company_roles','issuer_name','issuer_tax_id','issue_date','declared_competence','number','xml_access_key','sha256','content_verified') if k in entry}
                 yield safe|{'receipt_key':row['key'],'received_at':row['created_at'],'reference_period':result['period'],
@@ -117,19 +121,20 @@ class ReceptionWorkspace:
                     'available':bool(entry.get('file_id') or provider=='nfe_distribution' and result.get('file_id'))}
     def archive(self,conn,cid,provider,environment,target):
         return project(cid,provider,environment,self.occurrences(conn,cid,provider,environment,target))
-    def versions(self,cid,uid,provider,environment,year,rid,offset=0):
+    def versions(self,cid,uid,provider,environment,year,rid,offset=0,target=None):
         self.validate_filters(provider,environment,year,'',offset,'','')
         if not re.fullmatch('[a-f0-9]{64}',rid):raise DomainError('Documento local inválido.')
         with self.db.read(snapshot=True) as conn:
             company=self.reception._access(conn,uid,cid)
-            for group in self.archive(conn,cid,provider,environment,company['tax_id']):
+            for group in self.archive(conn,cid,provider,environment,target_company(conn,cid,target)['tax_id']):
                 if group['record_id']==rid and select(group,year):return detail(group,offset)|{'provider':provider,'environment':environment}
         raise DomainError('Documento não localizado neste acervo.',404,'not_found')
-    def overview(self,cid,uid,provider,environment,year,query='',offset=0,direction='',competence=''):
+    def overview(self,cid,uid,provider,environment,year,query='',offset=0,direction='',competence='',target=None):
         with self.db.read(snapshot=True) as conn:
             company=self.reception._access(conn,uid,cid)
             prefs=self.preferences(conn,cid)
-            selected=configuration(conn,cid,provider,self.reception.credentials)
+            company=target_company(conn,cid,target)
+            selected=configuration(conn,cid,provider,self.reception.credentials,company['tax_id'])
             environment=selected['environment'] if environment is None else environment
             self.validate_filters(provider,environment,year,query,offset,direction,competence)
             state=self.reception._state(conn,cid,provider+':'+environment+':'+company['tax_id'])
@@ -137,19 +142,32 @@ class ReceptionWorkspace:
             documents=[item for group in groups if (item:=select(group,year,query,direction,competence)) is not None]
             receipts=[]
             for row,result in self.rows(conn,cid,provider,environment,year):
+                if (result.get('target_tax_id') or company_row(conn,cid)['tax_id'])!=company['tax_id']: continue
                 receipts.append({k:result[k] for k in ('state','period','cursor_before','cursor_after','error_codes','code') if k in result}|{'receipt_key':row['key'],'created_at':row['created_at'],'count':len(result.get('entries',[])),'has_original':bool(result.get('file_id'))})
                 if len(receipts)==20:break
-            return {'preferences':prefs,'configuration':selected,'provider':provider,'environment':environment,
-                'state':{'cursor':state['cursor'],'next_allowed_at':state['next_allowed_at'],'busy':state['lease_until']>self.reception.clock()},
+            from .service_register import establishments
+            for item in documents[offset:offset+20]:
+                key=item.get('xml_access_key') or item.get('access_key')
+                if not key or item.get('kind') in ('summary','event') or item.get('document_type')=='EVENTO': continue
+                for d in conn.execute('SELECT id,model,status,extra_json,period,direction FROM documents WHERE company_id=? AND key=?',(cid,key)):
+                    extra=json.loads(d['extra_json'])
+                    env='1' if environment=='production' else '2'
+                    if extra.get('environment') not in (None,env): continue
+                    if d['model']=='NFSE' and company['tax_id'] not in (extra.get('issuer',{}).get('tax_id'),extra.get('recipient',{}).get('tax_id')): continue
+                    item.update(document_id=d['id'],booking=d['status'],booking_period=d['period'],booking_direction=d['direction'])
+            return {'target':company['tax_id'],'targets':list(establishments(conn,cid)),'preferences':prefs,'configuration':selected,'provider':provider,'environment':environment,
+                'state':{'cursor':state['cursor'],'last_receipt':state.get('last_receipt'),'active_receipt':state.get('active_receipt'),'next_allowed_at':state['next_allowed_at'],'busy':state['lease_until']>self.reception.clock()},
                 'documents':documents[offset:offset+20],'offset':offset,'has_more':len(documents)>offset+20,'receipts':receipts,
                 'capabilities':CAPABILITIES[provider]|{'automation_available':True,'a1_cnpj_only':True}}
-    def receipt_history(self,cid,uid,provider,environment,year,offset=0):
+    def receipt_history(self,cid,uid,provider,environment,year,offset=0,target=None):
         """Page the audit history without opening or decompressing original XMLs."""
         self.validate_filters(provider,environment,year,'',offset,'','')
         with self.db.read(snapshot=True) as conn:
             self.reception._access(conn,uid,cid)
             items=[]
-            for index,(row,result) in enumerate(self.rows(conn,cid,provider,environment,year)):
+            target=target_company(conn,cid,target)['tax_id']
+            relevant=((row,r) for row,r in self.rows(conn,cid,provider,environment,year) if (r.get('target_tax_id') or company_row(conn,cid)['tax_id'])==target)
+            for index,(row,result) in enumerate(relevant):
                 if index < offset:continue
                 items.append({k:result[k] for k in ('state','period','cursor_before','cursor_after','error_codes','code') if k in result}|{'receipt_key':row['key'],'created_at':row['created_at'],'count':len(result.get('entries',[])),'has_original':bool(result.get('file_id'))})
                 if len(items)>20:break
@@ -187,7 +205,7 @@ class ReceptionWorkspace:
             else:metadata={'direction':'unknown','company_roles':[]}
             yield entry|metadata|{'content_verified':raw is not None}
 
-    def report(self,cid,uid,provider,environment,year,query='',direction='',competence='',view='documents'):
+    def report(self,cid,uid,provider,environment,year,query='',direction='',competence='',view='documents',target=None):
         if view not in {'documents','occurrences'}:raise DomainError('Tipo de relatório local inválido.')
         self.validate_filters(provider,environment,year,query,0,direction,competence)
         output=io.StringIO(newline='')
@@ -199,7 +217,7 @@ class ReceptionWorkspace:
             require(conn,uid,cid,'fiscal.imports','export')
             company=self.reception._access(conn,uid,cid)
             count=0
-            for group in self.archive(conn,cid,provider,environment,company['tax_id']):
+            for group in self.archive(conn,cid,provider,environment,target_company(conn,cid,target)['tax_id']):
                 selected=select(group,year,query,direction,competence)
                 if selected is None:continue
                 items=[selected] if view=='documents' else (decorate(group,i) for i in group['occurrences'] if matches(i,year,query,direction,competence))
@@ -216,22 +234,23 @@ class ReceptionWorkspace:
     def check(self,cid,uid,provider,payload):
         with self.db.read() as conn:
             company=self.reception._access(conn,uid,cid,'import')
-            if not isinstance(payload,dict) or set(payload) not in ({'configuration_revision'},{'environment'}):
+            if not isinstance(payload,dict) or set(payload)-{'target'} not in ({'configuration_revision'},{'environment'}):
                 raise DomainError('Informe somente a revisão da configuração da empresa.')
             # Compatibility for old local-check clients; they cannot override the saved environment.
+            company=target_company(conn,cid,payload.get('target'))
             expected=payload.get('configuration_revision') if 'configuration_revision' in payload else configuration(conn,cid,provider,self.reception.credentials)['revision']
-            selected=require_configuration(conn,cid,provider,self.reception.credentials,expected,payload.get('environment'))
+            selected=require_configuration(conn,cid,provider,self.reception.credentials,expected,payload.get('environment'),company['tax_id'])
         try:self.reception.local_identity(cid,company,provider,selected['environment'])
         except DomainError as error:return {'ready':False,'remote_checked':False,'message':error.detail,'code':error.code}
         with self.db.read() as conn:
             self.reception._access(conn,uid,cid,'import')
-            require_configuration(conn,cid,provider,self.reception.credentials,expected)
+            require_configuration(conn,cid,provider,self.reception.credentials,expected,target=company['tax_id'])
         return {'ready':True,'remote_checked':False,'environment':selected['environment'],'message':'A1, identidade e validade conferidos localmente. A autorização e a aceitação externas ainda não foram verificadas.'}
     def capture(self,cid,uid,actor,provider,payload):
         if provider not in ENVS:raise DomainError('Serviço inválido.')
         if not CAPABILITIES[provider]['remote_available']:
             raise DomainError(CAPABILITIES[provider]['coverage'],409,'reception_contract_pending')
-        if not isinstance(payload,dict) or set(payload)!={'environment','period','idempotency_key','configuration_revision'}:
+        if not isinstance(payload,dict) or set(payload)-{'target'}!={'environment','period','idempotency_key','configuration_revision'}:
             raise DomainError('Parâmetros de consulta inválidos. Atualize a tela.')
         if not isinstance(payload['configuration_revision'],str) or not re.fullmatch('[a-f0-9]{64}',payload['configuration_revision']):
             raise DomainError('Revisão da configuração inválida. Atualize a tela.')

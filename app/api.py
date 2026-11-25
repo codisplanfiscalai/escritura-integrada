@@ -17,14 +17,14 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from . import __version__
 from .business import BusinessCore as Core
 from .core import DomainError, digest, iso_date, period, select_one
-from .db import ContextConflict, Database, request_context
+from .db import ContextConflict, configured_database, request_context
 
 COOKIE = "escritura_session"
 
 
 def create_app(data_dir=None, demo=False):
     demo = bool(demo or os.environ.get("ESCRITURA_DEMO") == "1")
-    database = Database(data_dir)
+    database = configured_database(data_dir)
     core = Core(database, demo)
     from .auditor import AuditorWorker
     from contextlib import asynccontextmanager
@@ -39,12 +39,17 @@ def create_app(data_dir=None, demo=False):
         cleanup_task = asyncio.create_task(scheduler(database))
         integration_task = asyncio.create_task(application.state.integrations.run())
         reception_task = None if demo else asyncio.create_task(application.state.reception_automation.run())
+        from .assisted_sync import run as run_assisted
+        assisted_task = None if demo else asyncio.create_task(run_assisted(database))
         try: yield
         finally:
             if reception_task: reception_task.cancel()
+            if assisted_task: assisted_task.cancel()
             cleanup_task.cancel()
             integration_task.cancel()
             import contextlib
+            if assisted_task:
+                with contextlib.suppress(asyncio.CancelledError): await assisted_task
             if reception_task:
                 with contextlib.suppress(asyncio.CancelledError): await reception_task
             with contextlib.suppress(asyncio.CancelledError): await cleanup_task
@@ -80,6 +85,8 @@ def create_app(data_dir=None, demo=False):
     register_bulk_routes(application, core, actor=lambda request: request.state.session['user']['username'])
     from .shared_registration_api import register_routes as register_shared_routes
     register_shared_routes(application, core, actor=lambda request: request.state.session['user']['username'])
+    from .accounting_responsibility import register as register_accounting_responsibility
+    register_accounting_responsibility(application, database)
     from .third_party_api import register_third_party_routes
     register_third_party_routes(application, core, actor=lambda request: request.state.session['user']['username'])
     from .lookups import LookupService
@@ -88,6 +95,18 @@ def create_app(data_dir=None, demo=False):
     register_docker_updates(application, core)
     from .backups import register as register_backups
     register_backups(application, core)
+    from .postgres_manager import register as register_postgres_manager
+    register_postgres_manager(application, database)
+    from .minio_manager import register as register_minio_manager
+    register_minio_manager(application, database)
+    from .minio_admin import register as register_minio_admin
+    from .sqlite_manager import register as register_sqlite_manager
+    from .local_storage_manager import register as register_local_storage
+    register_minio_admin(application, database)
+    register_sqlite_manager(application, database)
+    register_local_storage(application, database)
+    from . import vendor_consoles
+    vendor_consoles.register(application, core, database, demo)
     from .integrations import register as register_integrations
     register_integrations(application, database)
     frontend = Path(__file__).resolve().parents[1] / "frontend" / "dist"
@@ -109,6 +128,13 @@ def create_app(data_dir=None, demo=False):
         # No paths, SQL, or stored personal data in public error responses.
         return JSONResponse({"detail": "O banco não concluiu a operação. Tente novamente; se persistir, confira disponibilidade e permissões do diretório de dados.", "code": "database_unavailable"}, status_code=503)
 
+    if database.backend == 'postgresql':
+        import psycopg
+        from .postgres_backend import PostgresUnavailable
+        application.add_exception_handler(psycopg.IntegrityError,integrity_error)
+        application.add_exception_handler(psycopg.OperationalError,database_error)
+        application.add_exception_handler(PostgresUnavailable,database_error)
+
     @application.exception_handler(RequestValidationError)
     async def validation_error(request, exc):
         fields = ", ".join(".".join(str(x) for x in e["loc"][1:]) or "corpo" for e in exc.errors())
@@ -120,6 +146,26 @@ def create_app(data_dir=None, demo=False):
         mutating = method in {"POST", "PUT", "PATCH", "DELETE"}
         public = {"/api/health", "/api/session", "/api/setup", "/api/login", "/api/demo-login"}
         ctx_token = None
+        if path.startswith(vendor_consoles.ROOT):
+            session = await run_in_threadpool(vendor_consoles.app_session, core, request)
+            if not session['authenticated']:
+                return vendor_consoles.page_error(401, 'Entre no Escritura para abrir a ferramenta.')
+            if session['user']['role'] != 'admin' or demo:
+                return vendor_consoles.page_error(403, 'Esta ferramenta é reservada à administração.')
+            if method not in vendor_consoles.SAFE and not vendor_consoles.same_origin(request):
+                return vendor_consoles.page_error(403, 'Origem da requisição não autorizada.')
+            request.state.console_session = session
+            response = await call_next(request)
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["X-Frame-Options"] = "DENY"
+            response.headers["Referrer-Policy"] = "same-origin"
+            policy = "frame-ancestors 'none'; object-src 'none';"
+            if path.startswith('/ferramentas/sqlite/'):
+                policy += (" default-src 'self'; script-src 'self' 'unsafe-inline';"
+                           " style-src 'self' 'unsafe-inline'; img-src 'self' data:; form-action 'self';")
+            response.headers.append("Content-Security-Policy", policy)
+            return response
         if path.startswith("/api/"):
             if mutating:
                 content_length = request.headers.get("content-length")
@@ -156,7 +202,8 @@ def create_app(data_dir=None, demo=False):
                     permission_cid = session['active_company_id']
                 if routine and permission_cid is None and not (routine=='lookup' and session['user']['role']=='admin'):
                     return JSONResponse({'detail':'Ative uma empresa antes de acessar esta rotina.','code':'no_company'},409)
-                writing = mutating and path not in {'/api/context', '/api/logout'}
+                from .tool_access import read_only_route
+                writing = mutating and path not in {'/api/context', '/api/logout'} and not read_only_route(path, method)
                 try:
                     await run_in_threadpool(core.authorize, session['user'], permission_cid, writing, privileged, routine, action or 'read')
                 except DomainError as exc:
@@ -212,8 +259,12 @@ def create_app(data_dir=None, demo=False):
             raise DomainError("A data de escrituração pertence a outro exercício. Selecione o ano correto e reabra a operação.", 409, "stale_context")
         return competence
 
+    from .service_api import register as register_services
+    register_services(application,core,actor,check_period)
     from .reception_api import register as register_reception
     register_reception(application,core,actor,check_period)
+    from .assisted_api import register as register_assisted
+    register_assisted(application,core,actor,check_period)
 
     def check_date(request, value, label="Data"):
         check_period(request, iso_date(value, label)[:7])
@@ -233,6 +284,8 @@ def create_app(data_dir=None, demo=False):
 
     @application.get("/api/health")
     def health():
+        with database.read() as conn:
+            conn.execute("SELECT 1").fetchone()
         return {"status": "ok", "version": __version__, "demo": demo}
 
     @application.get("/api/session")
@@ -460,7 +513,9 @@ def create_app(data_dir=None, demo=False):
     @application.post("/api/companies/{cid}/imports/preview")
     def preview_import(cid: int, request: Request, payload: dict[str, Any] = Body(...)):
         check_period(request, payload.get("period"))
-        return core.preview_import(cid, payload, actor(request))
+        origin=payload.get("origin","api")
+        if origin not in ("api","xml"): raise DomainError("Origem da importação inválida.")
+        return core.preview_import(cid, payload, actor(request), service_origin=origin)
 
     @application.get("/api/companies/{cid}/imports/{item_id}")
     def import_detail(cid: int, item_id: int):
@@ -520,7 +575,7 @@ def create_app(data_dir=None, demo=False):
 
     @application.get("/{resource_path:path}")
     def frontend_asset(resource_path: str):
-        if resource_path.startswith("api/"):
+        if resource_path.startswith(("api/", "ferramentas/")):
             return JSONResponse({"detail": "Recurso não encontrado.", "code": "not_found"}, status_code=404)
         target = (frontend / resource_path).resolve()
         if target.is_relative_to(frontend.resolve()) and target.is_file():

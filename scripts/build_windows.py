@@ -181,7 +181,8 @@ def collect_notices(bundle: Path) -> dict:
     """Preserva textos e metadados dos pacotes instalados, sem relicenciar o app."""
     from packaging.requirements import Requirement
     names = ["PySide6", "PySide6_Essentials", "PySide6_Addons", "shiboken6", "pyinstaller",
-             "fastapi", "pydantic", "uvicorn", "python-multipart", "py7zr", "rarfile", "reportlab", "openpyxl", "lxml", "BrazilFiscalReport"]
+             "fastapi", "pydantic", "uvicorn", "python-multipart", "py7zr", "rarfile", "reportlab", "openpyxl", "lxml",
+             "BrazilFiscalReport", "httpx", "sqlite-web", "a2wsgi"]
     if sys.platform != "darwin" or platform.machine() != "x86_64":
         names.append("cryptography")
     licenses = bundle / "licenses"

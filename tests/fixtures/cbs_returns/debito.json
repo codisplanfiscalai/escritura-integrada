@@ -1,0 +1,25 @@
+{
+  "tiqueteSolicitacao": "SYNTHETIC-TICKET",
+  "ni": "12345678",
+  "niConsumidor": "98765432000190",
+  "geradoEm": "2026-11-22T00:00:00Z",
+  "apuracao": [
+    {
+      "pa": "11/2026",
+      "debitos": [
+        {
+          "origem": 0,
+          "documento": 55,
+          "chave": "35261112345678000195550010000000011000000011",
+          "emissao": "2026-11-01T12:00:00Z",
+          "registro": "2026-11-02T12:00:00Z",
+          "atualizacao": "2026-11-21T12:00:00Z",
+          "cbs": {
+            "apurado": 30,
+            "saldoDevedor": 4
+          }
+        }
+      ]
+    }
+  ]
+}

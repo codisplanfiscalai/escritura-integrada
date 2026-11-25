@@ -89,6 +89,7 @@ class BatchTests(unittest.TestCase):
 
     def test_batch_confirmation_preserves_originals_dates_and_profile_snapshot(self):
         self.profile();r=self.preview();batch=r['batch']
+        self.assertEqual({'incoming','outgoing'},{row['direction'] for row in r['services']})
         self.assertEqual(2,len(batch['documents']));self.assertEqual([],self.core.documents(self.a['id']))
         posted,p=self.post(batch);self.assertEqual(2,posted['documents_booked'])
         docs=self.core.documents(self.a['id']);self.assertEqual(2,len(docs))
@@ -125,7 +126,7 @@ class BatchTests(unittest.TestCase):
 
     def test_missing_declared_selected_amount_blocks_instead_of_using_total_or_zero(self):
         self.profile()
-        self.transport.reply=RemoteReply(200,json.dumps(adn.page([adn.packet(3,xml=xml(3,base=False))],environment='PRODUCAO')).encode())
+        self.transport.reply=RemoteReply(200,json.dumps(adn.page([adn.packet(3,xml=xml(3,base=False))|{'ChaveAcesso':f'{3:050d}'}],environment='PRODUCAO')).encode())
         self.query('missing-base-source')
         r=self.preview(documents=[{'receipt_key':'missing-base-source','nsu':'3'}])
         p=self.client.post(self.scope('/imports/'+str(r['import_id'])+'/posting-preview'),json={}).json()

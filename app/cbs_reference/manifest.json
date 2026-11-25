@@ -1,0 +1,22 @@
+{
+  "documentation_version": "1.3",
+  "documentation_revision": "2026-11-13",
+  "schema_version": "1.0.0",
+  "draft": "2020-12",
+  "retrieved_on": "2026-11-22",
+  "materialization": "Official JSON decoded from public web tool; serialized sort_keys=True, indent=2, UTF-8 plus LF. Digests refer to these used canonical files, NOT HTTP body bytes.",
+  "schemas": [
+    {
+      "query": "debito",
+      "source_url": "https://docs.receitafederal.gov.br/apuracao-cbs/schemas/debito-retorno.schema.json",
+      "path": "debito-retorno.schema.json",
+      "sha256": "42bf658516dda2133be334a13d07c158a10ce66ef9e3872e3053cf2b985f89a8"
+    },
+    {
+      "query": "credito",
+      "source_url": "https://docs.receitafederal.gov.br/apuracao-cbs/schemas/credito-retorno.schema.json",
+      "path": "credito-retorno.schema.json",
+      "sha256": "cb13b7e690f87602f035c7c29a0ecbf8401de216144ec0370d49ab715614c482"
+    }
+  ]
+}

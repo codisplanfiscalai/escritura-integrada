@@ -5,6 +5,7 @@ uma operação e suas verificações de competência pertencem à mesma transaç
 """
 from __future__ import annotations
 
+from .sql_support import insert_id
 from .fiscal_series import normalize_series, settings as series_settings, presentation as series_presentation, business_key as series_business_key, find_document as find_series_document, payload_hash as series_payload_hash, stored_payload_hash
 
 import base64
@@ -267,7 +268,7 @@ class Core:
         with self.db.transaction() as conn:
             if conn.execute("SELECT 1 FROM users LIMIT 1").fetchone():
                 raise DomainError("A configuração inicial já foi concluída.", 409, "already_setup")
-            user_id = conn.execute("INSERT INTO users(username,password_hash,created_at) VALUES(?,?,?)", (username, hashed, now())).lastrowid
+            user_id = insert_id(conn,"INSERT INTO users(username,password_hash,created_at) VALUES(?,?,?)",(username, hashed, now()))
             audit(conn, None, username, "setup", "user", user_id)
             return self._new_session(conn, user_id)
 
@@ -277,7 +278,7 @@ class Core:
         key = digest([remote, username.casefold()])
         with self.db.read() as conn:
             attempt = conn.execute("SELECT * FROM login_attempts WHERE attempt_key=?", (key,)).fetchone()
-            user = conn.execute("SELECT * FROM users WHERE username=? COLLATE NOCASE", (username,)).fetchone()
+            user = conn.execute("SELECT * FROM users WHERE lower(username)=lower(?)", (username,)).fetchone()
         if attempt and attempt["locked_until"] > time.time():
             raise DomainError("Muitas tentativas. Aguarde alguns minutos e tente novamente.", 429, "rate_limited")
         # A real KDF is also performed for unknown usernames.
@@ -299,7 +300,7 @@ class Core:
             user = conn.execute("SELECT id FROM users WHERE username='demonstracao'").fetchone()
             if user is None:
                 # Random unexposed password; this user cannot be used outside explicit demo mode.
-                uid = conn.execute("INSERT INTO users(username,password_hash,created_at) VALUES(?,?,?)", ("demonstracao", self._password_hash(secrets.token_urlsafe(40)), now())).lastrowid
+                uid = insert_id(conn,"INSERT INTO users(username,password_hash,created_at) VALUES(?,?,?)",("demonstracao", self._password_hash(secrets.token_urlsafe(40)), now()))
             else:
                 uid = user["id"]
             return self._new_session(conn, uid)
@@ -317,8 +318,16 @@ class Core:
         return self.session(token)
 
     def companies(self):
+        from .accounting_responsibility import assignments
         with self.db.read() as conn:
-            return [dict(row) | {"profile": json.loads(row["profile_json"])} for row in conn.execute("SELECT * FROM companies ORDER BY code COLLATE NOCASE")]
+            responsibility = assignments(conn)
+            result = []
+            for row in conn.execute("SELECT * FROM companies ORDER BY lower(code)"):
+                company = dict(row) | {"profile": json.loads(row["profile_json"])}
+                if row['id'] in responsibility:
+                    company['accounting_responsibility'] = responsibility[row['id']]
+                result.append(company)
+            return result
 
     def _company_values(self, payload, previous=None):
         values = {key: text(payload.get(key, previous.get(key, "") if previous else ""), key, key in {"code", "name", "tax_id", "regime"}, 500) for key in COMPANY_FIELDS if key != "profile_json"}
@@ -342,11 +351,14 @@ class Core:
         values = self._company_values(payload)
         initial = boolean(payload.get("create_default_accounts"), False)
         with self.db.transaction() as conn:
-            cid = conn.execute(f"INSERT INTO companies({','.join(COMPANY_FIELDS)},created_at,updated_at) VALUES({','.join('?' for _ in range(len(COMPANY_FIELDS)+2))})", (*values.values(), now(), now())).lastrowid
+            cid = insert_id(conn,f"INSERT INTO companies({','.join(COMPANY_FIELDS)},created_at,updated_at) VALUES({','.join('?' for _ in range(len(COMPANY_FIELDS)+2))})",(*values.values(), now(), now()))
             from .periods import initialize_exercises
             initialize_exercises(conn, cid)
             if initial:
                 self._default_accounts(conn, cid)
+            if 'accounting_responsibility' in payload:
+                from .accounting_responsibility import save_assignment
+                save_assignment(conn, cid, payload['accounting_responsibility'], actor)
             audit(conn, cid, actor, "create", "company", cid, {"code": values["code"], "default_accounts": initial})
             return company_row(conn, cid)
 
@@ -356,10 +368,13 @@ class Core:
             check_version(old, payload)
             values = self._company_values(payload, old)
             if values["tax_id"] != old["tax_id"]:
-                for table in ("journals", "documents", "titles", "bank_transactions", "imports", "auditor_jobs", "module_imports"):
+                for table in ("journals", "documents", "titles", "bank_transactions", "imports", "auditor_jobs", "module_imports", "rtc_files", "rtc_requests", "rtc_ibs_parts"):
                     if conn.execute(f"SELECT 1 FROM {table} WHERE company_id=? LIMIT 1", (company_id,)).fetchone():
                         raise DomainError("O CNPJ não pode ser trocado após registrar movimentos ou importações. Cadastre a outra pessoa jurídica separadamente.", 409, "company_identity_in_use")
             conn.execute(f"UPDATE companies SET {','.join(key+'=?' for key in COMPANY_FIELDS)},version=version+1,updated_at=? WHERE id=?", (*values.values(), now(), company_id))
+            if 'accounting_responsibility' in payload:
+                from .accounting_responsibility import save_assignment
+                save_assignment(conn, company_id, payload['accounting_responsibility'], actor)
             changed = {k: {"before": old[k], "after": v} for k, v in values.items() if old[k] != v}
             audit(conn, company_id, actor, "update", "company", company_id, changed)
             return company_row(conn, company_id)
@@ -393,6 +408,18 @@ class Core:
         with self.db.read(snapshot=True) as conn:
             company_row(conn, cid)
             where, params = 'company_id=?', [cid]
+            if query and getattr(conn,'backend',None)=='postgresql':
+                # Match Python Unicode casefold/NFD exactly, without requiring a
+                # database extension or a SQLite-only registered callback.
+                matches=[]; total=0
+                for record in conn.execute('SELECT * FROM effective_accounts WHERE company_id=? ORDER BY classifier,access_code',(cid,)):
+                    if query not in normalize(' '.join(record[key] for key in ('access_code','classifier','name'))):continue
+                    if page is None or offset <= total < offset+per_page:
+                        row=dict(record)
+                        for flag in ('analytical','requires_cost_center','active'):row[flag]=bool(row[flag])
+                        matches.append(row)
+                    total+=1
+                return matches if page is None else {'items':matches,'total':total,'page':page,'per_page':per_page}
             if query:
                 conn.create_function('account_search', 1, normalize, deterministic=True)
                 # instr is a literal substring match: %, _ and backslash are
@@ -441,7 +468,7 @@ class Core:
         if item_id:
             conn.execute(f"UPDATE accounts SET {','.join(k+'=?' for k in values)},version=version+1 WHERE id=? AND company_id=?", (*values.values(), item_id, cid))
         else:
-            item_id = conn.execute(f"INSERT INTO accounts(company_id,{','.join(values)}) VALUES({','.join('?' for _ in range(len(values)+1))})", (cid, *values.values())).lastrowid
+            item_id = insert_id(conn,f"INSERT INTO accounts(company_id,{','.join(values)}) VALUES({','.join('?' for _ in range(len(values)+1))})",(cid, *values.values()))
         audit(conn, cid, actor, "update" if old else "create", "account", item_id, values)
         return select_one(conn, "accounts", cid, item_id)
 
@@ -462,7 +489,7 @@ class Core:
             if old:
                 conn.execute("UPDATE cost_centers SET code=?,name=?,active=?,version=version+1 WHERE id=? AND company_id=?", (*values.values(), item_id, cid))
             else:
-                item_id = conn.execute("INSERT INTO cost_centers(company_id,code,name,active) VALUES(?,?,?,?)", (cid, *values.values())).lastrowid
+                item_id = insert_id(conn,"INSERT INTO cost_centers(company_id,code,name,active) VALUES(?,?,?,?)",(cid, *values.values()))
             audit(conn, cid, actor, "update" if old else "create", "cost_center", item_id, values)
             return select_one(conn, "cost_centers", cid, item_id)
 
@@ -669,7 +696,7 @@ class Core:
         # Narrow before reading potentially large XML snapshots in extra_json.
         # ltrim is only a candidate filter: the canonical Python comparison below
         # still distinguishes nonnumeric numbers and validates series/issuer.
-        candidates = conn.execute("SELECT * FROM documents WHERE company_id=? AND direction=? AND model=? AND ltrim(number,'0')=ltrim(?,'0') AND (? OR extra_json LIKE '%\"book_cancellation\"%')",
+        candidates = conn.execute("SELECT * FROM documents WHERE company_id=? AND direction=? AND model=? AND ltrim(number,'0')=ltrim(?,'0') AND (?=1 OR extra_json LIKE '%\"book_cancellation\"%')",
                                   (cid, direction, values['model'], values['number'], bool(cancellation))).fetchall()
         canonical = lambda value: str(int(value)) if value and value.isascii() and value.isdigit() else value
         for candidate in candidates:
@@ -683,13 +710,17 @@ class Core:
                 same = cancellation == prior and all((canonical(candidate[k]) == canonical(v)) if k == "series" else candidate[k] == v for k, v in values.items())
                 if not same:
                     raise DomainError('Identidade já registrada; o livro não altera documento existente. Confira a origem.', 409, 'document_conflict')
-        business_key = series_business_key(values)
+        identity_values = {**payload, **values}
+        business_key = series_business_key(identity_values)
         hashed = series_payload_hash(values,json.loads(taxes),json.loads(items),{"book_cancellation":cancellation},bool(source_hash and isinstance(payload.get("issuer"),dict)))
-        existing = find_series_document(conn,cid,values)
+        existing = find_series_document(conn,cid,identity_values)
+        if values["model"] == "NFSE":
+            from .fiscal_sales_accounting import ensure_sales_open
+            ensure_sales_open(conn, cid, values["posting_date"][:7], "fiscal")
         if existing:
             if stored_payload_hash(existing) != hashed:
                 raise DomainError("Já existe documento com a mesma identidade e conteúdo diferente. Confira antes de escriturar.", 409, "document_conflict")
-            conn.execute("INSERT OR IGNORE INTO document_sources(company_id,document_id,source_hash,source_json,created_at) VALUES(?,?,?,?,?)", (cid, existing["id"], source_hash, source, now()))
+            conn.execute('INSERT INTO document_sources(company_id,document_id,source_hash,source_json,created_at) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING', (cid, existing["id"], source_hash, source, now()))
             result = self._document(conn, cid, existing["id"]) | {"duplicate": True}
             if source_hash and existing['source_hash'] and source_hash != existing['source_hash']:
                 result['source_version_warning'] = 'XML com hash diferente para a mesma identidade; campos importados usados na comparação coincidem. As fontes foram preservadas para conferir demais dados e eventos. Hash diferente, por si só, não comprova divergência fiscal.'
@@ -720,7 +751,7 @@ class Core:
         except (ValueError, TypeError, AttributeError, InvalidOperation):
             raise DomainError('Itens ou tributos declarados inválidos para gerar as linhas de escrituração.') from None
         values.update(id=next_movement_id(conn,'documents'), company_id=cid, period=values["posting_date"][:7], taxes_json=taxes, items_json=items, source_json=source, extra_json=pack(extras), source_hash=source_hash, business_key=business_key, payload_hash=hashed, status="pending", created_at=now())
-        did = conn.execute(f"INSERT INTO documents({','.join(values)}) VALUES({','.join('?' for _ in values)})", tuple(values.values())).lastrowid
+        did = insert_id(conn,f"INSERT INTO documents({','.join(values)}) VALUES({','.join('?' for _ in values)})",tuple(values.values()))
         conn.execute("INSERT INTO document_sources(company_id,document_id,source_hash,source_json,created_at) VALUES(?,?,?,?,?)", (cid, did, source_hash, source, now()))
         audit(conn, cid, actor, "create", "document", did, {"status": "pending", "source_hash": source_hash, "period": values["period"]})
         return self._document(conn, cid, did)
@@ -738,6 +769,8 @@ class Core:
                 raise DomainError('Registro cancelado pelo livro é imutável; não converte documentos existentes.', 409, 'document_immutable')
             if hasattr(self, "_validate_document_links"):
                 self._validate_document_links(conn, cid, {**self._document(conn,cid,item_id),**payload}, _existing_document_id=item_id)
+            if old['model']=='NFSE':
+                raise DomainError('Revise os valores pelo registro de serviços para preservar o XML.',409,'service_book_only')
             if old["status"] == "booked":
                 if not hasattr(self, '_validate_booked_edit'):
                     raise DomainError("Documento escriturado não pode ser editado por esta rotina.", 409, "document_booked")
@@ -803,6 +836,9 @@ class Core:
         with self.db.transaction() as conn:
             doc = select_one(conn, "documents", cid, item_id)
             check_version(doc, payload)
+            if doc['model']=='NFSE':
+                from .fiscal_sales_accounting import ensure_sales_open
+                ensure_sales_open(conn,cid,doc['period'],'fiscal')
             ensure_open(conn, cid, doc["period"], "fiscal")
             from .tax_ledger import ensure_unfinalized
             ensure_unfinalized(conn, cid, doc["period"])
@@ -848,9 +884,15 @@ class Core:
             environment={'1':'production','2':'restricted_production'}.get(json.loads(doc['extra_json']).get('environment'))
             related=service_events.get(environment,set()) if service_events is not None and environment else event_keys(conn,cid,environment)
             if doc['key'] in related: raise DomainError('Há evento relacionado a esta NFS-e. Confira sua situação antes de escriturar.',409,'service_event_review_required')
-            service=apply_service(self._document_values(doc),service_settings(conn,cid))
+            from .service_profiles import resolve
+            from .service_workflow import assert_bookable
+            service=self._document_values(doc)
+            assert_bookable(conn,cid,service)
+            service=apply_service(service,resolve(conn,cid,service))
             extra=json.loads(doc['extra_json']);extra['service_bookkeeping']=service['service_bookkeeping']
             conn.execute('UPDATE documents SET extra_json=? WHERE company_id=? AND id=?',(pack(extra),cid,item_id))
+        if doc['model']=='NFSE' and any(payload.get(k) for k in ('lines','model_id','generate_titles','installments','use_document_installments')):
+            raise DomainError('Use a integração contábil de serviços após escriturar.',409,'service_book_only')
         if cancelled and any(payload.get(k) for k in ('lines', 'model_id', 'generate_titles', 'installments', 'use_document_installments')):
             raise DomainError('Documento cancelado não gera efeitos contábeis ou financeiros.')
         if not cancelled and doc["model"] in {"55", "65", "57"}:
@@ -903,7 +945,7 @@ class Core:
             if kind != expected:
                 raise DomainError("O sentido do título não corresponde ao documento fiscal vinculado.")
         values.update(company_id=cid, created_at=now())
-        tid = conn.execute(f"INSERT INTO titles({','.join(values)}) VALUES({','.join('?' for _ in values)})", tuple(values.values())).lastrowid
+        tid = insert_id(conn,f"INSERT INTO titles({','.join(values)}) VALUES({','.join('?' for _ in values)})",tuple(values.values()))
         audit(conn, cid, actor, "create", "title", tid, {"amount_cents": values["amount_cents"], "kind": kind})
         return self._title(conn, cid, tid)
 
@@ -932,7 +974,7 @@ class Core:
                 if total != amount:
                     raise DomainError("O total contábil da baixa deve corresponder ao valor baixado.")
                 journal = self._create_journal(conn, cid, {"date": day, "document": title["document"], "history": reason, "idempotency_key": "settlement:" + key, "lines": payload["lines"]}, actor)
-            sid = conn.execute("INSERT INTO settlements(company_id,title_id,date,amount_cents,reason,journal_id,idempotency_key,request_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?)", (cid, item_id, day, amount, reason, journal["id"] if journal else None, key, hashed, now())).lastrowid
+            sid = insert_id(conn,"INSERT INTO settlements(company_id,title_id,date,amount_cents,reason,journal_id,idempotency_key,request_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?)",(cid, item_id, day, amount, reason, journal["id"] if journal else None, key, hashed, now()))
             conn.execute("UPDATE titles SET paid_cents=paid_cents+?,version=version+1 WHERE id=? AND company_id=?", (amount, item_id, cid))
             audit(conn, cid, actor, "settle", "title", item_id, {"amount_cents": amount, "settlement_id": sid, "journal_id": journal["id"] if journal else None})
             settlement = dict(conn.execute("SELECT id,title_id,date,amount_cents,reason,journal_id,created_at FROM settlements WHERE id=?", (sid,)).fetchone())
@@ -976,7 +1018,7 @@ class Core:
                 raise DomainError("Identificador bancário repetido com conteúdo diferente; confira o arquivo e a conta.", 409, "bank_conflict")
             return self._bank(conn, cid, existing["id"]) | {"duplicate": True}
         values.update(company_id=cid, bank_account=bank_account, source_json=source, source_hash=source_hash, fingerprint=fingerprint, payload_hash=hashed, created_at=now())
-        bid = conn.execute(f"INSERT INTO bank_transactions({','.join(values)}) VALUES({','.join('?' for _ in values)})", tuple(values.values())).lastrowid
+        bid = insert_id(conn,f"INSERT INTO bank_transactions({','.join(values)}) VALUES({','.join('?' for _ in values)})",tuple(values.values()))
         audit(conn, cid, actor, "import", "bank_transaction", bid, {"source_hash": source_hash})
         return self._bank(conn, cid, bid)
 
@@ -1008,7 +1050,7 @@ class Core:
                 raise DomainError("Conciliação individual exige mesmo valor total e sentido. Use o rateio para conciliar valores parciais ou agrupados.")
             if bank["reconciled"] or conn.execute("SELECT 1 FROM reconciliations WHERE title_id=?", (title_id,)).fetchone():
                 raise DomainError("Movimentação ou título já conciliado.", 409, "already_reconciled")
-            rid = conn.execute("INSERT INTO reconciliations(company_id,transaction_id,title_id,reason,created_at,created_by) VALUES(?,?,?,?,?,?)", (cid, item_id, title_id, reason, now(), actor)).lastrowid
+            rid = insert_id(conn,"INSERT INTO reconciliations(company_id,transaction_id,title_id,reason,created_at,created_by) VALUES(?,?,?,?,?,?)",(cid, item_id, title_id, reason, now(), actor))
             audit(conn, cid, actor, "reconcile", "bank_transaction", item_id, {"title_id": title_id, "reason": reason})
             return dict(conn.execute("SELECT * FROM reconciliations WHERE id=?", (rid,)).fetchone())
 
@@ -1090,7 +1132,7 @@ class Core:
             if old:
                 conn.execute(f"UPDATE catalogs SET {','.join(k+'=?' for k in values)},version=version+1 WHERE id=? AND company_id=?", (*values.values(), item_id, cid))
             else:
-                item_id = conn.execute(f"INSERT INTO catalogs(company_id,{','.join(values)}) VALUES({','.join('?' for _ in range(len(values)+1))})", (cid, *values.values())).lastrowid
+                item_id = insert_id(conn,f"INSERT INTO catalogs(company_id,{','.join(values)}) VALUES({','.join('?' for _ in range(len(values)+1))})",(cid, *values.values()))
             audit(conn, cid, actor, "update" if old else "create", "catalog", item_id, {"before": old, "after": values})
             return select_one(conn, "catalogs", cid, item_id)
 
@@ -1147,7 +1189,7 @@ class Core:
         if values["status"] == "validated" and (not values["source"] or not values["responsible"] or values["rate"] is None):
             raise DomainError("Regra marcada como conferida exige fonte, responsável e alíquota declarada. A conferência é do escritório.")
         values.update(company_id=cid, family_id=old.get("family_id", str(uuid.uuid4())), version=old.get("version", 0) + 1, active=boolean(payload.get("active"), bool(old.get("active", True))), created_at=now(), created_by=actor)
-        rid = conn.execute(f"INSERT INTO rules({','.join(values)}) VALUES({','.join('?' for _ in values)})", tuple(values.values())).lastrowid
+        rid = insert_id(conn,f"INSERT INTO rules({','.join(values)}) VALUES({','.join('?' for _ in values)})",tuple(values.values()))
         if old:
             conn.execute("UPDATE rules SET superseded_by=? WHERE id=? AND company_id=?", (rid, item_id, cid))
         audit(conn, cid, actor, "version" if old else "create", "rule", rid, {"previous_id": item_id, "version": values["version"], "source": values["source"]})
@@ -1168,7 +1210,7 @@ class Core:
                 raise DomainError("Data fora da vigência desta versão da regra.")
             result = int((Decimal(base) * Decimal(rule["rate"]) / 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
             response = {"simulation": True, "legal_validation": False, "rule_id": item_id, "rule_version": rule["version"], "date": day, "base_cents": base, "rate": rule["rate"], "result_cents": result, "source": rule["source"], "responsible": rule["responsible"], "memory": [f"Base declarada: {decimal_text(base)}", f"Alíquota declarada: {rule['rate']}%", "Fórmula: base × alíquota ÷ 100; arredondamento ao centavo HALF_UP.", f"Prévia: {decimal_text(result)}. Não constitui apuração legal."]}
-            calc_id = conn.execute("INSERT INTO calculations(company_id,rule_id,payload_json,created_at,created_by) VALUES(?,?,?,?,?)", (cid, item_id, pack(response), now(), actor)).lastrowid
+            calc_id = insert_id(conn,"INSERT INTO calculations(company_id,rule_id,payload_json,created_at,created_by) VALUES(?,?,?,?,?)",(cid, item_id, pack(response), now(), actor))
             response["calculation_id"] = calc_id
             audit(conn, cid, actor, "simulate", "rule", item_id, {"calculation_id": calc_id, "rule_version": rule["version"]})
             return response
@@ -1192,7 +1234,7 @@ class Core:
             rules = [select_one(conn, "rules", cid, integer(key, "Regra")) for key in ids]
             if any(x["superseded_by"] or not x["active"] for x in rules):
                 raise DomainError("Modelos devem usar versões atuais e ativas.")
-            item_id = conn.execute("INSERT INTO templates(name,description,source_company_id,rules_json,created_at,created_by) VALUES(?,?,?,?,?,?)", (name, description, cid, pack(rules), now(), actor)).lastrowid
+            item_id = insert_id(conn,"INSERT INTO templates(name,description,source_company_id,rules_json,created_at,created_by) VALUES(?,?,?,?,?,?)",(name, description, cid, pack(rules), now(), actor))
             audit(conn, cid, actor, "create", "template", item_id, {"rule_ids": ids})
             return {"id": item_id, "name": name, "description": description, "source_company_id": cid, "rules": rules}
 
@@ -1239,7 +1281,7 @@ class Core:
             from .import_scope import classify
             return classify(conn,cid,parsed,row['period'][:4])
 
-    def preview_import(self, cid, payload, actor):
+    def preview_import(self, cid, payload, actor, *, service_origin="xml"):
         from .importers import parse_file
         from .import_scope import classify
         filename = text(payload.get("filename"), "Arquivo", True, 255)
@@ -1255,7 +1297,11 @@ class Core:
         bank_account = text(payload.get("bank_account"), "Conta bancária", False, 200)
         with self.db.read() as conn:
             company = company_row(conn, cid)
-        identity = digest({"parser_revision": 5, "sha256": digest(raw), "filename": filename, "period": competence, "options": options, "company_tax_id": company["tax_id"]})
+        from .service_register import establishments, capture_source
+        with self.db.read() as conn:
+            targets = establishments(conn,cid)
+        sources = []
+        identity = digest({"parser_revision": 6, "service_origin": service_origin, "establishments": targets, "sha256": digest(raw), "filename": filename, "period": competence, "options": options, "company_tax_id": company["tax_id"]})
         with self.db.transaction() as conn:
             ensure_import_allowed(conn, cid, len(raw))
             from .import_package_cleanup import restore_upload
@@ -1267,9 +1313,11 @@ class Core:
                 from .permissions import import_access
                 import_access(conn,cid,json.loads(existing["parsed_json"]),"import")
                 return classify(conn,cid,self._import_result(existing),competence[:4])
-        parsed = parse_file(filename, raw, company | {"import_options": options})
+        parsed = parse_file(filename, raw, company | {"import_options": options, "service_targets": targets,
+            "_service_sources": lambda name, data: sources.append((name,data))})
         if not isinstance(parsed, dict):
             raise DomainError("O leitor não retornou uma prévia válida.", 422, "parser_invalid_result")
+        if sources: parsed['service_origin']=service_origin
         for key in ("documents", "transactions", "issues", "sources"):
             if not isinstance(parsed.get(key, []), list):
                 raise DomainError("Formato de prévia inválido.", 422, "parser_invalid_result")
@@ -1301,7 +1349,11 @@ class Core:
                 return classify(conn,cid,self._import_result(existing),competence[:4])
             from .file_store import store_file
             store_file(self.db,conn,cid,int(competence[:4]),'originals',filename,raw,actor)
-            iid = conn.execute("INSERT INTO imports(company_id,filename,sha256,identity_hash,preview_hash,period,company_tax_id,options_json,original,parsed_json,status,bank_account,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (cid, filename, digest(raw), identity, preview_hash, competence, company["tax_id"], pack(options), raw, pack(parsed), status, bank_account, now(), actor)).lastrowid
+            iid = insert_id(conn,"INSERT INTO imports(company_id,filename,sha256,identity_hash,preview_hash,period,company_tax_id,options_json,original,parsed_json,status,bank_account,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",(cid, filename, digest(raw), identity, preview_hash, competence, company["tax_id"], pack(options), raw, pack(parsed), status, bank_account, now(), actor))
+            if service_origin:
+                for name, original in sources:
+                    capture_source(self.db, conn, cid, original, name, competence, actor,
+                                   service_origin, str(iid)+':'+name, selected=options.get('service_establishment'))
             audit(conn, cid, actor, "preview", "import", iid, {"sha256": digest(raw), "filename": filename, "status": status, "period": competence})
             return self._import_result(select_one(conn, "imports", cid, iid))
 
@@ -1397,7 +1449,7 @@ class Core:
                 doc = self._existing_fiscal_import(conn, cid, source_doc, existing_imports) if posting_mode == 'book' else None
                 if doc is None:
                     doc = self._create_document(conn, cid, {k:v for k,v in source_doc.items() if not k.startswith('_')}, actor)
-                if posting_mode == 'book' and not doc.get('duplicate'):
+                if posting_mode == 'book' and (not doc.get('duplicate') or doc['model']=='NFSE' and doc['status']!='booked'):
                     doc = self._post_fiscal_import(conn, cid, doc, actor, posting_reason,service_events=service_events)
                     result['documents_booked'] += 1
                 result["documents_duplicate" if doc.get("duplicate") else "documents_created"] += 1
@@ -1406,7 +1458,7 @@ class Core:
                     for title in self._create_import_payables(conn, cid, doc, source_doc, actor):
                         result['titles_duplicate' if title.get('duplicate') else 'titles_created'] += 1
                         result['title_ids'].append(title['id'])
-                if generated_options['enabled']:
+                if generated_options['enabled'] and doc['model']!='NFSE':
                     for title in self._create_generated_payables(conn, cid, doc, source_doc, generated_options, actor):
                         result['titles_duplicate' if title.get('duplicate') else 'titles_created'] += 1
                         result['title_ids'].append(title['id'])
@@ -1513,11 +1565,11 @@ class Core:
             for index, name in ((1, "Aurora Comércio (demonstração)"), (2, "Horizonte Serviços (demonstração)")):
                 base = f"DEMO000{index}0001"
                 values = self._company_values({"code": f"DEMO{index:03}", "name": name, "trade_name": name, "tax_id": base + cnpj_digits(base), "regime": "outros", "state": "SP", "city": "Cidade fictícia", "address": "Rua de demonstração", "number": str(index * 100), "prosoft_code": f"FICTICIO{index}"})
-                cid = conn.execute(f"INSERT INTO companies({','.join(COMPANY_FIELDS)},created_at,updated_at) VALUES({','.join('?' for _ in range(len(COMPANY_FIELDS)+2))})", (*values.values(), now(), now())).lastrowid
+                cid = insert_id(conn,f"INSERT INTO companies({','.join(COMPANY_FIELDS)},created_at,updated_at) VALUES({','.join('?' for _ in range(len(COMPANY_FIELDS)+2))})",(*values.values(), now(), now()))
                 from .periods import initialize_exercises
                 initialize_exercises(conn, cid, 2026)
                 self._default_accounts(conn, cid)
-                cc = conn.execute("INSERT INTO cost_centers(company_id,code,name) VALUES(?,?,?)", (cid, "ADM", "Administrativo — demonstração")).lastrowid
+                cc = insert_id(conn,"INSERT INTO cost_centers(company_id,code,name) VALUES(?,?,?)",(cid, "ADM", "Administrativo — demonstração"))
                 accounts = {r["access_code"]: r["id"] for r in conn.execute("SELECT id,access_code FROM effective_accounts WHERE company_id=?", (cid,))}
                 if index == 1:
                     for key, debit, credit, amount, history in (("sale", "3", "5", "2500.00", "Venda fictícia para demonstração"), ("expense", "6", "4", "450.00", "Despesa fictícia para demonstração")):

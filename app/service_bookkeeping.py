@@ -34,7 +34,15 @@ def save(db,cid,uid,actor,payload):
 def apply(document,profile):
     if not profile['version']: raise DomainError('Cadastre o perfil de escrituração de serviços desta empresa.',409,'service_profile_required')
     taxes=document['taxes']; values={'accounting':document.get('total') or decimal_text(document['total_cents'])}
+    adjustments=document.get('service_bookkeeping',{}).get('adjustments',{})
+    if 'accounting' in adjustments: values['accounting']=adjustments['accounting']['value']
     for field,key in [('base','ISS.vBC'),('iss','ISS.vISSQN'),('iss_withheld','ISS.vISSRetido')]:
+        if profile[field] and field in adjustments:
+            values[field]=adjustments[field]['value']
+            continue
+        if field=='iss_withheld' and taxes.get('ISS.tpRetISSQN')=='1':
+            values[field]=None
+            continue
         if profile[field] and taxes.get(key) in (None,''):
             label={'base':'base de cálculo','iss':'ISSQN','iss_withheld':'ISSQN retido'}[field]
             raise DomainError('XML sem valor declarado para '+label+'; revise a nota antes de escriturar.',409,'service_amount_missing')

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exporta seis imagens GHCR publicadas para docker save+gzip; load verificável no CI."""
+"""Exporta as imagens GHCR do catálogo publicadas para docker save+gzip; load verificável no CI."""
 from __future__ import annotations
 
 import argparse

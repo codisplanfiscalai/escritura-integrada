@@ -11,10 +11,17 @@ def preferences(conn, cid):
     return json.loads(row['result_json']) if row else {
         'version':0, 'nfe_environment':'homologation', 'nfse_environment':'restricted_production'}
 
-def configuration(conn, cid, provider, credentials):
+def target_company(conn,cid,target=None):
+    company=dict(company_row(conn,cid))
+    if not target or target==company['tax_id']: return company
+    row=conn.execute("SELECT tax_id,data_json FROM masters WHERE company_id=? AND kind='establishment' AND active=1 AND tax_id=?", (cid,target)).fetchone()
+    if not row: raise DomainError('Estabelecimento fora da empresa ou inativo.',409,'reception_target')
+    return dict(company,tax_id=row['tax_id'],state=json.loads(row['data_json']).get('state',''))
+
+def configuration(conn, cid, provider, credentials,target=None):
     if provider not in ENVIRONMENT_KEYS:
         raise DomainError('Serviço inválido.')
-    company = company_row(conn, cid)
+    company = target_company(conn,cid,target)
     prefs = preferences(conn, cid)
     environment = prefs[ENVIRONMENT_KEYS[provider]]
     credential = credentials.revision(conn, cid) if hasattr(credentials, 'revision') else None
@@ -25,8 +32,8 @@ def configuration(conn, cid, provider, credentials):
                        'state':company['state'], 'preferences':prefs, 'credential':credential})
     return {'environment':environment, 'revision':revision}
 
-def require_configuration(conn, cid, provider, credentials, expected, environment=None):
-    current = configuration(conn, cid, provider, credentials)
+def require_configuration(conn, cid, provider, credentials, expected, environment=None,target=None):
+    current = configuration(conn, cid, provider, credentials,target)
     if (not isinstance(expected, str) or current['revision'] != expected
             or environment is not None and current['environment'] != environment):
         raise DomainError('A configuração da empresa mudou. Atualize a tela e confirme uma nova consulta. Nenhuma consulta foi enviada.',

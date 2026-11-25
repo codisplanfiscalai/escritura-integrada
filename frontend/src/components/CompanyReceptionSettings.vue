@@ -8,7 +8,7 @@ const emit=defineEmits(['dirty','busy']);
 const data=ref(null),preferences=ref(null),enabled=ref({}),allow=ref(false),file=ref(null),password=ref(''),input=ref(null),busy=ref(false),error=ref(''),baseline=ref('');
 let generation=0;
 const automationDirty=ref(false),automationBusy=ref(false);
-const cursorValues=ref({}),cursorConfirmed=ref({});
+const cursorValues=ref({}),cursorConfirmed=ref({}),cursorReasons=ref({}),cursorTarget=ref('');
 const cursorKey=(provider,environment)=>provider+':'+environment;
 const cursorDirty=(provider,environment)=>cursorValues.value[cursorKey(provider,environment)]!==data.value?.cursors?.[provider]?.[environment]?.cursor;
 const cursorsDirty=computed(()=>Object.entries(data.value?.cursors||{}).some(([p,envs])=>Object.keys(envs).some(e=>cursorDirty(p,e))));
@@ -19,8 +19,8 @@ const editable=computed(()=>data.value?.can_edit===true);
 watch(dirty,v=>emit('dirty',v));watch([busy,automationBusy],([a,b])=>emit('busy',a||b));
 function clear(){file.value=null;password.value='';if(input.value)input.value.value='';}
 function accept(value,preserveCursors=false){data.value=value;if(!preserveCursors){cursorValues.value=Object.fromEntries(Object.entries(value.cursors||{}).flatMap(([p,envs])=>Object.entries(envs).map(([e,s])=>[cursorKey(p,e),s.cursor])));cursorConfirmed.value={};}preferences.value={...value.preferences};enabled.value={nfe_distribution:[],nfse_adn:[],...Object.fromEntries(Object.entries(value.credential.environments).map(([p,envs])=>[p,[...envs]]))};allow.value=value.credential.allow_adn_procuration;baseline.value=model();}
-async function load(){const g=++generation,cid=props.companyId;clear();data.value=null;preferences.value=null;error.value='';busy.value=true;try{const r=await api('/companies/'+cid+'/reception-settings');if(g===generation)accept(r);}catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}}
-watch(()=>props.companyId,load,{immediate:true});onUnmounted(()=>{generation++;clear();emit('busy',false);emit('dirty',false);});
+async function load(){const g=++generation,cid=props.companyId;clear();data.value=null;preferences.value=null;error.value='';busy.value=true;try{const r=await api('/companies/'+cid+'/reception-settings'+(cursorTarget.value?'?target='+encodeURIComponent(cursorTarget.value):''));if(g===generation)accept(r);}catch(e){if(g===generation)error.value=e.message;}finally{if(g===generation)busy.value=false;}}
+watch(()=>props.companyId,()=>{cursorTarget.value='';load();},{immediate:true});onUnmounted(()=>{generation++;clear();emit('busy',false);emit('dirty',false);});
 function select(event){const value=event.target.files?.[0];error.value='';file.value=null;if(!value)return;if(!/\.(pfx|p12)$/i.test(value.name)||!value.size||value.size>5000000){error.value='Selecione PFX/P12 de até 5 MB.';event.target.value='';return;}file.value=value;}
 async function save(){
  if(!data.value||busy.value||automationBusy.value||!editable.value)return;
@@ -45,9 +45,9 @@ async function saveCursor(provider,environment){
  if(!new RegExp('^[0-9]{1,'+max+'}$').test(value)||provider==='nfse_adn'&&BigInt(value)>9223372036854775807n){error.value='NSU inválido. Use somente dígitos dentro do limite do serviço.';return;}
  const g=generation,cid=props.companyId;busy.value=true;error.value='';
  try{
-  const result=await api('/companies/'+cid+'/reception-settings/cursor',{method:'PUT',body:{provider,environment,cursor:value,expected_revision:snapshot.revision,confirmed:true}});
+  const result=await api('/companies/'+cid+'/reception-settings/cursor',{method:'PUT',body:{provider,environment,cursor:value,expected_revision:snapshot.revision,confirmed:true,reason:cursorReasons.value[key],...(cursorTarget.value?{target:cursorTarget.value}:{})}});
   if(g!==generation)return;
-  data.value.cursors[provider][environment]=result;cursorValues.value[key]=result.cursor;cursorConfirmed.value[key]=false;
+  data.value.cursors[provider][environment]=result;cursorValues.value[key]=result.cursor;cursorConfirmed.value[key]=false;delete cursorReasons.value[key];
   changed();notify('NSU ajustado. Originais e intervalo preservados. Revise o agendamento se houver automação habilitada.');
  }catch(e){if(g===generation)error.value=e.message;}
  finally{if(g===generation)busy.value=false;}
@@ -69,15 +69,16 @@ async function saveCursor(provider,environment){
 </form>
 <ReceptionAutomationSettings v-if="data" :company-id="companyId" :disabled="busy" @dirty="automationDirty=$event" @busy="automationBusy=$event"/>
 <section v-if="data?.cursors" aria-label="Ajuste manual de NSU">
-<h4>Último NSU por serviço e ambiente</h4>
+<h4>Último NSU por serviço e ambiente</h4><label v-if="data?.targets?.length>1">Estabelecimento<select v-model="cursorTarget" :disabled="busy||dirty" @change="load"><option value="">Principal</option><option v-for="t in data.targets" :key="t">{{t}}</option></select></label>
 <p>Os campos refletem a mesma sequência atualizada automaticamente após cada lote salvo. Use o ajuste manual somente quando precisar corrigir essa sequência. Ele não desativa o controle automático.</p>
 <p class="message warning">Avançar pode deixar documentos anteriores fora das próximas consultas. Voltar pode recebê-los novamente. Nenhum XML ou histórico será apagado, e a espera exigida pelo serviço será mantida.</p>
 <fieldset v-for="(service,provider) in services" :key="provider" :disabled="busy||!editable"><legend>{{service.label}}</legend>
 <div v-for="(label,environment) in service.environments" :key="environment" class="cursor-row">
 <label>{{label}} · último NSU<input type="text" inputmode="numeric" :maxlength="provider==='nfe_distribution'?15:19" :aria-label="'NSU '+service.label+' '+label" v-model="cursorValues[cursorKey(provider,environment)]" @input="cursorConfirmed[cursorKey(provider,environment)]=false" :disabled="data.cursors[provider]?.[environment]?.busy"/></label>
 <small>NSU salvo: {{data.cursors[provider]?.[environment]?.cursor}} <span v-if="data.cursors[provider]?.[environment]?.busy">· Consulta em andamento</span></small>
+<label v-if="cursorDirty(provider,environment)">Motivo do ajuste de NSU<input v-model="cursorReasons[cursorKey(provider,environment)]" maxlength="1000" required/></label>
 <label v-if="cursorDirty(provider,environment)" class="inline-choice"><input type="checkbox" v-model="cursorConfirmed[cursorKey(provider,environment)]"/>Confirmo o ajuste deste serviço e ambiente, sem apagar documentos.</label>
-<button type="button" class="button" :disabled="!cursorDirty(provider,environment)||!cursorConfirmed[cursorKey(provider,environment)]||data.cursors[provider]?.[environment]?.busy" @click="saveCursor(provider,environment)">{{'Aplicar NSU '+service.label+' '+label}}</button>
+<button type="button" class="button" :disabled="!cursorDirty(provider,environment)||!cursorReasons[cursorKey(provider,environment)]?.trim()||!cursorConfirmed[cursorKey(provider,environment)]||data.cursors[provider]?.[environment]?.busy" @click="saveCursor(provider,environment)">{{'Aplicar NSU '+service.label+' '+label}}</button>
 </div></fieldset>
 </section></section></template>
 <style scoped>

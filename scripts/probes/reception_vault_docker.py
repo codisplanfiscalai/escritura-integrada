@@ -3,6 +3,7 @@
 Only UUID-scoped volumes/images created here are removed; no prune, host chmod,
 real certificates, fiscal hosts, published ports or Docker socket in containers.
 """
+import argparse
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,11 @@ def docker(*args, env=None):
 
 
 def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--proxy-ca',type=Path,help='CA bundle supplied only as a BuildKit secret')
+    parser.add_argument('--image-manifest', type=Path, help='Reuse the locally validated release image')
+    args=parser.parse_args()
+    secret=['--secret','id=proxy_ca,src='+str(args.proxy_ca.resolve(strict=True))] if args.proxy_ca else []
     # CI's local daemon only; never follow a developer's remote Docker context.
     endpoint = os.environ.get('DOCKER_HOST')
     if not endpoint:
@@ -34,26 +40,31 @@ def main():
     catalog = json.loads((ROOT / 'docker/images.lock.json').read_text())
     prefix = 'escritura-a1-fixture-' + uuid.uuid4().hex
     base, runtime = prefix + ':base', prefix + ':runtime'
+    if args.image_manifest:
+        runtime = json.loads(args.image_manifest.read_text())['images']['app']['reference']
     created = []
     images = []
     try:
         config = json.loads(docker('compose', '--project-name', prefix, '-f', 'compose.yaml',
                                   'config', '--format', 'json',
-                                  env=dict(os.environ, ESCRITURA_IMAGE=runtime,
+                                  env=dict(os.environ, ESCRITURA_IMAGE=runtime, POSTGRES_PASSWORD="Fixture-only-compose-test",
                                            ESCRITURA_APP_DATA_BIND='/tmp/' + prefix + '/configuration-only')))
         app = config['services']['app']
         mounts = {mount['target']: mount for mount in app['volumes']}
         # Compose's normalized JSON omits false fields (omitempty).
-        assert mounts['/data']['type'] == 'bind' and not mounts['/data'].get('bind', {}).get('create_host_path', False)
+        assert mounts['/data']['type'] == 'bind' and mounts['/data']['source'] == '/tmp/' + prefix + '/configuration-only'
         assert mounts['/run/escritura/reception-vault']['type'] == 'volume'
         assert app['read_only'] and app['cap_drop'] == ['ALL']
         assert config['volumes']['reception_vault']['name'] == prefix + '_reception_vault'
-        docker('build', '-f', 'docker/base.Dockerfile', '--build-arg',
-               'PYTHON_IMAGE=' + catalog['upstreams']['python']['reference'], '-t', base, '.')
-        images.append(base)
-        docker('build', '--target', 'reception-runtime', '--build-arg', 'RUNTIME_IMAGE=' + base,
-               '--build-arg', 'NODE_IMAGE=' + catalog['upstreams']['node']['reference'], '-t', runtime, '.')
-        images.append(runtime)
+        if not args.image_manifest:
+            docker('build', *secret, '-f', 'docker/base.Dockerfile', '--build-arg',
+                   'PYTHON_IMAGE=' + catalog['upstreams']['python']['reference'], '-t', base, '.')
+            images.append(base)
+            docker('build', *secret, '--target', 'reception-runtime', '--build-arg', 'RUNTIME_IMAGE=' + base,
+                   '--build-arg', 'NODE_IMAGE=' + catalog['upstreams']['node']['reference'],
+                   '--build-arg', 'POSTGRES_TOOLS_IMAGE=' + catalog['upstreams']['postgres']['reference'],
+                   '-t', runtime, '.')
+            images.append(runtime)
         for name in ('data', 'vault', 'empty-vault', 'wrong-vault', 'backup', 'key-backup', 'restored-data', 'restored-vault'):
             volume = prefix + '-' + name
             docker('volume', 'create', '--label', 'escritura.fixture=' + prefix, volume)

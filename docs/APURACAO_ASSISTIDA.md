@@ -16,3 +16,5 @@ Testes de API e de componentes usam dados sintéticos. A validação local de bu
 ## Serviços e expansão
 
 O leitor nacional preserva base ISS e, quando presentes, bases PIS/Cofins declaradas. A preparação assistida as sugere sem usar valor contábil, retenção ou imposto como base. O perfil de escrituração não constitui uma regra de crédito e não modifica os fatos declarados. A integração completa CBS/IBS, os modelos recuperados e os geradores SPED estão discriminados em [ESCRITURACAO_RECEPCAO_SPED_APURACAO.md](ESCRITURACAO_RECEPCAO_SPED_APURACAO.md).
+
+Para o painel documental e as consultas oficiais, consulte o [guia da integração de apuração assistida](APURACAO_ASSISTIDA_INTEGRACAO.md).

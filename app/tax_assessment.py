@@ -1,15 +1,18 @@
 """Pré-apuração explícita: decisões fiscais revisadas, memória imutável e detecção de alteração."""
+from .sql_support import insert_id
 import json
 from decimal import Decimal, ROUND_HALF_UP
 from .core import (DomainError, audit, digest, ensure_open, integer, money, now, pack, period, select_one, text, company_row)
 
 class TaxAssessmentMixin:
-    def _assessment_inventory(self, conn, cid, competence):
-        return digest([dict(row) for row in conn.execute('SELECT id,version,status FROM documents WHERE company_id=? AND period=? ORDER BY id', (cid, competence))])
+    def _assessment_inventory(self, conn, cid, competence, tax=None):
+        return digest([dict(row) for row in conn.execute("SELECT id,version,status FROM documents WHERE company_id=? AND period=? AND (?=0 OR model<>'NFSE') ORDER BY id", (cid, competence, tax in {'icms','ipi'}))])
 
     def _assessment_coverage(self, conn, cid, payload):
         competence = period(payload.get('period'))
         docs = [self._document_values(r) for r in conn.execute('SELECT * FROM documents WHERE company_id=? AND period=? ORDER BY id', (cid, competence))]
+        if payload.get('tax', '').lower() in {'icms','ipi'}:
+            docs = [d for d in docs if d['model'] != 'NFSE']
         booked = [d for d in docs if d['status'] == 'booked' and not d.get('book_cancellation')]
         included = {}
         for entry in payload.get('entries', []):
@@ -20,7 +23,7 @@ class TaxAssessmentMixin:
             selections = included.get(d['id'], [])
             if selections and all(selections) and set().union(*(set(x) for x in selections)) != set(range(len(d['items']))):
                 partial.append(d['id'])
-        return {'fingerprint': self._assessment_inventory(conn, cid, competence),
+        return {'fingerprint': self._assessment_inventory(conn, cid, competence, payload.get("tax","").lower()),
                 'booked_documents': len(booked), 'included_documents': len(included),
                 'pending_documents': sum(d['status'] != 'booked' for d in docs),
                 'cancelled_documents': sum(bool(d.get('book_cancellation')) for d in docs),
@@ -41,13 +44,15 @@ class TaxAssessmentMixin:
         entries=payload.get('entries',[])
         if not isinstance(entries,list) or len(entries)>1000 or (not entries and payload.get('no_movement_confirmed') is not True):raise DomainError('Inclua bases conferidas ou confirme expressamente a ausência de bases no cenário.')
         company=company_row(conn,cid)
-        if payload.get('coverage_fingerprint') and payload['coverage_fingerprint'] != self._assessment_inventory(conn,cid,competence):
+        if payload.get('coverage_fingerprint') and payload['coverage_fingerprint'] != self._assessment_inventory(conn,cid,competence,tax):
             raise DomainError('Os documentos da competência mudaram. Gere e confira uma nova prévia.',409,'stale_coverage')
         output=[];seen=set();covered={}
         for entry in entries:
             if not isinstance(entry,dict):raise DomainError('Base fiscal inválida.')
             did=integer(entry.get('document_id'),'Documento');rid=integer(entry.get('rule_id'),'Regra')
             doc=self._document(conn,cid,did);rule=select_one(conn,'rules',cid,rid)
+            if tax in {'icms','ipi'} and doc['model']=='NFSE':
+                raise DomainError('NFS-e pertence à escrituração de serviços.',409,'service_book_only')
             effect=entry.get('effect')
             if effect not in {'debit','credit'}:raise DomainError('Classifique como débito ou crédito após análise fiscal.')
             indices=entry.get('item_indices',[])
@@ -108,8 +113,7 @@ class TaxAssessmentMixin:
             fingerprint=digest(snapshot)
             if payload.get('preview_fingerprint') and payload['preview_fingerprint'] != fingerprint:
                 raise DomainError('Bases, regras, ajustes ou saldo anterior mudaram. Confira uma nova prévia.',409,'stale_preview')
-            item_id=conn.execute('INSERT INTO tax_assessments(company_id,period,tax,source,responsible,snapshot_json,fingerprint,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?)',
-                (cid,snapshot['period'],snapshot['tax'],source,responsible,pack({'result':snapshot,'request':payload}),fingerprint,now(),actor)).lastrowid
+            item_id=insert_id(conn,'INSERT INTO tax_assessments(company_id,period,tax,source,responsible,snapshot_json,fingerprint,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?)',(cid,snapshot['period'],snapshot['tax'],source,responsible,pack({'result':snapshot,'request':payload}),fingerprint,now(),actor))
             result={'id':item_id,'snapshot':snapshot,'fingerprint':fingerprint,'source':source,'responsible':responsible}
             audit(conn,cid,actor,'assess','tax_assessment',item_id,{'fingerprint':fingerprint,'tax':snapshot['tax'],'period':snapshot['period']})
             self._record_operation(conn,cid,'tax-assessment',key,hashed,result)
@@ -140,7 +144,7 @@ class TaxAssessmentMixin:
             amount=money(payload.get('amount'),positive=True);source=text(payload.get('source'),'Fonte normativa',True,1500);reason=text(payload.get('reason'),'Motivo',True,1000)
             did=payload.get('document_id')
             if did:select_one(conn,'documents',cid,integer(did))
-            item_id=conn.execute('INSERT INTO tax_adjustments(company_id,period,tax,kind,amount_cents,source,reason,document_id,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?)',(cid,p,tax,kind,amount,source,reason,did,now(),actor)).lastrowid
+            item_id=insert_id(conn,'INSERT INTO tax_adjustments(company_id,period,tax,kind,amount_cents,source,reason,document_id,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?)',(cid,p,tax,kind,amount,source,reason,did,now(),actor))
             conn.execute('UPDATE tax_adjustments SET category=? WHERE id=?',(category,item_id))
             audit(conn,cid,actor,'create','tax_adjustment',item_id,payload)
             result={'id':item_id};self._record_operation(conn,cid,'tax-adjustment',key,hashed,result);return result

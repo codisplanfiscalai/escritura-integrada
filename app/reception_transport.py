@@ -76,6 +76,12 @@ class MtlsTransport:
             return RemoteReply(reply.status, b''.join(chunks), retry_after)
         except DomainError:
             raise
+        except ssl.SSLCertVerificationError:
+            raise DomainError('Validação do certificado do servidor falhou. Confira ambiente, relógio e cadeia de confiança.',502,'reception_server_certificate') from None
+        except ssl.SSLError:
+            raise DomainError('Falha na negociação mTLS. Confira o A1 habilitado e a cadeia de certificados.',502,'reception_mtls') from None
+        except TimeoutError:
+            raise DomainError('O provedor não respondeu no prazo. Confira o recibo antes da retomada.',504,'reception_timeout') from None
         except (OSError, http.client.HTTPException, ValueError):
             raise DomainError('Consulta remota não concluída. Resultado incerto; cursor preservado e intervalo de segurança aplicado.', 502, 'reception_transport_uncertain') from None
         finally:
