@@ -222,7 +222,9 @@ async def forward(request, console, session):
         upstream = await client.send(outbound, stream=True)
     except httpx.HTTPError:
         await client.aclose()
-        return page_error(503, 'O gerenciador está indisponível.')
+        message = ('O pgAdmin 4 está iniciando ou indisponível. Confira o serviço pgadmin no Docker.'
+                   if console == PGADMIN else 'O gerenciador está indisponível.')
+        return page_error(503, message)
     except BaseException:
         await client.aclose()
         raise

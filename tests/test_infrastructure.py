@@ -153,7 +153,7 @@ class InfrastructureTests(unittest.TestCase):
         for environment in ("production", "develop"):
             path = ROOT / "deploy" / environment / "compose.yaml"
             data = json.loads(path.read_text())
-            self.assertEqual(set(data["services"]), {"app", "app-data-init", "minio-data-init", *OPTIONAL_NAMES})
+            self.assertEqual(set(data["services"]), {"app", "app-data-init", "minio-data-init", "pgadmin", *OPTIONAL_NAMES})
             self.assertTrue(data["networks"]["internal"]["internal"])
             self.assertEqual(data["services"]["app"]["networks"], ["application", "internal"])
             count = 0
@@ -176,6 +176,17 @@ class InfrastructureTests(unittest.TestCase):
                     self.assertEqual(data['services'][target]['depends_on'][name], {'condition':'service_healthy'})
                     self.assertNotIn('ports', service)
                     self.assertNotIn('environment', service)
+                    continue
+                if name == "pgadmin":
+                    self.assertEqual(service["network_mode"], "service:app")
+                    self.assertEqual(service["depends_on"]["app"], {"condition": "service_started", "restart": True})
+                    self.assertEqual("127.0.0.1", service["environment"]["PGADMIN_LISTEN_ADDRESS"])
+                    self.assertEqual("1", data["services"]["app"]["environment"]["ESCRITURA_PGADMIN_ENABLED"])
+                    self.assertIn("dpage/pgadmin4:9.19@sha256:", service["image"])
+                    self.assertEqual(["pgadmin_data:/var/lib/pgadmin"], service["volumes"])
+                    self.assertIn("/misc/ping", service["healthcheck"]["test"][-1])
+                    self.assertNotIn("ports", service)
+                    self.assertNotIn("profiles", service)
                     continue
                 self.assertNotIn("network_mode", service)
                 self.assertNotIn("privileged", service)
@@ -217,7 +228,7 @@ class InfrastructureTests(unittest.TestCase):
         self.assertNotEqual(prod["name"], dev["name"])
         self.assertNotEqual(prod["services"]["app"]["ports"], dev["services"]["app"]["ports"])
         for data in (prod, dev):
-            self.assertEqual({"reception_vault": {}, "app_data": {}, "postgres_data": {}}, data["volumes"])
+            self.assertEqual({"reception_vault": {}, "app_data": {}, "postgres_data": {}, "pgadmin_data": {}}, data["volumes"])
         self.assertNotEqual(prod["services"]["redis"]["volumes"], dev["services"]["redis"]["volumes"])
         self.assertEqual((ROOT / "compose.yaml").read_bytes(), (ROOT / "deploy/production/compose.yaml").read_bytes())
 
@@ -404,7 +415,7 @@ class InfrastructureTests(unittest.TestCase):
                     bundled_compose = json.loads(archive.read(compose_name))
                     template = json.loads((root / "deploy" / entry["environment"] / "compose.yaml").read_text())
                     self.assertEqual(bundled_compose, template)
-                    self.assertEqual(bundled_compose['volumes'], {'reception_vault': {}, 'app_data': {}, 'postgres_data': {}})
+                    self.assertEqual(bundled_compose['volumes'], {'reception_vault': {}, 'app_data': {}, 'postgres_data': {}, 'pgadmin_data': {}})
                     self.assertNotIn('name', bundled_compose['volumes']['reception_vault'])
                     vault_mounts = [m for m in bundled_compose['services']['app']['volumes'] if isinstance(m,dict) and m['target']=='/run/escritura/reception-vault']
                     self.assertEqual(vault_mounts, [{'type': 'volume', 'source': 'reception_vault', 'target': '/run/escritura/reception-vault'}])
