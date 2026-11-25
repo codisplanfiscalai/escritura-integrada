@@ -63,7 +63,7 @@ def download(manager, database, data_dir):
         raise
 
 
-def restore(manager, database, upload, data_dir):
+def restore(manager, database, upload, data_dir, login):
     from psycopg import sql
     from psycopg.conninfo import make_conninfo
 
@@ -71,7 +71,7 @@ def restore(manager, database, upload, data_dir):
         raise DomainError('Escolha outro nome para o novo banco.', 409, 'pg_restore_target')
     if upload.size is not None and upload.size > LIMIT:
         raise DomainError('O backup deve ter até 1 GiB.', 413, 'pg_transfer_limit')
-    env = tool_env(manager, database, manager.sql_credentials)
+    env = tool_env(manager, database, login)
     with tempfile.TemporaryDirectory(prefix='.pg-import-', dir=data_dir) as directory:
         area = Path(directory)
         path = area / 'database.dump'
@@ -87,7 +87,7 @@ def restore(manager, database, upload, data_dir):
                 output.write(block)
 
         command('pg_restore', ['--list', str(path)], env, area / 'catalog')
-        with manager.connect(manager.active_database, sql_console=True) as conn:
+        with manager.connect(manager.active_database, console_login=login) as conn:
             role = conn.execute("""
                 SELECT rolcreatedb AND NOT rolcreaterole AND NOT rolbypassrls
                     AND NOT EXISTS(SELECT 1 FROM pg_auth_members WHERE member=r.oid) AS allowed

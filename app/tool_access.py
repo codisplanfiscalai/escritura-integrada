@@ -12,6 +12,17 @@ READS = {
 }
 
 
+def workspace_tools(db, demo, admin, grants):
+    from .object_store import configured
+    if demo:
+        return []
+    postgres = db.backend == 'postgresql'
+    minio = configured(db)
+    candidates = ['postgres' if postgres else 'sqlite', 'minio' if minio else 'local-files']
+    return [name for name in candidates if admin or
+            (name in TOOLS and grants.get(name, {}).get('scope', 'none') != 'none')]
+
+
 def read_only_route(path, method):
     parts = path.strip('/').split('/')
     return method == 'POST' and len(parts) == 3 and parts[2] in READS.get(parts[1], ())

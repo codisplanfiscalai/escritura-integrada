@@ -229,6 +229,51 @@ class PostgresManagerTests(unittest.TestCase):
             conn.execute(sql.SQL('GRANT pg_read_server_files TO {}').format(sql.Identifier(self.operator)))
         self.assertEqual('pg_sql_role_required', self.post('/query', 409, database=self.active, statement='SELECT 1')['code'])
 
+    def test_superuser_deploy_opens_sql_and_restores_without_editor_credentials(self):
+        import psycopg
+        from psycopg.conninfo import make_conninfo
+
+        os.environ.pop('ESCRITURA_POSTGRES_MANAGER_USER')
+        os.environ.pop('ESCRITURA_POSTGRES_MANAGER_PASSWORD')
+        with TestClient(create_app(self.tmp)) as client:
+            session = client.post('/api/login', json={'username': 'gestor', 'password': 'Senha-Escritura-123!'})
+            self.assertEqual(200, session.status_code, session.text)
+            client.headers['x-csrf-token'] = session.json()['csrf_token']
+            self.assertTrue(client.post(ROOT + '/cluster', json={}).json()['sql_available'])
+            active = {'database': self.active, 'schema_name': self.schema}
+            role = client.post(ROOT + '/query', json=active | {'statement': """
+                SELECT r.rolname, r.rolsuper, r.rolcreaterole, r.rolreplication, r.rolbypassrls,
+                       pg_has_role(r.oid, 'pg_execute_server_program', 'MEMBER')
+                FROM pg_roles r WHERE r.rolname = current_user
+            """})
+            self.assertEqual(200, role.status_code, role.text)
+            username, *privileges = role.json()['rows'][0]
+            self.assertTrue(username.startswith('escritura_sql_'))
+            self.assertEqual(['f'] * 5, privileges)
+            self.assertEqual(403, client.post(ROOT + '/query', json=active |
+                {'statement':'SELECT count(*) FROM pg_catalog.pg_authid'}).status_code)
+            companies = client.post(ROOT + '/query', json=active | {'statement':'SELECT count(*) FROM companies'})
+            self.assertEqual(200, companies.status_code, companies.text)
+            self.assertEqual(200, client.post(ROOT + '/database-action', json={
+                'database':self.active, 'action':'create', 'name':self.target,
+            }).status_code)
+            target = {'database':self.target, 'schema_name':'public', 'mode':'write'}
+            for statement in ('CREATE TABLE demonstracao (id integer PRIMARY KEY)',
+                              'INSERT INTO demonstracao VALUES (1)'):
+                result = client.post(ROOT + '/query', json=target | {'statement':statement})
+                self.assertEqual(200, result.status_code, result.text)
+            report = client.get(ROOT + '/history').json()['items']
+            self.assertTrue(any(item['details'].get('postgres_role') == username for item in report))
+
+            if tool('pg_dump') and tool('pg_restore') and b' 17.' in subprocess.check_output([tool('pg_dump'), '--version']):
+                dump = client.get(ROOT + '/backup', params={'database':self.target})
+                self.assertEqual(200, dump.status_code)
+                restore = client.post(ROOT + '/restore', data={'database':self.renamed},
+                                      files={'file':('fixture.dump',dump.content)})
+                self.assertEqual(200, restore.status_code, restore.text)
+                with psycopg.connect(make_conninfo(DSN, dbname=self.renamed)) as conn:
+                    self.assertEqual((1,), conn.execute('SELECT * FROM public.demonstracao').fetchone())
+
 
     def test_assigned_bases_are_enforced_by_the_server(self):
         from app.core import cnpj_digits

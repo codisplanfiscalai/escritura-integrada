@@ -9,11 +9,20 @@ const kinds = {
   foreign: 'Tabela externa', sequence: 'Sequência', index: 'Índice', function: 'Função',
   procedure: 'Procedimento', type: 'Tipo',
 };
+const objectGroups = [
+  { label: 'Tabelas', kinds: ['table', 'partitioned', 'foreign'] },
+  { label: 'Visões', kinds: ['view', 'materialized'] },
+  { label: 'Índices', kinds: ['index'] },
+  { label: 'Sequências', kinds: ['sequence'] },
+  { label: 'Rotinas', kinds: ['function', 'procedure'] },
+  { label: 'Tipos', kinds: ['type'] },
+];
 const availability = ref(null);
 const isAdmin = computed(() => !!availability.value?.admin);
 const cluster = ref(null), database = ref(''), schema = ref(''), schemas = ref([]), info = ref(null);
 const objects = ref([]), selected = ref(null), detail = ref(null), filter = ref(''), objectLimit = ref(false);
 const visibleCount = ref(200);
+const editorGutter = ref(null);
 const section = ref('estrutura'), grid = ref(null), dataPage = ref(1);
 const server = ref(null), history = ref([]);
 const busy = ref(false), error = ref(''), actionForm = ref(null), rowForm = ref(null);
@@ -32,6 +41,8 @@ function queryValue(property, fallback) {
   });
 }
 const statement = queryValue('statement', ''), mode = queryValue('mode', 'read'), result = queryValue('result', null);
+const lineNumbers = computed(() => Array.from({length: statement.value.split('\n').length},
+  (_, index) => index + 1).join('\n'));
 watch(() => state.session?.user?.id, () => {
   workspaces.clear();
   previousDatabase.value = '';
@@ -62,6 +73,9 @@ const visibleObjects = computed(() => {
   return objects.value.filter(item => [item.name, kinds[item.kind], item.signature]
     .some(value => value?.toLocaleLowerCase().includes(term)));
 });
+const groupedObjects = computed(() => objectGroups.map(group => ({
+  ...group, items: visibleObjects.value.filter(item => group.kinds.includes(item.kind)),
+})).filter(group => group.items.length));
 watch(filter, () => { visibleCount.value = 200; });
 const canBrowse = computed(() => ['table', 'partitioned', 'view', 'materialized', 'foreign', 'sequence']
   .includes(selected.value?.kind));
@@ -107,10 +121,14 @@ function disconnect() {
 onDeactivated(disconnect);
 function initialize() {
   return work(async current => {
+    const firstLoad = !cluster.value;
     const data = await api('/postgres-manager');
     if (!current()) return;
     availability.value = data;
     if (data.available) await loadCluster(current);
+    if (current() && firstLoad && data.admin && cluster.value?.sql_available && database.value) {
+      section.value = 'sql';
+    }
   });
 }
 onActivated(initialize);
@@ -262,7 +280,6 @@ function sample(kind) {
     update: ['write', 'UPDATE ' + obj + '\nSET ' + column + ' = <novo_valor>\nWHERE ' + predicates + '\nRETURNING *;'],
     delete: ['write', 'DELETE FROM ' + obj + '\nWHERE ' + predicates + '\nRETURNING *;'],
     grant: ['write', 'GRANT SELECT ON ' + obj + ' TO nome_do_papel;'],
-    role: ['write', 'CREATE ROLE nome_do_papel NOLOGIN;'],
     vacuum: ['maintenance', 'VACUUM (ANALYZE) ' + obj + ';'],
   };
   [mode.value, statement.value] = examples[kind];
@@ -286,6 +303,9 @@ async function executeSql(selection) {
 function runSelection(event) {
   const field = event.target;
   return executeSql(field.value.slice(field.selectionStart, field.selectionEnd));
+}
+function syncEditorGutter(event) {
+  if (editorGutter.value) editorGutter.value.scrollTop = event.target.scrollTop;
 }
 async function loadSqlFile(event) {
   const file = event.target.files[0];
@@ -442,7 +462,7 @@ function downloadGrid(data) {
     <section v-else-if="cluster" class="pg-layout">
       <aside class="panel panel-body pg-catalog" aria-label="Catálogo PostgreSQL">
         <div class="pg-toolbar">
-          <h2>Bases</h2>
+          <h2>Catálogo</h2>
           <button class="icon-button" title="Atualizar catálogo" aria-label="Atualizar catálogo" :disabled="busy" @click="work(loadCluster)"><Icon name="refresh"/></button>
           <button class="icon-button" v-if="isAdmin" title="Criar base" aria-label="Criar base" :disabled="busy || !cluster.role.create_database" @click="actionForm = { action: 'create', name: '' }"><Icon name="plus"/></button>
         </div>
@@ -476,16 +496,22 @@ function downloadGrid(data) {
         <label>Filtrar objetos<input v-model="filter" type="search" placeholder="Nome ou tipo"></label>
         <p v-if="objectLimit" class="pg-meta">Exibindo os primeiros 5.000 objetos do schema.</p>
         <p v-if="!visibleObjects.length" class="pg-meta">Nenhum objeto encontrado.</p>
-        <ul class="pg-objects">
-          <li v-for="item in visibleObjects.slice(0, visibleCount)" :key="item.kind + ':' + item.oid">
-            <button type="button" :aria-pressed="selected?.oid === item.oid && selected?.kind === item.kind" :disabled="busy" @click="selectObject(item)">
-              <strong>{{ item.name }}</strong><small>{{ kinds[item.kind] }}<span v-if="item.signature"> · {{ item.signature }}</span></small>
-            </button>
-          </li>
-          <li v-if="visibleObjects.length > visibleCount">
-            <button type="button" :disabled="busy" @click="visibleCount += 200">Exibir mais objetos</button>
-          </li>
-        </ul>
+        <div class="pg-objects" :key="database + '/' + schema">
+          <details v-for="group in groupedObjects" :key="group.label" :open="group.label === 'Tabelas' || !!filter.trim()">
+            <summary><span>{{ group.label }}</span><small>{{ group.items.length }}</small></summary>
+            <ul>
+              <li v-for="item in group.items.slice(0, visibleCount)" :key="item.kind + ':' + item.oid">
+                <button type="button" :aria-pressed="selected?.oid === item.oid && selected?.kind === item.kind"
+                  :disabled="busy" @click="selectObject(item)">
+                  <strong>{{ item.name }}</strong><small v-if="item.signature">{{ item.signature }}</small>
+                </button>
+              </li>
+              <li v-if="group.items.length > visibleCount">
+                <button type="button" :disabled="busy" @click="visibleCount += 200">Exibir mais objetos</button>
+              </li>
+            </ul>
+          </details>
+        </div>
       </aside>
 
       <div class="panel panel-body pg-content">
@@ -524,13 +550,16 @@ function downloadGrid(data) {
         <p v-if="section === 'sql' && !cluster.sql_available" class="message subtle">
           Configure o papel PostgreSQL do editor SQL no servidor.
         </p>
-        <section v-if="section === 'sql' && cluster.sql_available">
+        <section v-if="section === 'sql' && cluster.sql_available" class="pg-sql-workspace">
           <div class="pg-toolbar pg-spread">
-            <h2>Editor SQL</h2>
+            <div>
+              <h2>Editor SQL</h2>
+              <p class="pg-meta">{{ database }}<span v-if="schema"> / {{ schema }}</span></p>
+            </div>
             <label class="pg-inline">Modelo
               <select value="" @change="event => { sample(event.target.value); event.target.value = ''; }">
                 <option value="" disabled>Inserir instrução</option>
-                <option v-for="[key, label] in [['select','SELECT'], ['plan','EXPLAIN'], ['schema','CREATE SCHEMA'], ['table','CREATE TABLE'], ['column','ADD COLUMN'], ['insert','INSERT'], ['update','UPDATE'], ['delete','DELETE'], ['grant','GRANT'], ['role','CREATE ROLE'], ['vacuum','VACUUM']]" :key="key" :value="key">{{ label }}</option>
+                <option v-for="[key, label] in [['select','SELECT'], ['plan','EXPLAIN'], ['schema','CREATE SCHEMA'], ['table','CREATE TABLE'], ['column','ADD COLUMN'], ['insert','INSERT'], ['update','UPDATE'], ['delete','DELETE'], ['grant','GRANT'], ['vacuum','VACUUM']]" :key="key" :value="key">{{ label }}</option>
               </select>
             </label>
           </div>
@@ -542,15 +571,20 @@ function downloadGrid(data) {
             </div>
             <button class="button small" :disabled="busy || workspace.tabs.length >= 8" @click="addQuery">Nova consulta</button>
           </nav>
-          <label>Instrução SQL
-            <textarea v-model="statement" class="pg-editor mono" placeholder="SELECT current_database();" spellcheck="false" maxlength="65536" rows="9" @keydown.ctrl.enter.prevent="runSelection" @keydown.meta.enter.prevent="runSelection"/>
-          </label>
-          <div class="pg-toolbar">
+          <div class="pg-editor-area">
+            <pre ref="editorGutter" class="pg-editor-gutter mono" aria-hidden="true">{{ lineNumbers }}</pre>
+            <textarea :key="queryTab?.id" v-model="statement" class="pg-editor mono" aria-label="Instrução SQL"
+              placeholder="SELECT current_database();" spellcheck="false" wrap="off" maxlength="65536" rows="12"
+              @scroll="syncEditorGutter" @keydown.ctrl.enter.prevent="runSelection" @keydown.meta.enter.prevent="runSelection"/>
+          </div>
+          <div class="pg-toolbar pg-execution">
             <label class="pg-inline">Execução
-              <select v-model="mode"><option value="read">Somente leitura</option><option value="write">Gravação em transação</option><option value="maintenance">Manutenção (autocommit)</option></select>
+              <select v-model="mode" :disabled="busy"><option value="read">Somente leitura</option><option value="write">Gravação em transação</option><option value="maintenance">Manutenção (autocommit)</option></select>
             </label>
             <button class="button primary" :disabled="busy || !statement.trim()" @click="executeSql()">Executar</button>
-            <label class="pg-inline">Abrir arquivo SQL<input type="file" accept=".sql,text/plain" :disabled="busy" @change="loadSqlFile"></label>
+            <label class="button pg-file-button" :class="{disabled: busy}"><Icon name="folder"/> Abrir arquivo SQL
+              <input type="file" accept=".sql,text/plain" :disabled="busy" @change="loadSqlFile">
+            </label>
           </div>
         </section>
 
@@ -671,7 +705,7 @@ function downloadGrid(data) {
 
 <style scoped>
 .pg-layout { display:grid; grid-template-columns:minmax(13rem, 17rem) minmax(0, 1fr); gap:1rem; align-items:start; }
-.pg-catalog, .pg-content { min-width:0; }
+.pg-catalog, .pg-content { min-width:0; padding:1rem; }
 .pg-catalog { display:grid; gap:.75rem; }
 .pg-toolbar, .pg-inline { display:flex; gap:.55rem; align-items:center; flex-wrap:wrap; }
 .pg-toolbar h2 { margin:0; }
@@ -679,14 +713,28 @@ function downloadGrid(data) {
 .pg-tabs { border-bottom:1px solid var(--line, #ddd); padding-bottom:.75rem; margin-bottom:1rem; }
 .pg-tabs .button { min-height:2.15rem; }
 .pg-meta { margin:.2rem 0; color:var(--muted, #555); font-size:.875rem; }
-.pg-objects { list-style:none; margin:0; padding:0; max-height:55vh; overflow:auto; }
+.pg-objects { max-height:55vh; overflow:auto; }
+.pg-objects ul { list-style:none; margin:.2rem 0 .35rem .9rem; padding-left:.35rem; border-left:1px solid var(--line, #ddd); }
+.pg-objects summary { cursor:pointer; padding:.4rem 0; color:var(--ink,#172338); }
+.pg-objects summary span { margin-left:.25rem; font-weight:600; }
+.pg-objects summary small { float:right; margin-right:.45rem; }
 .pg-objects button { display:grid; gap:.15rem; width:100%; text-align:left; background:transparent;
   border:0; padding:.43rem; border-radius:.35rem; color:inherit; overflow-wrap:anywhere; }
 .pg-objects button:hover,.pg-objects button[aria-pressed="true"] { background:#e9edf1; }
 .pg-objects small { color:var(--muted, #555); }
 .pg-code,.pg-editor { background:#f3f5f7; color:#172338; tab-size:2; }
 .pg-code { max-height:18rem; overflow:auto; padding:.7rem; white-space:pre-wrap; overflow-wrap:anywhere; }
-.pg-editor { width:100%; min-height:11rem; resize:vertical; }
+.pg-sql-workspace { display:grid; gap:.75rem; }
+.pg-editor-area { display:grid; grid-template-columns:auto minmax(0, 1fr); border:1px solid var(--line,#ddd); border-radius:.5rem; overflow:hidden; }
+.pg-editor-area:focus-within { outline:2px solid var(--primary,#235369); outline-offset:1px; }
+.pg-editor, .pg-editor-gutter { font-size:.875rem; line-height:1.65; padding:.75rem; margin:0; border:0; border-radius:0; }
+.pg-editor { width:100%; min-height:16rem; resize:vertical; outline:none; }
+.pg-editor-gutter { min-width:3.5rem; text-align:right; height:0; min-height:100%; overflow:hidden; color:#546579; background:#e9edf1; user-select:none; }
+.pg-execution { align-items:flex-end; }
+.pg-file-button { position:relative; display:inline-flex; align-items:center; gap:.4rem; cursor:pointer; }
+.pg-file-button input { opacity:0; position:absolute; inset:0; width:100%; padding:0; cursor:inherit; }
+.pg-file-button:focus-within { outline:2px solid var(--primary,#235369); }
+.pg-file-button.disabled { opacity:.55; cursor:default; }
 .pg-query-tabs { margin:.5rem 0; }
 .pg-query-tab { display:flex; align-items:center; gap:.15rem; }
 .pg-result,.pg-definitions { margin-top:.75rem; }

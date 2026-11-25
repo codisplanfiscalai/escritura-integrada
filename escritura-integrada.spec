@@ -31,6 +31,8 @@ datas += collect_data_files('reportlab', includes=['fonts/*'])
 for package in ('BrazilFiscalReport','fpdf2','fonttools','python-barcode','phonenumbers','qrcode','lxml','cryptography','cffi','pycparser'):datas+=copy_metadata(package)
 datas += collect_data_files('brazilfiscalreport')
 datas += collect_data_files('fpdf')
+datas += collect_data_files('sqlite_web', includes=['static/**', 'templates/**', 'sqlite_web.py'], include_py_files=True)
+datas += copy_metadata('sqlite-web')
 a = Analysis(
     [str(root / "app" / "desktop.py")],
     pathex=[str(root)],

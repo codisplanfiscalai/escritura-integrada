@@ -99,6 +99,14 @@ def create_app(data_dir=None, demo=False):
     register_postgres_manager(application, database)
     from .minio_manager import register as register_minio_manager
     register_minio_manager(application, database)
+    from .minio_admin import register as register_minio_admin
+    from .sqlite_manager import register as register_sqlite_manager
+    from .local_storage_manager import register as register_local_storage
+    register_minio_admin(application, database)
+    register_sqlite_manager(application, database)
+    register_local_storage(application, database)
+    from . import vendor_consoles
+    vendor_consoles.register(application, core, database, demo)
     from .integrations import register as register_integrations
     register_integrations(application, database)
     frontend = Path(__file__).resolve().parents[1] / "frontend" / "dist"
@@ -138,6 +146,26 @@ def create_app(data_dir=None, demo=False):
         mutating = method in {"POST", "PUT", "PATCH", "DELETE"}
         public = {"/api/health", "/api/session", "/api/setup", "/api/login", "/api/demo-login"}
         ctx_token = None
+        if path.startswith(vendor_consoles.ROOT):
+            session = await run_in_threadpool(vendor_consoles.app_session, core, request)
+            if not session['authenticated']:
+                return vendor_consoles.page_error(401, 'Entre no Escritura para abrir a ferramenta.')
+            if session['user']['role'] != 'admin' or demo:
+                return vendor_consoles.page_error(403, 'Esta ferramenta é reservada à administração.')
+            if method not in vendor_consoles.SAFE and not vendor_consoles.same_origin(request):
+                return vendor_consoles.page_error(403, 'Origem da requisição não autorizada.')
+            request.state.console_session = session
+            response = await call_next(request)
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["X-Frame-Options"] = "DENY"
+            response.headers["Referrer-Policy"] = "same-origin"
+            policy = "frame-ancestors 'none'; object-src 'none';"
+            if path.startswith('/ferramentas/sqlite/'):
+                policy += (" default-src 'self'; script-src 'self' 'unsafe-inline';"
+                           " style-src 'self' 'unsafe-inline'; img-src 'self' data:; form-action 'self';")
+            response.headers.append("Content-Security-Policy", policy)
+            return response
         if path.startswith("/api/"):
             if mutating:
                 content_length = request.headers.get("content-length")
@@ -547,7 +575,7 @@ def create_app(data_dir=None, demo=False):
 
     @application.get("/{resource_path:path}")
     def frontend_asset(resource_path: str):
-        if resource_path.startswith("api/"):
+        if resource_path.startswith(("api/", "ferramentas/")):
             return JSONResponse({"detail": "Recurso não encontrado.", "code": "not_found"}, status_code=404)
         target = (frontend / resource_path).resolve()
         if target.is_relative_to(frontend.resolve()) and target.is_file():

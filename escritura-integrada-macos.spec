@@ -17,6 +17,8 @@ if platform.machine() != 'x86_64':
     for package in ('cryptography','cffi','pycparser'):datas+=copy_metadata(package)
 datas += collect_data_files('brazilfiscalreport')
 datas += collect_data_files('fpdf')
+datas += collect_data_files('sqlite_web', includes=['static/**', 'templates/**', 'sqlite_web.py'], include_py_files=True)
+datas += copy_metadata('sqlite-web')
 a=Analysis([str(root/'app/desktop.py')],pathex=[str(root)],binaries=[],datas=datas,
     hiddenimports=['app.api','Cryptodome.Cipher.AES','uvicorn.logging','uvicorn.loops.asyncio','uvicorn.protocols.http.h11_impl',
       'uvicorn.protocols.websockets.auto','uvicorn.protocols.websockets.websockets_sansio_impl','uvicorn.lifespan.on','PySide6.QtSvg','PySide6.QtWebEngineCore','PySide6.QtWebEngineWidgets'],

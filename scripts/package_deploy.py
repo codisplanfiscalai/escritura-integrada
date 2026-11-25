@@ -63,6 +63,7 @@ def package(manifest, output_dir, root=ROOT):
         stem = "EscrituraIntegrada-" + manifest["version"] + "-" + environment + "-deploy"
         files = {
             "compose.yaml": (root / "deploy" / environment / "compose.yaml").read_bytes(),
+            "compose.ferramentas.yaml": (root / "deploy" / "compose.ferramentas.yaml").read_bytes(),
             ".env": deployment_env(manifest, environment).encode(),
             ".env.example": deployment_env(manifest, environment).encode(),
             "images.json": (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode(),

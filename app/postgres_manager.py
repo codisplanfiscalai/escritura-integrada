@@ -3,8 +3,10 @@ from __future__ import annotations
 
 from contextlib import contextmanager, suppress
 from hashlib import sha256
+from hmac import digest
 import json
 import os
+from threading import Lock
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Form, Request, UploadFile
@@ -18,7 +20,8 @@ SAFE_TRANSPORT = (
     'host', 'hostaddr', 'port', 'sslmode', 'sslrootcert', 'sslcrl',
     'sslcrldir', 'sslsni', 'gssencmode', 'channel_binding', 'target_session_attrs',
 )
-SERVER_ACCESS_ROLES = ('pg_execute_server_program', 'pg_read_server_files', 'pg_write_server_files')
+UNSAFE_CONSOLE_ROLES = ('pg_execute_server_program', 'pg_read_server_files', 'pg_write_server_files',
+                        'pg_read_all_data', 'pg_write_all_data')
 Identifier = Annotated[str, Field(min_length=1, max_length=63)]
 MAX_RESULT_BYTES = 2_000_000
 MAX_CELL_BYTES = 8_192
@@ -176,17 +179,20 @@ class PostgresManager:
         self.credentials = Credentials(username=parameters['user'], password=parameters.get('password') or '')
         user = os.getenv('ESCRITURA_POSTGRES_MANAGER_USER')
         password = os.getenv('ESCRITURA_POSTGRES_MANAGER_PASSWORD')
-        self.sql_credentials = Credentials(username=user, password=password) if user and password else self.credentials
+        configured = Credentials(username=user, password=password) if user and password else self.credentials
+        self.sql_credentials = self.credentials if configured == self.credentials else configured
         self.active_database = parameters['dbname']
         self.active_schema = db.settings.schema
         self.transport = {key: parameters[key] for key in SAFE_TRANSPORT if key in parameters}
+        self.prepared_logins = set()
+        self.prepare_lock = Lock()
 
     @contextmanager
-    def connect(self, database, *, sql_console=False):
+    def connect(self, database, *, console_login=None):
         import psycopg
         from psycopg.rows import dict_row
 
-        credentials = self.sql_credentials if sql_console else self.credentials
+        credentials = console_login or self.credentials
         try:
             with psycopg.connect(
                 **self.transport, dbname=identifier(database), user=identifier(credentials.username),
@@ -194,7 +200,7 @@ class PostgresManager:
                 autocommit=True, row_factory=dict_row, connect_timeout=5, options='',
                 application_name='escritura-postgres-manager',
             ) as conn:
-                if sql_console and not self.can_run_sql(conn):
+                if console_login and not self.can_run_sql(conn):
                     raise DomainError('Configure um papel PostgreSQL próprio para o editor SQL no servidor.',
                                       409, 'pg_sql_role_required')
                 conn.execute("SET search_path TO public")
@@ -207,14 +213,116 @@ class PostgresManager:
 
     def can_run_sql(self, conn):
         permissions = conn.execute("""
-            SELECT r.rolsuper OR r.rolreplication OR EXISTS (
+            SELECT r.rolsuper OR r.rolreplication OR r.rolbypassrls OR EXISTS (
                 SELECT FROM pg_catalog.pg_roles p
                 WHERE (p.rolsuper OR p.rolname = ANY(%s))
                   AND pg_catalog.pg_has_role(r.oid, p.oid, 'MEMBER')
             ) AS restricted
             FROM pg_catalog.pg_roles r WHERE r.rolname = session_user
-        """, (list(SERVER_ACCESS_ROLES),)).fetchone()
+        """, (list(UNSAFE_CONSOLE_ROLES),)).fetchone()
         return bool(permissions and not permissions['restricted'])
+
+    @staticmethod
+    def can_prepare_login(conn):
+        return conn.execute("SELECT rolsuper FROM pg_roles WHERE rolname = session_user").fetchone()['rolsuper']
+
+    def prepare_login(self, conn, purpose):
+        from psycopg import sql
+
+        identity = '\0'.join((self.credentials.username, self.active_database, self.active_schema, purpose))
+        name = 'escritura_' + purpose + '_' + sha256(identity.encode()).hexdigest()[:20]
+        secret = self.credentials.password.get_secret_value()
+        password = digest(secret.encode(), ('escritura-postgres-manager-v1\0' + identity).encode(), 'sha256').hex()
+        if not secret:
+            raise DomainError('A conexão já configurada precisa usar autenticação PostgreSQL SCRAM.',
+                              409, 'pg_sql_role_required')
+
+        marker = 'Escritura Integrated ' + purpose + ' v1'
+        role = sql.Identifier(name)
+        with self.prepare_lock:
+            if name not in self.prepared_logins:
+                with conn.transaction():
+                    conn.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))', (name,))
+                    current = conn.execute("""
+                        SELECT shobj_description(oid, 'pg_authid') AS marker
+                        FROM pg_roles WHERE rolname = %s
+                    """, (name,)).fetchone()
+                    if current is not None and current['marker'] != marker:
+                        raise DomainError('O nome reservado ao gerenciador já pertence a outro papel.',
+                                          409, 'pg_console_role_conflict')
+                    if current is None:
+                        conn.execute(sql.SQL('CREATE ROLE {}').format(role))
+                        conn.execute(sql.SQL('COMMENT ON ROLE {} IS {}').format(role, sql.Literal(marker)))
+                    verifier = conn.pgconn.encrypt_password(password.encode(), name.encode(), b'scram-sha-256')
+                    privileges = sql.SQL('CREATEDB' if purpose == 'restore' else 'NOCREATEDB')
+                    conn.execute(sql.SQL("""
+                        ALTER ROLE {} LOGIN INHERIT NOSUPERUSER NOCREATEROLE {} NOREPLICATION NOBYPASSRLS PASSWORD {}
+                    """).format(role, privileges, sql.Literal(verifier.decode())))
+                self.prepared_logins.add(name)
+        return Credentials(username=name, password=password)
+
+    @staticmethod
+    def grant_console_schema(conn, username, schema_name, allow_create):
+        from psycopg import sql
+
+        privileges = conn.execute("""
+            SELECT NOT has_schema_privilege(%(user)s, n.oid, 'USAGE') AS usage,
+                   NOT has_schema_privilege(%(user)s, n.oid, 'CREATE') AS create,
+                   EXISTS (
+                       SELECT FROM pg_class c CROSS JOIN
+                           unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE']) privilege
+                       WHERE c.relnamespace = n.oid AND c.relkind IN ('r','p','v','m','f')
+                         AND NOT has_table_privilege(%(user)s, c.oid, privilege)
+                   ) AS tables,
+                   EXISTS (
+                       SELECT FROM pg_class c CROSS JOIN unnest(ARRAY['USAGE','SELECT','UPDATE']) privilege
+                       WHERE c.relnamespace = n.oid AND c.relkind = 'S'
+                         AND NOT has_sequence_privilege(%(user)s, c.oid, privilege)
+                   ) AS sequences
+            FROM pg_namespace n WHERE n.nspname = %(schema)s
+        """, {'user': username, 'schema': schema_name}).fetchone()
+        if not privileges:
+            return
+        schema, role = sql.Identifier(identifier(schema_name)), sql.Identifier(username)
+        if privileges['usage']:
+            conn.execute(sql.SQL('GRANT USAGE ON SCHEMA {} TO {}').format(schema, role))
+        if allow_create and privileges['create']:
+            conn.execute(sql.SQL('GRANT CREATE ON SCHEMA {} TO {}').format(schema, role))
+        if privileges['tables']:
+            conn.execute(sql.SQL('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {} TO {}').format(schema, role))
+        if privileges['sequences']:
+            conn.execute(sql.SQL('GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA {} TO {}').format(schema, role))
+
+    def login_for_console(self, database, schema_name=None, *, restore=False):
+        from psycopg import sql
+
+        if self.sql_credentials is not self.credentials:
+            return self.sql_credentials
+        with self.connect(self.active_database) as conn:
+            if not self.can_prepare_login(conn):
+                return self.credentials
+            credentials = self.prepare_login(conn, 'restore' if restore else 'sql')
+            target = sql.Identifier(identifier(database))
+            role = sql.Identifier(credentials.username)
+            with conn.transaction():
+                conn.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))',
+                             (f'escritura-console-database:{database}',))
+                access = conn.execute("""
+                    SELECT has_database_privilege(%s, oid, 'CONNECT') AS can_connect,
+                           has_database_privilege(%s, oid, 'CREATE') AS can_create
+                    FROM pg_database WHERE datname = %s AND NOT datistemplate
+                """, (credentials.username, credentials.username, database)).fetchone()
+                if access and not access['can_connect']:
+                    conn.execute(sql.SQL('GRANT CONNECT ON DATABASE {} TO {}').format(target, role))
+                if access and not restore and database not in {self.active_database, 'postgres'} and not access['can_create']:
+                    conn.execute(sql.SQL('GRANT CREATE ON DATABASE {} TO {}').format(target, role))
+        protected_schema = database == self.active_database and schema_name in {self.active_schema, 'public'}
+        if not restore and schema_name and not (schema_name.startswith('pg_') or schema_name == 'information_schema'):
+            with self.connect(database) as conn, conn.transaction():
+                conn.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))',
+                             (f'escritura-console-schema:{credentials.username}:{schema_name}',))
+                self.grant_console_schema(conn, credentials.username, schema_name, not protected_schema)
+        return credentials
 
     def cluster(self):
         with self.connect(self.active_database) as conn:
@@ -230,8 +338,10 @@ class PostgresManager:
                 SELECT rolname AS name, rolcreatedb AS create_database, rolcreaterole AS create_role
                 FROM pg_roles WHERE rolname = current_user
             """).fetchone()
+            sql_available = (self.sql_credentials is not self.credentials
+                             or self.can_run_sql(conn) or self.can_prepare_login(conn))
             return {'databases': databases, 'role': role, 'version': conn.info.parameter_status('server_version'),
-                    'sql_available': self.sql_credentials is not self.credentials or self.can_run_sql(conn)}
+                    'sql_available': sql_available}
 
     def database(self, conn):
         info = conn.execute("""
@@ -543,8 +653,8 @@ def register(application, db):
             audit(conn, None, user['username'], outcome, 'postgres_manager', entity,
                   details | {'operation': operation})
 
-    def mutate(user, operation, payload, execute, statement=None):
-        credentials = manager.sql_credentials if statement is not None else manager.credentials
+    def mutate(user, operation, payload, execute, statement=None, credentials=None):
+        credentials = credentials or manager.credentials
         details = {'database': payload.database, 'postgres_role': credentials.username}
         if isinstance(payload, DatabaseAction):
             details['name'] = payload.name
@@ -673,14 +783,15 @@ def register(application, db):
     @router.post('/query')
     def query(request: Request, payload: Query):
         user, _ = operator(request, admin=True)
+        login = manager.login_for_console(payload.database, payload.schema_name or 'public')
 
         def run():
-            with manager.connect(payload.database, sql_console=True) as conn:
+            with manager.connect(payload.database, console_login=login) as conn:
                 return manager.query(conn, payload)
 
         if payload.mode == 'read':
             return run()
-        return mutate(user, 'sql_' + payload.mode, payload, run, payload.statement)
+        return mutate(user, 'sql_' + payload.mode, payload, run, payload.statement, login)
 
     @router.post('/schema-action')
     def schema_action(request: Request, payload: SchemaAction):
@@ -713,8 +824,9 @@ def register(application, db):
     def restore(request: Request, database: Annotated[Identifier, Form()], file: UploadFile):
         target = Target(database=identifier(database))
         user, _ = operator(request, admin=True)
+        login = manager.login_for_console(manager.active_database, restore=True)
         return mutate(user, 'database_restore', target,
-                      lambda: transfer.restore(manager, target.database, file, db.data_dir))
+                      lambda: transfer.restore(manager, target.database, file, db.data_dir, login), credentials=login)
 
     @router.post('/export-csv')
     def export_csv(request: Request, payload: ObjectTarget):
