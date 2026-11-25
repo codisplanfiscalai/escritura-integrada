@@ -132,7 +132,8 @@ def route_policy(path, method, query, payload, session):
         # Global metadata only; authentication remains enforced by middleware.
         return None, None, False
     if re.match(r'^/api/(postgres-manager|minio-manager)(/|$)', path):
-        return None, None, True
+        from .tool_access import read_only_route
+        return None, None, write and not read_only_route(path, method)
     if path in {'/api/context', '/api/logout', '/api/permissions/me', '/api/permissions/catalog'}:
         return None, None, False
     if re.match(r'^/api/(users|groups|access-audit|storage|docker-updates|backups|accounting-offices)(/|$)', path):

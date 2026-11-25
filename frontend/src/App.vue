@@ -76,14 +76,14 @@ const menus=[
 {id:'financial-periods',label:'Competências financeiras',icon:'periods',component:PeriodsView,module:'financial',routine:'financial.periods',props:{module:'financial'}},
 {id:'social-periods',label:'Competências sociais',icon:'periods',component:PeriodsView,module:'social',routine:'social.periods',props:{module:'social'}},
 {id:'users',label:'Usuários e acessos',icon:'shield',component:UsersView,module:'system',admin:true},
-{id:'postgres-manager',label:'Bases de dados',icon:'layers',component:PostgresManagerView,module:'tools',admin:true},
-{id:'minio-manager',label:'Buckets MinIO',icon:'folder',component:MinioManagerView,module:'tools',admin:true},
+{id:'postgres-manager',label:'Bases de dados',icon:'layers',component:PostgresManagerView,module:'tools',tool:'postgres'},
+{id:'minio-manager',label:'Buckets MinIO',icon:'folder',component:MinioManagerView,module:'tools',tool:'minio'},
 {id:'backups',label:'Backups remotos',icon:'folder',component:BackupsView,module:'system',admin:true},
 {id:'docker-updates',label:'Atualização da aplicação',icon:'refresh',component:DockerUpdatesView,module:'system',admin:true},
 {id:'groups',label:'Grupos de usuários',icon:'layers',component:GroupsView,module:'system',admin:true},
 {id:'storage',label:'Arquivos e backup',icon:'folder',component:StorageView,module:'system',routine:'system.storage'},
 {id:'audit',label:'Auditoria',icon:'shield',component:SettingsView,module:'system',routine:'system.audit',props:{initialSection:'audit'}}];
-const permittedMenus=computed(()=>menus.filter(m=>(!m.admin||state.session?.user?.role==='admin')&&(!m.routine||can(m.routine))));
+const permittedMenus=computed(()=>menus.filter(m=>(!m.admin||state.session?.user?.role==='admin')&&(!m.routine||can(m.routine))&&(!m.tool||state.session?.user?.role==='admin'||state.session?.tools?.includes(m.tool))));
 const navGroups=computed(()=>Object.entries({registrations:'Cadastros',...moduleNames,tools:'Ferramentas'}).map(([id,name])=>({id,name,items:permittedMenus.value.filter(m=>m.module===id)})).filter(g=>g.items.length));
 
 const workspaceKey=ref(0);let navigationId=0;

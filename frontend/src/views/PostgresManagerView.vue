@@ -1,24 +1,26 @@
 <script setup>
-import { computed, onDeactivated, onMounted, ref } from 'vue';
+import { computed, onDeactivated, onActivated, ref } from 'vue';
 import BaseModal from '../components/BaseModal.vue';
 import Icon from '../components/Icon.vue';
-import { api, ask, notify } from '../lib/workspace';
+import { api, ask, notify, saveDownload, state } from '../lib/workspace';
 
 const kinds = {
   table: 'Tabela', partitioned: 'Tabela particionada', view: 'Visão', materialized: 'Visão materializada',
   foreign: 'Tabela externa', sequence: 'Sequência', index: 'Índice', function: 'Função',
   procedure: 'Procedimento', type: 'Tipo',
 };
-const availability = ref(null), credentials = ref({ username: '', password: '' });
+const availability = ref(null);
+const isAdmin = computed(() => !!availability.value?.admin);
 const cluster = ref(null), database = ref(''), schema = ref(''), schemas = ref([]), info = ref(null);
 const objects = ref([]), selected = ref(null), detail = ref(null), filter = ref(''), objectLimit = ref(false);
 const section = ref('estrutura'), grid = ref(null), dataPage = ref(1);
 const statement = ref(''), mode = ref('read'), result = ref(null), server = ref(null), history = ref([]);
 const busy = ref(false), error = ref(''), actionForm = ref(null), rowForm = ref(null);
+const restoreForm = ref(null);
 let connectionGeneration = 0;
 
 const activeDb = computed(() => cluster.value?.databases.find(item => item.name === database.value));
-const protectedDb = computed(() => ['postgres', availability.value?.active_database].includes(database.value));
+const protectedDb = computed(() => database.value === availability.value?.active_database);
 const visibleObjects = computed(() => {
   const term = filter.value.trim().toLocaleLowerCase();
   return objects.value.filter(item => [item.name, kinds[item.kind], item.signature]
@@ -26,12 +28,12 @@ const visibleObjects = computed(() => {
 });
 const canBrowse = computed(() => ['table', 'partitioned', 'view', 'materialized', 'foreign', 'sequence']
   .includes(selected.value?.kind));
-const canEditRows = computed(() => ['table', 'partitioned', 'foreign'].includes(selected.value?.kind));
-const canOpenRowEditor = computed(() => ['table', 'partitioned'].includes(selected.value?.kind));
+const canEditRows = computed(() => isAdmin.value && ['table', 'partitioned', 'foreign'].includes(selected.value?.kind));
+const canOpenRowEditor = computed(() => isAdmin.value && ['table', 'partitioned'].includes(selected.value?.kind));
 const canEditExisting = computed(() => canOpenRowEditor.value && grid.value?.row_versions && !grid.value.truncated);
 
 function request(path, body = {}) {
-  return api('/postgres-manager' + path, { method: 'POST', body: { ...credentials.value, ...body } });
+  return api('/postgres-manager' + path, { method: 'POST', body });
 }
 
 async function work(callback) {
@@ -47,7 +49,6 @@ async function work(callback) {
 function disconnect() {
   connectionGeneration += 1;
   busy.value = false;
-  credentials.value = { username: '', password: '' };
   cluster.value = null;
   database.value = '';
   schema.value = '';
@@ -64,21 +65,29 @@ function disconnect() {
   server.value = null;
   section.value = 'estrutura';
   actionForm.value = null;
+  restoreForm.value = null;
   rowForm.value = null;
   error.value = '';
 }
 onDeactivated(disconnect);
-onMounted(() => work(async current => {
-  const data = await api('/postgres-manager');
-  if (current()) availability.value = data;
-}));
-
-async function openCluster() {
-  await work(async current => {
-    try { await loadCluster(current); }
-    catch (err) { if (current()) credentials.value.password = ''; throw err; }
+function initialize() {
+  return work(async current => {
+    const data = await api('/postgres-manager');
+    if (!current()) return;
+    availability.value = data;
+    if (data.available) await loadCluster(current);
   });
 }
+onActivated(initialize);
+
+async function bindCompany(id) {
+  const name = database.value;
+  await work(async current => {
+    await api('/postgres-manager/company', {method:'PUT', body:{database:name, company_id:id ? Number(id) : null}});
+    if (current()) activeDb.value.company_id = id ? Number(id) : null;
+  });
+}
+
 async function loadCluster(current) {
   const data = await request('/cluster');
   if (!current()) return;
@@ -194,6 +203,67 @@ function runSelection(event) {
   const field = event.target;
   return executeSql(field.value.slice(field.selectionStart, field.selectionEnd));
 }
+async function loadSqlFile(event) {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  await work(async current => {
+    if (file.size > 65536) throw new Error('Selecione um arquivo SQL de até 64 KiB.');
+    const sql = await file.text();
+    if (current()) {
+      statement.value = sql;
+      result.value = null;
+    }
+  });
+}
+function downloadBackup() {
+  const name = database.value;
+  return work(async current => {
+    const dump = await api('/postgres-manager/backup?' + new URLSearchParams({database: name}), {responseType: 'blob'});
+    if (current()) saveDownload(dump, name + '.dump');
+  });
+}
+function restoreBackup() {
+  const target = restoreForm.value;
+  return work(async current => {
+    if (target.file.size > availability.value.transfer_limit) throw new Error('Selecione um arquivo de até 1 GiB.');
+    const body = new FormData();
+    body.set('database', target.database.trim());
+    body.set('file', target.file);
+    const restored = await api('/postgres-manager/restore', {method: 'POST', body});
+    if (!current()) return;
+    restoreForm.value = null;
+    database.value = restored.name;
+    await loadCluster(current);
+    notify('Novo banco restaurado.');
+  });
+}
+function exportTable() {
+  const target = objectTarget(selected.value);
+  const filename = selected.value.name + '.csv';
+  return work(async current => {
+    const file = await api('/postgres-manager/export-csv', {method: 'POST', body: target, responseType: 'blob'});
+    if (current()) saveDownload(file, filename);
+  });
+}
+async function importTable(event) {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file || !await ask({
+    title: 'Importar registros CSV?',
+    message: 'Os registros serão inseridos em ' + schema.value + '.' + selected.value.name + '. Use UTF-8, vírgula e cabeçalho igual ao CSV exportado.',
+    confirmLabel: 'Importar CSV',
+  })) return;
+  const body = new FormData();
+  for (const [key, value] of Object.entries(objectTarget(selected.value))) body.set(key, value);
+  body.set('file', file);
+  await work(async current => {
+    const result = await api('/postgres-manager/import-csv', {method: 'POST', body});
+    if (!current()) return;
+    notify(result.rows + ' registro(s) importado(s).');
+    await browsePage(dataPage.value, current);
+  });
+}
 async function submitDatabase() {
   const form = actionForm.value;
   if (!form || busy.value) return;
@@ -271,10 +341,7 @@ function downloadGrid(data) {
     return '"' + text.replaceAll('"', '""') + '"';
   };
   const csv = [data.columns, ...data.rows].map(row => row.map(escape).join(';')).join('\r\n');
-  const url = URL.createObjectURL(new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8' }));
-  const link = document.createElement('a');
-  link.href = url; link.download = 'consulta-postgresql.csv'; link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  saveDownload(new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8' }), 'consulta-postgresql.csv');
 }
 </script>
 
@@ -282,32 +349,33 @@ function downloadGrid(data) {
   <div class="view pg-manager">
     <header class="view-heading">
       <div><h1>Bases de dados</h1><p v-if="cluster">PostgreSQL {{ cluster.version }} · {{ cluster.role.name }}</p></div>
-      <button v-if="cluster" class="button" @click="disconnect"><Icon name="logout"/> Desconectar</button>
+      <button class="button" :disabled="busy" @click="initialize"><Icon name="refresh"/> Atualizar</button>
     </header>
     <p v-if="error" class="message error" role="alert">{{ error }}</p>
     <section v-if="availability?.available === false" class="panel panel-body">
       O gerenciador está disponível em instalações com PostgreSQL.
     </section>
-    <form v-else-if="availability && !cluster" class="panel panel-body connection-form" @submit.prevent="openCluster">
-      <h2>Conectar ao PostgreSQL</h2>
-      <label>Usuário PostgreSQL<input v-model="credentials.username" name="postgres-user" autocomplete="off" required maxlength="63"></label>
-      <label>Senha PostgreSQL<input v-model="credentials.password" name="postgres-password" type="password" autocomplete="off" required maxlength="1024"></label>
-      <button class="button primary" :disabled="busy">Conectar</button>
-    </form>
     <section v-else-if="cluster" class="pg-layout">
       <aside class="panel panel-body pg-catalog" aria-label="Catálogo PostgreSQL">
         <div class="pg-toolbar">
           <h2>Bases</h2>
           <button class="icon-button" title="Atualizar catálogo" aria-label="Atualizar catálogo" :disabled="busy" @click="work(loadCluster)"><Icon name="refresh"/></button>
-          <button class="icon-button" title="Criar base" aria-label="Criar base" :disabled="busy || !cluster.role.create_database" @click="actionForm = { action: 'create', name: '' }"><Icon name="plus"/></button>
+          <button class="icon-button" v-if="isAdmin" title="Criar base" aria-label="Criar base" :disabled="busy || !cluster.role.create_database" @click="actionForm = { action: 'create', name: '' }"><Icon name="plus"/></button>
         </div>
-        <label>Base selecionada
+        <label v-if="cluster.databases.length">Base selecionada
           <select :value="database" :disabled="busy" @change="event => work(current => loadDatabase(event.target.value, current))">
             <option v-for="db in cluster.databases" :key="db.name" :value="db.name" :disabled="!db.connect">{{ db.name }}{{ db.name === availability.active_database ? ' · Escritura' : '' }}</option>
           </select>
         </label>
+        <p v-if="!cluster.databases.length">Nenhuma base autorizada.</p>
         <p v-if="info" class="pg-meta">{{ activeDb?.owner }} · {{ activeDb?.encoding }} · {{ info.size }}</p>
-        <div v-if="activeDb?.owned && !protectedDb" class="pg-toolbar">
+        <label v-if="isAdmin && activeDb?.connect && !protectedDb && database !== 'postgres'">Empresa vinculada
+          <select :value="activeDb.company_id || ''" :disabled="busy" @change="bindCompany($event.target.value)">
+            <option value="">Sem vínculo</option>
+            <option v-for="c in state.companies" :key="c.id" :value="c.id">{{ c.name }}</option>
+          </select>
+        </label>
+        <div v-if="isAdmin && activeDb?.owned && !protectedDb" class="pg-toolbar">
           <button class="button" :disabled="busy" @click="actionForm = { action: 'rename', name: database }">Renomear</button>
           <button class="button danger" :disabled="busy" @click="dropDatabase">Excluir</button>
         </div>
@@ -330,7 +398,7 @@ function downloadGrid(data) {
 
       <div class="panel panel-body pg-content">
         <nav class="pg-toolbar pg-tabs" aria-label="Visões do gerenciador">
-          <button v-for="[key, label] in [['estrutura', 'Estrutura'], ['dados', 'Dados'], ['sql', 'SQL'], ['servidor', 'Servidor'], ['historico', 'Histórico']]" :key="key"
+          <button v-for="[key, label] in [['estrutura', 'Estrutura'], ['dados', 'Dados'], ...(isAdmin ? [['sql', 'SQL'], ['backup', 'Backup e restauração'], ['servidor', 'Servidor'], ['historico', 'Histórico']] : [])]" :key="key"
             class="button" :class="{primary: section === key}" :aria-pressed="section === key" :disabled="busy || (key === 'dados' && !canBrowse)"
             @click="key === 'dados' ? browse() : openSection(key)">{{ label }}</button>
         </nav>
@@ -339,7 +407,7 @@ function downloadGrid(data) {
         <section v-if="section === 'estrutura'">
           <p v-if="!detail">Selecione um objeto no catálogo para inspecionar sua estrutura.</p>
           <template v-else>
-            <div class="pg-toolbar pg-spread"><h2>{{ schema }}.{{ detail.name }}</h2><button v-if="canBrowse" class="button" :disabled="busy" @click="sample('select')">Montar SELECT</button></div>
+            <div class="pg-toolbar pg-spread"><h2>{{ schema }}.{{ detail.name }}</h2><button v-if="isAdmin && canBrowse && cluster.sql_available" class="button" :disabled="busy" @click="sample('select')">Montar SELECT</button></div>
             <p class="pg-meta">{{ kinds[selected.kind] }} · proprietário {{ detail.owner }}</p>
             <p v-if="detail.comment">{{ detail.comment }}</p>
             <pre v-if="detail.definition" class="pg-code">{{ detail.definition }}</pre>
@@ -357,7 +425,10 @@ function downloadGrid(data) {
           </template>
         </section>
 
-        <section v-if="section === 'sql'">
+        <p v-if="section === 'sql' && !cluster.sql_available" class="message subtle">
+          Configure o papel PostgreSQL do editor SQL no servidor.
+        </p>
+        <section v-if="section === 'sql' && cluster.sql_available">
           <div class="pg-toolbar pg-spread">
             <h2>Editor SQL</h2>
             <label class="pg-inline">Modelo
@@ -375,7 +446,23 @@ function downloadGrid(data) {
               <select v-model="mode"><option value="read">Somente leitura</option><option value="write">Gravação em transação</option><option value="maintenance">Manutenção (autocommit)</option></select>
             </label>
             <button class="button primary" :disabled="busy || !statement.trim()" @click="executeSql()">Executar</button>
+            <label class="pg-inline">Abrir arquivo SQL<input type="file" accept=".sql,text/plain" :disabled="busy" @change="loadSqlFile"></label>
           </div>
+        </section>
+
+        <section v-if="section === 'backup'">
+          <h2>Backup e restauração</h2>
+          <p v-if="!availability.transfer_available">Os utilitários PostgreSQL estão indisponíveis nesta instalação.</p>
+          <template v-else>
+            <p v-if="database">Base selecionada: <strong>{{ database }}</strong></p>
+            <div class="pg-toolbar">
+              <button class="button primary" :disabled="busy || !database" @click="downloadBackup"><Icon name="download"/> Baixar backup (.dump)</button>
+              <button class="button" :disabled="busy || !cluster.sql_available" @click="restoreForm = {database: '', file: null}">
+                <Icon name="import"/> Restaurar em nova base
+              </button>
+            </div>
+            <p class="pg-meta">{{ cluster.sql_available ? 'Use um backup confiável de até 1 GiB.' : 'Configure o papel do editor SQL, com CREATEDB, para restaurar.' }}</p>
+          </template>
         </section>
 
         <section v-if="section === 'dados' && grid">
@@ -387,6 +474,10 @@ function downloadGrid(data) {
           </div>
           <div class="pg-toolbar"><button class="button" :disabled="busy || dataPage <= 1" @click="browse(dataPage - 1)">Anterior</button>
             <span>Página {{ dataPage }}</span><button class="button" :disabled="busy || !grid.more" @click="browse(dataPage + 1)">Próxima</button>
+          </div>
+          <div v-if="canOpenRowEditor" class="pg-toolbar">
+            <button class="button" :disabled="busy" @click="exportTable"><Icon name="download"/> Exportar tabela CSV</button>
+            <label class="pg-inline">Importar CSV na tabela<input type="file" accept=".csv,text/csv" :disabled="busy" @change="importTable"></label>
           </div>
         </section>
 
@@ -428,6 +519,15 @@ function downloadGrid(data) {
       </div>
     </section>
 
+    <BaseModal v-if="restoreForm" title="Restaurar em nova base" narrow @close="!busy && (restoreForm = null)">
+      <form id="pg-restore-form" @submit.prevent="restoreBackup">
+        <label>Nome da nova base<input v-model="restoreForm.database" maxlength="63" required></label>
+        <label>Backup (.dump)<input type="file" accept=".dump,.backup" required @change="restoreForm.file = $event.target.files[0]"></label>
+        <p v-if="error" class="message error" role="alert">{{ error }}</p>
+      </form>
+      <template #footer><button class="button" :disabled="busy" @click="restoreForm = null">Cancelar</button>
+        <button class="button primary" form="pg-restore-form" :disabled="busy || !restoreForm.file || !restoreForm.database.trim()">Restaurar</button></template>
+    </BaseModal>
     <BaseModal v-if="actionForm" :title="actionForm.action === 'create' ? 'Criar base PostgreSQL' : 'Renomear base PostgreSQL'" narrow @close="!busy && (actionForm = null)">
       <form id="pg-database-action" @submit.prevent="submitDatabase">
         <label>Nome da base<input v-model="actionForm.name" maxlength="63" required autofocus></label>
@@ -457,8 +557,6 @@ function downloadGrid(data) {
 
 <style scoped>
 .pg-layout { display:grid; grid-template-columns:minmax(13rem, 17rem) minmax(0, 1fr); gap:1rem; align-items:start; }
-.connection-form { display:grid; gap:1rem; max-width:30rem; }
-.connection-form .button { justify-self:start; }
 .pg-catalog, .pg-content { min-width:0; }
 .pg-catalog { display:grid; gap:.75rem; }
 .pg-toolbar, .pg-inline { display:flex; gap:.55rem; align-items:center; flex-wrap:wrap; }

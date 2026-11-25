@@ -105,7 +105,8 @@ def image_plan(version, channel, revision, root=ROOT):
                 paths += sorted(p.relative_to(root).as_posix() for p in (root / directory).rglob("*") if p.is_file())
             values += [("source_sha", revision.encode()), ("version", version.encode()),
                        ("base", images["base"]["content_id"].encode()),
-                       ("node", cat["upstreams"]["node"]["reference"].encode())]
+                       ("node", cat["upstreams"]["node"]["reference"].encode()),
+                       ("postgres_tools", cat["upstreams"]["postgres"]["reference"].encode())]
         elif name == "minio":
             paths += ["docker/minio-entrypoint.sh"]
             values += [("source", json.dumps(cat["minio_source"], sort_keys=True).encode()),

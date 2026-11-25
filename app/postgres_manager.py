@@ -4,13 +4,14 @@ from __future__ import annotations
 from contextlib import contextmanager, suppress
 from hashlib import sha256
 import json
+import os
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Form, Request, UploadFile
 from pydantic import BaseModel, Field, SecretStr
 
 from .core import DomainError, audit
-from .permissions import require
+from . import postgres_manager_transfer as transfer, tool_access
 
 ROOT = '/api/postgres-manager'
 SAFE_TRANSPORT = (
@@ -25,11 +26,15 @@ MAX_CELL_BYTES = 8_192
 
 class Credentials(BaseModel):
     username: Identifier
-    password: SecretStr = Field(min_length=1, max_length=1_024)
+    password: SecretStr = Field(max_length=1_024)
 
 
-class Target(Credentials):
+class Target(BaseModel):
     database: Identifier
+
+
+class DatabaseCompany(Target):
+    company_id: int | None = Field(default=None, gt=0)
 
 
 class SchemaTarget(Target):
@@ -84,7 +89,7 @@ def pg_error(exc):
     elif isinstance(exc, psycopg.errors.QueryCanceled):
         status = 408
     elif isinstance(exc, psycopg.OperationalError) and not exc.sqlstate:
-        return DomainError('A conexão PostgreSQL falhou. Confira o login, a senha e a conexão SCRAM.',
+        return DomainError('A conexão PostgreSQL falhou. Confira o usuário e a senha configurados no servidor e a autenticação SCRAM.',
                            403, 'pg_connection')
     else:
         status = 400
@@ -156,15 +161,20 @@ class PostgresManager:
         from psycopg.conninfo import conninfo_to_dict
 
         parameters = conninfo_to_dict(db.settings.dsn)
+        self.credentials = Credentials(username=parameters['user'], password=parameters.get('password') or '')
+        user = os.getenv('ESCRITURA_POSTGRES_MANAGER_USER')
+        password = os.getenv('ESCRITURA_POSTGRES_MANAGER_PASSWORD')
+        self.sql_credentials = Credentials(username=user, password=password) if user and password else self.credentials
         self.active_database = parameters['dbname']
         self.active_schema = db.settings.schema
         self.transport = {key: parameters[key] for key in SAFE_TRANSPORT if key in parameters}
 
     @contextmanager
-    def connect(self, credentials, database):
+    def connect(self, database, *, sql_console=False):
         import psycopg
         from psycopg.rows import dict_row
 
+        credentials = self.sql_credentials if sql_console else self.credentials
         try:
             with psycopg.connect(
                 **self.transport, dbname=identifier(database), user=identifier(credentials.username),
@@ -172,17 +182,9 @@ class PostgresManager:
                 autocommit=True, row_factory=dict_row, connect_timeout=5, options='',
                 application_name='escritura-postgres-manager',
             ) as conn:
-                permissions = conn.execute("""
-                    SELECT r.rolsuper OR r.rolreplication OR EXISTS (
-                        SELECT FROM pg_catalog.pg_roles p
-                        WHERE (p.rolsuper OR p.rolname = ANY(%s))
-                          AND pg_catalog.pg_has_role(r.oid, p.oid, 'MEMBER')
-                    ) AS restricted
-                    FROM pg_catalog.pg_roles r WHERE r.rolname = session_user
-                """, (list(SERVER_ACCESS_ROLES),)).fetchone()
-                if not permissions or permissions['restricted']:
-                    raise DomainError('Use um login operacional sem superusuário, replicação ou acesso ao sistema de arquivos do servidor.',
-                                      403, 'pg_privileged_role')
+                if sql_console and not self.can_run_sql(conn):
+                    raise DomainError('Configure um papel PostgreSQL próprio para o editor SQL no servidor.',
+                                      409, 'pg_sql_role_required')
                 conn.execute("SET search_path TO public")
                 conn.execute("SET statement_timeout TO '20s'")
                 conn.execute("SET lock_timeout TO '3s'")
@@ -191,8 +193,19 @@ class PostgresManager:
         except psycopg.Error as exc:
             raise pg_error(exc) from None
 
-    def cluster(self, credentials):
-        with self.connect(credentials, self.active_database) as conn:
+    def can_run_sql(self, conn):
+        permissions = conn.execute("""
+            SELECT r.rolsuper OR r.rolreplication OR EXISTS (
+                SELECT FROM pg_catalog.pg_roles p
+                WHERE (p.rolsuper OR p.rolname = ANY(%s))
+                  AND pg_catalog.pg_has_role(r.oid, p.oid, 'MEMBER')
+            ) AS restricted
+            FROM pg_catalog.pg_roles r WHERE r.rolname = session_user
+        """, (list(SERVER_ACCESS_ROLES),)).fetchone()
+        return bool(permissions and not permissions['restricted'])
+
+    def cluster(self):
+        with self.connect(self.active_database) as conn:
             databases = conn.execute("""
                 SELECT d.datname AS name, pg_get_userbyid(d.datdba) AS owner,
                        pg_encoding_to_char(d.encoding) AS encoding,
@@ -205,7 +218,8 @@ class PostgresManager:
                 SELECT rolname AS name, rolcreatedb AS create_database, rolcreaterole AS create_role
                 FROM pg_roles WHERE rolname = current_user
             """).fetchone()
-            return {'databases': databases, 'role': role, 'version': conn.info.parameter_status('server_version')}
+            return {'databases': databases, 'role': role, 'version': conn.info.parameter_status('server_version'),
+                    'sql_available': self.sql_credentials is not self.credentials or self.can_run_sql(conn)}
 
     def database(self, conn):
         info = conn.execute("""
@@ -359,7 +373,7 @@ class PostgresManager:
                                   409, 'pg_row_changed')
             return {'affected': count}
 
-    def data(self, conn, target):
+    def data(self, conn, target, *, delegated=False):
         from psycopg import sql
 
         if target.kind not in {'table', 'partitioned', 'view', 'materialized', 'foreign', 'sequence'}:
@@ -373,8 +387,8 @@ class PostgresManager:
             if key:
                 order = sql.SQL(' ORDER BY {}').format(sql.SQL(', ').join(map(sql.Identifier, key)))
             projection = sql.SQL('*, xmin::text') if versioned else sql.SQL('*')
-            query = sql.SQL('SELECT {} FROM {}{} LIMIT {} OFFSET {}').format(
-                projection,
+            query = sql.SQL('SELECT {} FROM {}{}{} LIMIT {} OFFSET {}').format(
+                projection, sql.SQL('ONLY ') if delegated else sql.SQL(''),
                 sql.Identifier(target.schema_name, relation['name']), order,
                 sql.Literal(target.limit + 1), sql.Literal((target.page - 1) * target.limit),
             )
@@ -410,7 +424,7 @@ class PostgresManager:
 
         name = identifier(target.name)
         database = identifier(target.database)
-        protected = {'template0', 'template1', 'postgres', self.active_database}
+        protected = {'template0', 'template1', self.active_database}
         if target.action == 'create':
             if name in protected:
                 raise DomainError('Escolha outro nome para a nova base.', 422, 'pg_database_protected')
@@ -449,14 +463,21 @@ def register(application, db):
     # The PostgreSQL driver remains optional in SQLite/desktop installs.
     manager = PostgresManager(db) if db.backend == 'postgresql' and not application.state.demo else None
 
-    def operator(request, *, available=True):
+    def operator(request, payload=None, *, available=True, admin=False):
         user = request.state.session['user']
         with db.read() as conn:
-            require(conn, user['id'], None, admin=True)
+            access = tool_access.authorize(conn, user['id'], 'postgres', admin=admin)
         if available and manager is None:
             raise DomainError('O gerenciador está disponível em instalações com PostgreSQL.', 409,
                               'pg_manager_unavailable')
-        return user
+        if payload is not None:
+            tool_access.require_resource(access, payload.database, manager.active_database)
+            if not access['admin']:
+                schema = getattr(payload, 'schema_name', '')
+                if (payload.database == manager.active_database or schema == 'information_schema'
+                        or schema.startswith('pg_')):
+                    raise DomainError('Recurso reservado à administração.', 403, 'forbidden')
+        return user, access
 
     def record(user, operation, entity, details, outcome):
         with db.transaction() as conn:
@@ -464,7 +485,8 @@ def register(application, db):
                   details | {'operation': operation})
 
     def mutate(user, operation, payload, execute, statement=None):
-        details = {'database': payload.database, 'postgres_role': payload.username}
+        credentials = manager.sql_credentials if statement is not None else manager.credentials
+        details = {'database': payload.database, 'postgres_role': credentials.username}
         if isinstance(payload, DatabaseAction):
             details['name'] = payload.name
             if payload.action == 'create':
@@ -489,81 +511,146 @@ def register(application, db):
 
     @router.get('')
     def status(request: Request):
-        operator(request, available=False)
-        return {'available': manager is not None,
+        _, access = operator(request, available=False)
+        return {'available': manager is not None, 'admin': access['admin'],
                 'active_database': manager.active_database if manager else None,
-                'active_schema': manager.active_schema if manager else None}
+               'active_schema': manager.active_schema if manager else None,
+               'transfer_available': bool(manager and access['admin'] and transfer.available()),
+               'transfer_limit': transfer.LIMIT}
 
     @router.post('/cluster')
-    def cluster(request: Request, payload: Credentials):
-        operator(request)
-        return manager.cluster(payload)
+    def cluster(request: Request):
+        _, access = operator(request)
+        data = manager.cluster()
+        allowed = access['resources']
+        with db.read() as conn:
+            bindings = tool_access.resource_bindings(conn, 'postgres') if access['admin'] else {}
+        data['databases'] = [item | {'company_id': bindings.get(item['name'])}
+                             for item in data['databases']
+                             if (access['admin'] or item['name'] != manager.active_database)
+                             and (allowed is None or item['name'] in allowed)]
+        data['sql_available'] &= access['admin']
+        return data
 
     @router.post('/database')
     def database(request: Request, payload: Target):
-        operator(request)
-        with manager.connect(payload, payload.database) as conn:
-            return manager.database(conn)
+        _, access = operator(request, payload)
+        with manager.connect(payload.database) as conn:
+            data = manager.database(conn)
+        if not access['admin']:
+            data['schemas'] = [item for item in data['schemas'] if not item['system']]
+        return data
 
     @router.post('/objects')
     def objects(request: Request, payload: SchemaTarget):
-        operator(request)
-        with manager.connect(payload, payload.database) as conn:
-            return manager.objects(conn, payload.schema_name)
+        _, access = operator(request, payload)
+        with manager.connect(payload.database) as conn:
+            result = manager.objects(conn, payload.schema_name)
+        if not access['admin']:
+            result['items'] = [item for item in result['items'] if item['kind'] == 'table']
+        return result
 
     @router.post('/detail')
     def detail(request: Request, payload: ObjectTarget):
-        operator(request)
-        with manager.connect(payload, payload.database) as conn:
+        _, access = operator(request, payload)
+        if not access['admin'] and payload.kind != 'table':
+            raise DomainError('Objeto reservado à administração.', 403, 'forbidden')
+        with manager.connect(payload.database) as conn:
             return manager.detail(conn, payload)
 
     @router.post('/data')
     def data(request: Request, payload: DataTarget):
-        operator(request)
-        with manager.connect(payload, payload.database) as conn:
-            return manager.data(conn, payload)
+        _, access = operator(request, payload)
+        if not access['admin'] and payload.kind != 'table':
+            raise DomainError('Objeto reservado à administração.', 403, 'forbidden')
+        with manager.connect(payload.database) as conn:
+            return manager.data(conn, payload, delegated=not access['admin'])
+
+    @router.put('/company')
+    def bind_company(request: Request, payload: DatabaseCompany):
+        user, _ = operator(request, admin=True)
+        if payload.database in {manager.active_database, 'postgres', 'template0', 'template1'}:
+            raise DomainError('Selecione um banco dedicado à empresa.', 422, 'pg_shared_database')
+        if not any(item['name'] == payload.database for item in manager.cluster()['databases']):
+            raise DomainError('Banco não encontrado.', 404, 'pg_database_missing')
+        with db.transaction() as conn:
+            tool_access.assign_resource(conn, user, 'postgres', payload.database, payload.company_id)
+        return {'company_id': payload.company_id}
 
     @router.post('/row')
     def change_row(request: Request, payload: RowAction):
-        user = operator(request)
+        user, _ = operator(request, admin=True)
 
         def run():
-            with manager.connect(payload, payload.database) as conn:
+            with manager.connect(payload.database) as conn:
                 return manager.edit_row(conn, payload)
 
         return mutate(user, 'row_' + payload.action, payload, run)
 
     @router.post('/server')
-    def server(request: Request, payload: Credentials):
-        operator(request)
-        with manager.connect(payload, manager.active_database) as conn:
+    def server(request: Request):
+        operator(request, admin=True)
+        with manager.connect(manager.active_database) as conn:
             return manager.server(conn)
 
     @router.post('/database-action')
     def database_action(request: Request, payload: DatabaseAction):
-        user = operator(request)
+        user, _ = operator(request, admin=True)
 
         def run():
-            with manager.connect(payload, manager.active_database) as conn:
-                return manager.database_action(conn, payload)
+            with manager.connect(manager.active_database) as conn:
+                result = manager.database_action(conn, payload)
+            with db.transaction() as conn:
+                if payload.action in {'rename', 'drop'}:
+                    tool_access.forget_resource(conn, 'postgres', payload.database)
+                if payload.action in {'rename', 'create'}:
+                    tool_access.forget_resource(conn, 'postgres', payload.name)
+            return result
 
         return mutate(user, 'database_' + payload.action, payload, run)
 
     @router.post('/query')
     def query(request: Request, payload: Query):
-        user = operator(request)
+        user, _ = operator(request, admin=True)
 
         def run():
-            with manager.connect(payload, payload.database) as conn:
+            with manager.connect(payload.database, sql_console=True) as conn:
                 return manager.query(conn, payload)
 
         if payload.mode == 'read':
             return run()
         return mutate(user, 'sql_' + payload.mode, payload, run, payload.statement)
 
+    @router.get('/backup')
+    def backup(request: Request, database: Identifier):
+        target = Target(database=identifier(database))
+        user, _ = operator(request, target, admin=True)
+        return mutate(user, 'database_backup', target,
+                      lambda: transfer.download(manager, target.database, db.data_dir))
+
+    @router.post('/restore')
+    def restore(request: Request, database: Annotated[Identifier, Form()], file: UploadFile):
+        target = Target(database=identifier(database))
+        user, _ = operator(request, admin=True)
+        return mutate(user, 'database_restore', target,
+                      lambda: transfer.restore(manager, target.database, file, db.data_dir))
+
+    @router.post('/export-csv')
+    def export_csv(request: Request, payload: ObjectTarget):
+        user, _ = operator(request, payload, admin=True)
+        return mutate(user, 'table_export_csv', payload, lambda: transfer.export_csv(manager, payload, db.data_dir))
+
+    @router.post('/import-csv')
+    def import_csv(request: Request, file: UploadFile,
+                   database: Annotated[Identifier, Form()], schema_name: Annotated[Identifier, Form()],
+                   oid: Annotated[int, Form(gt=0, le=4_294_967_295)], kind: Annotated[Literal['table', 'partitioned'], Form()]):
+        target = ObjectTarget(database=database, schema_name=schema_name, oid=oid, kind=kind)
+        user, _ = operator(request, target, admin=True)
+        return mutate(user, 'table_import_csv', target, lambda: transfer.import_csv(manager, target, file))
+
     @router.get('/history')
     def history(request: Request):
-        operator(request)
+        operator(request, admin=True)
         with db.read() as conn:
             entries = conn.execute("""
                 SELECT id, actor, action, entity_id AS database, details_json, created_at

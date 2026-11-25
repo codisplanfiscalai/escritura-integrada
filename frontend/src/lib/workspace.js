@@ -29,6 +29,14 @@ export async function api(path, options = {}) {
   return response.json();
 }
 export const scope = (path, id = state.companyId) => `/companies/${id}${path}`;
+export function saveDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 export const rows = data => Array.isArray(data) ? data : data?.items || data?.rows || data?.entries || [];
 export async function refreshSession() {
   state.session = await api('/session');

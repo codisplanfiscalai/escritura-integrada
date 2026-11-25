@@ -12,14 +12,14 @@ from typing import Annotated, Literal
 from urllib.parse import quote, unquote_plus, urlencode, urlsplit
 from xml.etree import ElementTree
 
-from fastapi import APIRouter, Form, Request, UploadFile
+from fastapi import APIRouter, Form, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, SecretStr
 from starlette.background import BackgroundTask
 
 from .backup_providers import s3_headers
 from .core import DomainError, audit
-from .permissions import require
+from . import tool_access
 
 ROOT = '/api/minio-manager'
 MAX_UPLOAD = 24 * 1024 * 1024
@@ -33,8 +33,12 @@ class Credentials(BaseModel):
     secret_key: SecretStr = Field(min_length=1, max_length=1_024)
 
 
-class Bucket(Credentials):
+class Bucket(BaseModel):
     bucket: str = Field(min_length=3, max_length=63)
+
+
+class BucketCompany(Bucket):
+    company_id: int | None = Field(default=None, gt=0)
 
 
 class Listing(Bucket):
@@ -49,6 +53,11 @@ class Object(Bucket):
 
 class Versions(Object):
     cursor: str | None = Field(default=None, max_length=1024)
+
+
+class ObjectCopy(Object):
+    target_bucket: str = Field(min_length=3, max_length=63)
+    target_key: str = Field(min_length=1, max_length=1024)
 
 
 class BucketAction(Bucket):
@@ -127,9 +136,10 @@ def integer_size(value):
 
 
 class MinioManager:
-    def __init__(self, endpoint, protected_bucket):
+    def __init__(self, endpoint, protected_bucket, credentials):
         self.endpoint = endpoint
         self.protected_bucket = protected_bucket
+        self.credentials = credentials
 
     @classmethod
     def from_env(cls):
@@ -142,21 +152,27 @@ class MinioManager:
                 or endpoint.username is not None or endpoint.query or endpoint.fragment
                 or endpoint.path not in ('', '/')):
             return None
-        return cls(endpoint, os.getenv('ESCRITURA_MINIO_BUCKET', ''))
+        access_key = os.getenv('ESCRITURA_MINIO_MANAGER_ACCESS_KEY')
+        secret_key = os.getenv('ESCRITURA_MINIO_MANAGER_SECRET_KEY')
+        if not access_key and not secret_key:
+            access_key, secret_key = (os.getenv('ESCRITURA_MINIO_ACCESS_KEY'),
+                                      os.getenv('ESCRITURA_MINIO_SECRET_KEY'))
+        if not access_key or not secret_key:
+            return None
+        try:
+            credentials = Credentials(access_key=access_key, secret_key=secret_key)
+        except ValueError:
+            return None
+        return cls(endpoint, os.getenv('ESCRITURA_MINIO_BUCKET', ''), credentials)
 
-    def writable(self, bucket):
-        validate_bucket(bucket)
-        if bucket == self.protected_bucket:
-            raise DomainError('O bucket operacional do Escritura está disponível para consulta e download.',
-                              409, 'minio_operational_bucket')
-
-    def connect(self, credentials, method, *, bucket='', key='', query=None, body=b'', extra=None, statuses=(200,)):
+    def connect(self, method, *, bucket='', key='', query=None, body=b'', extra=None, statuses=(200,)):
         uri = '/' + (validate_bucket(bucket) if bucket else '')
         if key:
             uri += '/' + quote(validate_key(key), safe='/-_.~')
         canonical = urlencode(sorted((query or {}).items()), quote_via=quote, safe='-_.~')
         target = uri + ('?' + canonical if canonical else '')
-        secret = {'access_key_id': credentials.access_key, 'secret_access_key': credentials.secret_key.get_secret_value()}
+        secret = {'access_key_id': self.credentials.access_key,
+                  'secret_access_key': self.credentials.secret_key.get_secret_value()}
         headers = s3_headers(method, uri, self.endpoint.netloc, 'us-east-1', secret, sha256(body).hexdigest(),
                              extra or {}, canonical_query=canonical)
         connection_type = http.client.HTTPSConnection if self.endpoint.scheme == 'https' else http.client.HTTPConnection
@@ -175,8 +191,8 @@ class MinioManager:
             raise DomainError('MinIO indisponível. Confira o serviço e a rede.', 503, 'minio_unavailable') from None
 
     @contextmanager
-    def request(self, credentials, method, **kwargs):
-        conn, reply = self.connect(credentials, method, **kwargs)
+    def request(self, method, **kwargs):
+        conn, reply = self.connect(method, **kwargs)
         try:
             yield reply
         except (OSError, http.client.HTTPException):
@@ -184,15 +200,22 @@ class MinioManager:
         finally:
             conn.close()
 
-    def xml(self, credentials, **kwargs):
-        with self.request(credentials, 'GET', **kwargs) as reply:
+    def xml(self, **kwargs):
+        with self.request('GET', **kwargs) as reply:
             data = reply.read(MAX_XML + 1)
         if len(data) > MAX_XML:
             raise DomainError('A resposta do catálogo MinIO excedeu o limite.', 502, 'minio_xml')
         return parse_xml(data)
 
-    def buckets(self, credentials):
-        root = self.xml(credentials)
+    def buckets(self):
+        try:
+            root = self.xml()
+        except DomainError as exc:
+            if exc.code != 'minio_forbidden' or not self.protected_bucket:
+                raise
+            # A service key may be authorized only on the operational bucket.
+            with self.request('HEAD', bucket=self.protected_bucket):
+                return {'buckets': [{'name': self.protected_bucket, 'created_at': None, 'operational': True}]}
         return {'buckets': [{'name': item.findtext('Name', ''), 'created_at': item.findtext('CreationDate'),
                              'operational': item.findtext('Name') == self.protected_bucket}
                             for item in root.findall('./Buckets/Bucket') if item.findtext('Name')]}
@@ -202,18 +225,30 @@ class MinioManager:
                  'delimiter': '/', 'encoding-type': 'url'}
         if target.cursor:
             query['continuation-token'] = target.cursor
-        root = self.xml(target, bucket=target.bucket, query=query)
+        root = self.xml(bucket=target.bucket, query=query)
         folders = [unquote_plus(item.findtext('Prefix', '')) for item in root.findall('CommonPrefixes')]
         objects = [{'key': unquote_plus(item.findtext('Key', '')), 'size': integer_size(item.findtext('Size')),
                     'modified_at': item.findtext('LastModified'), 'etag': item.findtext('ETag', '').strip('"')}
                    for item in root.findall('Contents')]
         return {'folders': folders, 'objects': objects, 'next_cursor': root.findtext('NextContinuationToken')}
 
+    def archive_objects(self, bucket, prefix):
+        query = {'list-type': '2', 'max-keys': str(PAGE_SIZE), 'prefix': validate_key(prefix), 'encoding-type': 'url'}
+        while True:
+            root = self.xml(bucket=bucket, query=query)
+            for item in root.findall('Contents'):
+                yield {'key': unquote_plus(item.findtext('Key', '')), 'size': integer_size(item.findtext('Size')),
+                       'etag': item.findtext('ETag', '').strip('"')}
+            cursor = root.findtext('NextContinuationToken')
+            if not cursor or cursor == query.get('continuation-token'):
+                break
+            query['continuation-token'] = cursor
+
     def version_list(self, target):
         query = {'versions': '', 'max-keys': str(PAGE_SIZE), 'encoding-type': 'url', 'prefix': validate_key(target.key)}
         if target.cursor:
             query.update({'key-marker': target.key, 'version-id-marker': target.cursor})
-        root = self.xml(target, bucket=target.bucket, query=query)
+        root = self.xml(bucket=target.bucket, query=query)
         versions = [{'version_id': item.findtext('VersionId'), 'latest': item.findtext('IsLatest') == 'true',
                      'deleted': item.tag == 'DeleteMarker', 'size': integer_size(item.findtext('Size')),
                      'modified_at': item.findtext('LastModified')}
@@ -227,13 +262,13 @@ class MinioManager:
                 'query': {'versionId': target.version_id} if target.version_id is not None else {}}
 
     def metadata(self, target):
-        with self.request(target, 'HEAD', **self.object_args(target)) as reply:
+        with self.request('HEAD', **self.object_args(target)) as reply:
             return {'type': reply.getheader('Content-Type'), 'size': integer_size(reply.getheader('Content-Length')),
                     'etag': (reply.getheader('ETag') or '').strip('"'), 'modified_at': reply.getheader('Last-Modified'),
                     'version_id': reply.getheader('x-amz-version-id')}
 
     def download(self, target):
-        conn, reply = self.connect(target, 'GET', **self.object_args(target))
+        conn, reply = self.connect('GET', **self.object_args(target))
         filename = target.key.rstrip('/').rsplit('/', 1)[-1] or 'objeto'
         headers = {'Content-Disposition': "attachment; filename*=UTF-8''" + quote(filename, safe='')}
         length = integer_size(reply.getheader('Content-Length'))
@@ -252,20 +287,33 @@ class MinioManager:
 
     def bucket_action(self, target):
         method, status = ('PUT', 200) if target.action == 'create' else ('DELETE', 204)
-        with self.request(target, method, bucket=target.bucket, statuses=(status,)):
+        with self.request(method, bucket=target.bucket, statuses=(status,)):
             return {'bucket': target.bucket}
 
     def put(self, target, data):
-        with self.request(target, 'PUT', bucket=target.bucket, key=target.key, body=data,
+        with self.request('PUT', bucket=target.bucket, key=target.key, body=data,
                           extra={'if-none-match': '*', 'content-type': 'application/octet-stream'}) as reply:
             return {'key': target.key, 'etag': (reply.getheader('ETag') or '').strip('"')}
 
+    def copy_object(self, target):
+        destination = Object(bucket=validate_bucket(target.target_bucket), key=validate_key(target.target_key))
+        with self.request('GET', **self.object_args(target)) as reply:
+            size = integer_size(reply.getheader('Content-Length'))
+            if size is not None and size > MAX_UPLOAD:
+                raise DomainError('A cópia pelo gerenciador aceita objetos de até 24 MiB.', 413, 'minio_upload_limit')
+            data = reply.read(MAX_UPLOAD + 1)
+        if len(data) > MAX_UPLOAD:
+            raise DomainError('A cópia pelo gerenciador aceita objetos de até 24 MiB.', 413, 'minio_upload_limit')
+        if size is not None and len(data) != size:
+            raise DomainError('O MinIO retornou uma cópia incompleta.', 502, 'minio_unavailable')
+        return self.put(destination, data)
+
     def delete(self, target):
-        with self.request(target, 'DELETE', statuses=(204,), **self.object_args(target)):
+        with self.request('DELETE', statuses=(204,), **self.object_args(target)):
             return {'key': target.key}
 
     def version_status(self, target):
-        root = self.xml(target, bucket=target.bucket, query={'versioning': ''})
+        root = self.xml(bucket=target.bucket, query={'versioning': ''})
         return {'status': root.findtext('Status') or 'Disabled'}
 
     def set_versioning(self, target):
@@ -273,25 +321,29 @@ class MinioManager:
                 '</VersioningConfiguration>').encode()
         extra = {'content-type': 'application/xml',
                  'content-md5': b64encode(md5(body, usedforsecurity=False).digest()).decode('ascii')}
-        with self.request(target, 'PUT', bucket=target.bucket, query={'versioning': ''}, body=body, extra=extra):
+        with self.request('PUT', bucket=target.bucket, query={'versioning': ''}, body=body, extra=extra):
             return {'status': target.status}
 
 
 def register(app, db):
+    from . import minio_manager_transfer as transfer
+
     router = APIRouter(prefix=ROOT)
     manager = MinioManager.from_env() if not app.state.demo else None
 
-    def operator(request, *, available=True):
+    def operator(request, payload=None, *, available=True, admin=False):
         user = request.state.session['user']
         with db.read() as conn:
-            require(conn, user['id'], None, admin=True)
+            access = tool_access.authorize(conn, user['id'], 'minio', admin=admin)
         if available and manager is None:
-            raise DomainError('Configure o endpoint MinIO da instalação para abrir o gerenciador.',
+            raise DomainError('Configure o endpoint e as chaves MinIO no servidor.',
                               409, 'minio_manager_unavailable')
-        return user
+        if payload is not None:
+            tool_access.require_resource(access, payload.bucket, manager.protected_bucket)
+        return user, access
 
     def mutate(user, action, target, execute, *, key=None):
-        manager.writable(target.bucket)
+        validate_bucket(target.bucket)
         details = {'operation': action, 'bucket': target.bucket}
         if key is not None:
             details['key_sha256'] = sha256(validate_key(key).encode()).hexdigest()
@@ -311,75 +363,101 @@ def register(app, db):
 
     @router.get('')
     def status(request: Request):
-        operator(request, available=False)
-        return {'available': manager is not None, 'upload_limit': MAX_UPLOAD}
+        _, access = operator(request, available=False)
+        return {'available': manager is not None, 'upload_limit': MAX_UPLOAD, 'archive_limit': transfer.MAX_ARCHIVE, 'admin': access['admin']}
 
     @router.post('/buckets')
-    def buckets(request: Request, payload: Credentials):
-        operator(request)
-        return manager.buckets(payload)
+    def buckets(request: Request):
+        _, access = operator(request)
+        allowed = access['resources']
+        with db.read() as conn:
+            bindings = tool_access.resource_bindings(conn, 'minio') if access['admin'] else {}
+        return {'buckets': [item | {'company_id': bindings.get(item['name'])}
+                            for item in manager.buckets()['buckets'] if allowed is None
+                            or item['name'] in allowed and item['name'] != manager.protected_bucket]}
+
+    @router.put('/company')
+    def bind_company(request: Request, payload: BucketCompany):
+        user, _ = operator(request, admin=True)
+        if payload.bucket == manager.protected_bucket:
+            raise DomainError('Selecione um bucket dedicado à empresa.', 422, 'minio_shared_bucket')
+        with manager.request('HEAD', bucket=payload.bucket):
+            pass
+        with db.transaction() as conn:
+            tool_access.assign_resource(conn, user, 'minio', payload.bucket, payload.company_id)
+        return {'company_id': payload.company_id}
 
     @router.post('/objects')
     def objects(request: Request, payload: Listing):
-        operator(request)
+        operator(request, payload)
         return manager.objects(payload)
 
     @router.post('/metadata')
     def metadata(request: Request, payload: Object):
-        operator(request)
+        operator(request, payload)
         return manager.metadata(payload)
 
     @router.post('/download')
     def download(request: Request, payload: Object):
-        operator(request)
+        operator(request, payload)
         return manager.download(payload)
 
     @router.post('/versions')
     def versions(request: Request, payload: Versions):
-        operator(request)
+        operator(request, payload)
         return manager.version_list(payload)
 
     @router.post('/versioning')
     def versioning(request: Request, payload: Bucket):
-        operator(request)
+        operator(request, payload)
         return manager.version_status(payload)
 
     @router.post('/versioning-action')
     def versioning_action(request: Request, payload: Versioning):
-        user = operator(request)
+        user, _ = operator(request, admin=True)
         return mutate(user, 'versioning_' + payload.status, payload, lambda: manager.set_versioning(payload))
 
     @router.post('/bucket-action')
     def change_bucket(request: Request, payload: BucketAction):
-        user = operator(request)
+        user, _ = operator(request, admin=True)
         if payload.action == 'delete' and payload.confirmation != payload.bucket:
             raise DomainError('Digite o nome do bucket para confirmar a exclusão.', 422, 'minio_confirmation')
-        return mutate(user, 'bucket_' + payload.action, payload, lambda: manager.bucket_action(payload))
+        def run():
+            result = manager.bucket_action(payload)
+            with db.transaction() as conn:
+                tool_access.forget_resource(conn, 'minio', payload.bucket)
+            return result
+
+        return mutate(user, 'bucket_' + payload.action, payload, run)
 
     @router.post('/delete-object')
     def delete_object(request: Request, payload: ObjectDeletion):
-        user = operator(request)
+        user, _ = operator(request, admin=True)
         if payload.confirmation != payload.key:
             raise DomainError('Digite a chave do objeto para confirmar a exclusão.', 422, 'minio_confirmation')
         action = 'version_delete' if payload.version_id is not None else 'object_delete'
         return mutate(user, action, payload, lambda: manager.delete(payload), key=payload.key)
 
+    @router.post('/copy-object')
+    def copy_object(request: Request, payload: ObjectCopy):
+        user, _ = operator(request, payload, admin=True)
+        target = Object(bucket=payload.target_bucket, key=payload.target_key)
+        return mutate(user, 'object_copy', target, lambda: manager.copy_object(payload), key=target.key)
+
     @router.post('/folder')
     def create_folder(request: Request, payload: Directory):
-        user = operator(request)
+        user, _ = operator(request, admin=True)
         key = validate_key(payload.prefix.rstrip('/') + '/')
         target = Object(**payload.model_dump(), key=key)
         return mutate(user, 'folder_create', target, lambda: manager.put(target, b''), key=target.key)
 
     @router.post('/upload')
     def upload(request: Request, file: UploadFile,
-               access_key: Annotated[str, Form(min_length=1, max_length=128, pattern=r'^[A-Za-z0-9_.@+=-]+$')],
-               secret_key: Annotated[str, Form(min_length=1, max_length=1024)],
                bucket: Annotated[str, Form(min_length=3, max_length=63)],
                key: Annotated[str, Form(min_length=1, max_length=1024)]):
-        user = operator(request)
-        target = Object(access_key=access_key, secret_key=secret_key, bucket=bucket, key=key)
-        manager.writable(bucket)
+        user, _ = operator(request, admin=True)
+        target = Object(bucket=bucket, key=key)
+        validate_bucket(bucket)
         if file.size is not None and file.size > MAX_UPLOAD:
             raise DomainError('O upload pelo gerenciador aceita arquivos de até 24 MiB.', 413, 'minio_upload_limit')
         data = file.file.read(MAX_UPLOAD + 1)
@@ -387,9 +465,24 @@ def register(app, db):
             raise DomainError('O upload pelo gerenciador aceita arquivos de até 24 MiB.', 413, 'minio_upload_limit')
         return mutate(user, 'object_upload', target, lambda: manager.put(target, data), key=key)
 
+    @router.get('/backup')
+    def backup(request: Request, bucket: Annotated[str, Query(min_length=3, max_length=63)],
+               prefix: Annotated[str, Query(max_length=1024)] = ''):
+        target = Bucket(bucket=bucket)
+        user, _ = operator(request, target, admin=True)
+        return mutate(user, 'bucket_export', target, lambda: transfer.capture(manager, bucket, prefix, db.data_dir))
+
+    @router.post('/restore')
+    def restore(request: Request, file: UploadFile,
+                bucket: Annotated[str, Form(min_length=3, max_length=63)],
+                prefix: Annotated[str, Form(max_length=1024)] = ''):
+        target = Bucket(bucket=bucket)
+        user, _ = operator(request, admin=True)
+        return mutate(user, 'bucket_import', target, lambda: transfer.import_archive(manager, bucket, prefix, file))
+
     @router.get('/history')
     def history(request: Request):
-        operator(request)
+        operator(request, admin=True)
         with db.read() as conn:
             entries = conn.execute("""
                 SELECT id,actor,action,entity_id AS bucket,details_json,created_at

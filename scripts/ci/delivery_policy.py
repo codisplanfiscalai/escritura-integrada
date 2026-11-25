@@ -1,6 +1,6 @@
-"""Política temporária versionada. Retomar desktop exige alterar e revisar este arquivo."""
-# Pausa autorizada: develop entrega somente GHCR; main conserva todos os gates.
-DEVELOP_DESKTOP_ENABLED = False
+"""Política versionada de distribuição completa nas branches de release."""
+# Develop publica binários, pré-release e GHCR após os gates completos.
+DEVELOP_DESKTOP_ENABLED = True
 
 
 def delivery_mode(branch):
