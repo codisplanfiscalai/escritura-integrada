@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -118,6 +119,14 @@ class FullDeliveryTests(unittest.TestCase):
     def test_develop_and_main_require_complete_delivery_by_default(self):
         self.assertEqual(delivery_mode('develop'), 'full')
         self.assertEqual(delivery_mode('main'), 'full')
+
+    def test_sync_delivery_uses_complete_action_commits(self):
+        workflow = ROOT / '.github/workflows/agent-delivery.yml'
+        actions = re.findall(r'^\s*(?:-\s+)?uses:\s*(\S+)', workflow.read_text(encoding='utf-8'), re.M)
+        self.assertTrue(actions)
+        for action in actions:
+            with self.subTest(action=action):
+                self.assertRegex(action, r'^[^@]+@[0-9a-f]{40}$')
 
 
 class DeliveryTests(unittest.TestCase):
