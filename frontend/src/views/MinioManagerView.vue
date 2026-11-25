@@ -2,9 +2,10 @@
 import { computed, onActivated, onDeactivated, onUnmounted, ref } from 'vue';
 import BaseModal from '../components/BaseModal.vue';
 import Icon from '../components/Icon.vue';
-import { api, ask, notify } from '../lib/workspace';
+import { api, ask, notify, state } from '../lib/workspace';
 
-const availability = ref(null), credentials = ref({ access_key: '', secret_key: '' });
+const availability = ref(null);
+const isAdmin = computed(() => !!availability.value?.admin);
 const buckets = ref(null), bucket = ref(''), prefix = ref(''), search = ref('');
 const folders = ref([]), objects = ref([]), nextCursor = ref(null), pageCursors = ref([null]);
 const section = ref('objetos'), settings = ref(null), history = ref([]);
@@ -13,7 +14,7 @@ const form = ref(null), busy = ref(false), error = ref('');
 let generation = 0;
 
 const active = computed(() => buckets.value?.find(item => item.name === bucket.value));
-const writable = computed(() => !!active.value && !active.value.operational);
+const writable = computed(() => isAdmin.value && !!active.value);
 const limitLabel = computed(() => ((availability.value?.upload_limit || 0) / 1024 / 1024) + ' MiB');
 const formTitle = computed(() => ({bucket:'Criar bucket', folder:'Nova pasta', upload:'Enviar arquivo'})[form.value?.kind]);
 const pagination = new Intl.NumberFormat('pt-BR');
@@ -25,7 +26,7 @@ function date(value) {
 }
 function bytes(value) { return value === null || value === undefined ? '—' : pagination.format(value) + ' B'; }
 function request(path, values = {}, responseType = undefined) {
-  return api('/minio-manager' + path, { method: 'POST', body: { ...credentials.value, ...values }, responseType });
+  return api('/minio-manager' + path, { method: 'POST', body: values, responseType });
 }
 
 async function work(callback) {
@@ -40,7 +41,6 @@ async function work(callback) {
 
 function disconnect() {
   generation += 1;
-  credentials.value = { access_key: '', secret_key: '' };
   buckets.value = null;
   bucket.value = '';
   prefix.value = '';
@@ -61,17 +61,21 @@ function disconnect() {
 }
 onDeactivated(disconnect);
 onUnmounted(disconnect);
-onActivated(() => {
-  if (!availability.value) return work(async current => {
-    const data = await api('/minio-manager');
-    if (current()) availability.value = data;
-  });
-});
-
-function openConnection() {
+function initialize() {
   return work(async current => {
-    try { await loadBuckets(current); }
-    catch (err) { if (current() && !buckets.value) credentials.value.secret_key = ''; throw err; }
+    const data = await api('/minio-manager');
+    if (!current()) return;
+    availability.value = data;
+    if (data.available) await loadBuckets(current);
+  });
+}
+onActivated(initialize);
+
+async function bindCompany(id) {
+  const name = bucket.value;
+  await work(async current => {
+    await api('/minio-manager/company', {method:'PUT', body:{bucket:name, company_id:id ? Number(id) : null}});
+    if (current()) active.value.company_id = id ? Number(id) : null;
   });
 }
 async function loadBuckets(current, desired = bucket.value) {
@@ -149,7 +153,6 @@ function submitForm() {
       if (!operation.file || operation.file.size > availability.value.upload_limit)
         throw new Error('Selecione um arquivo de até ' + limitLabel.value + '.');
       const body = new FormData();
-      for (const [name, value] of Object.entries(credentials.value)) body.set(name, value);
       body.set('bucket', bucket.value);
       body.set('key', operation.value);
       body.set('file', operation.file);
@@ -237,24 +240,17 @@ async function updateVersioning(value) {
 <template>
   <div class="view minio-manager">
     <header class="view-heading"><div><h1>Buckets MinIO</h1></div>
-      <button v-if="buckets" class="button" @click="disconnect"><Icon name="logout"/> Desconectar</button>
+      <button class="button" :disabled="busy" @click="initialize"><Icon name="refresh"/> Atualizar</button>
     </header>
     <p v-if="error && !form" class="message error" role="alert">{{ error }}</p>
     <section v-if="availability?.available === false" class="panel panel-body">
       Configure o endpoint MinIO da instalação para usar o gerenciador.
     </section>
-    <form v-else-if="availability && !buckets" class="panel panel-body minio-login" @submit.prevent="openConnection">
-      <h2>Conectar ao MinIO</h2>
-      <label>Chave de acesso<input v-model="credentials.access_key" required maxlength="128" autocomplete="off"></label>
-      <label>Chave secreta<input v-model="credentials.secret_key" type="password" required maxlength="1024" autocomplete="off"></label>
-      <button class="button primary" :disabled="busy">Conectar</button>
-    </form>
-
     <section v-else-if="buckets" class="minio-layout">
       <aside class="panel panel-body minio-catalog" aria-label="Catálogo de buckets">
         <div class="minio-toolbar minio-spread"><h2>Buckets</h2>
           <button class="icon-button" title="Atualizar buckets" aria-label="Atualizar buckets" :disabled="busy" @click="work(loadBuckets)"><Icon name="refresh"/></button>
-          <button class="icon-button" title="Criar bucket" aria-label="Criar bucket" :disabled="busy" @click="openForm('bucket')"><Icon name="plus"/></button>
+          <button class="icon-button" v-if="isAdmin" title="Criar bucket" aria-label="Criar bucket" :disabled="busy" @click="openForm('bucket')"><Icon name="plus"/></button>
         </div>
         <label v-if="buckets.length">Bucket selecionado
           <select :value="bucket" :disabled="busy" @change="event => work(current => loadObjects(event.target.value, '', [null], current))">
@@ -264,13 +260,18 @@ async function updateVersioning(value) {
         </label>
         <p v-else>Nenhum bucket disponível.</p>
         <p v-if="active">Criado em {{ date(active.created_at) }}</p>
-        <p v-if="active?.operational" class="message subtle"><Icon name="lock"/> Bucket operacional disponível para leitura.</p>
+        <label v-if="writable && !active.operational">Empresa vinculada
+          <select :value="active.company_id || ''" :disabled="busy" @change="bindCompany($event.target.value)">
+            <option value="">Sem vínculo</option>
+            <option v-for="c in state.companies" :key="c.id" :value="c.id">{{ c.name }}</option>
+          </select>
+        </label>
         <button v-if="writable" class="button danger" :disabled="busy" @click="removeBucket">Excluir bucket vazio</button>
       </aside>
 
       <div class="panel panel-body minio-content">
         <nav class="minio-toolbar minio-tabs" aria-label="Visões do MinIO">
-          <button v-for="[key,label] in [['objetos','Objetos'],['versionamento','Versionamento'],['historico','Histórico']]" :key="key"
+          <button v-for="[key,label] in [['objetos','Objetos'],['versionamento','Versionamento'],...(isAdmin ? [['historico','Histórico']] : [])]" :key="key"
             class="button" :class="{primary: section === key}" :aria-pressed="section === key"
             :disabled="busy || (key !== 'historico' && !active)" @click="openSection(key)">{{ label }}</button>
         </nav>
@@ -381,8 +382,6 @@ async function updateVersioning(value) {
 
 <style scoped>
 .minio-layout { display:grid; grid-template-columns:minmax(13rem, 17rem) minmax(0, 1fr); gap:1rem; align-items:start; }
-.minio-login { display:grid; gap:1rem; max-width:30rem; }
-.minio-login .button { justify-self:start; }
 .minio-content, .minio-catalog { min-width:0; }
 .minio-catalog, .minio-form { display:grid; gap:.75rem; }
 .minio-toolbar { display:flex; gap:.55rem; align-items:center; flex-wrap:wrap; }

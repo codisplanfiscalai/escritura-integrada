@@ -261,12 +261,17 @@ Em bucket já provisionado, omita `--create-bucket`. O resultado informa a quant
 
 ## Gerenciador PostgreSQL
 
-Abra **Ferramentas → Bases de dados** com uma conta administradora do Escritura.
-Informe um login PostgreSQL próprio. O painel conecta ao servidor já configurado
-na instalação e usa as permissões desse login. A autenticação do PostgreSQL deve
-usar SCRAM. É possível consultar o catálogo e as bases com permissão CONNECT.
-A criação de bases exige CREATEDB. Alterações de estruturas, dados e papéis
-seguem as permissões PostgreSQL correspondentes.
+Abra **Ferramentas → Bases de dados** com a sessão do Escritura. O servidor usa
+a conexão PostgreSQL operacional para as ações do catálogo. Para o editor SQL,
+configure um papel PostgreSQL dedicado em `ESCRITURA_POSTGRES_MANAGER_USER`
+e `ESCRITURA_POSTGRES_MANAGER_PASSWORD` se a conexão operacional usar
+superusuário. Conceda a esse papel as permissões SQL desejadas.
+
+Em **Sistema → Usuários e acessos**, cada ferramenta pode ficar oculta ou
+permitir consulta geral, por empresa ou por nomes de recursos selecionados.
+O vínculo de cada base ou bucket dedicado com uma empresa fica no seu
+respectivo gerenciador. As operações de alteração, administração do servidor
+e uso do editor SQL são reservadas aos administradores do Escritura.
 
 Um administrador do PostgreSQL pode preparar um login de consulta no psql.
 Ajuste o nome do banco, do schema e das tabelas conforme a instalação.
@@ -309,9 +314,10 @@ seguem disponíveis no terminal PostgreSQL.
 ## Gerenciador MinIO
 
 Abra **Ferramentas → Buckets MinIO** com uma conta administradora do Escritura.
-Informe a chave de acesso e a chave secreta do operador. O painel usa o
-endpoint definido em `ESCRITURA_MINIO_ENDPOINT` e as permissões S3 das chaves
-informadas. As chaves ficam na memória da guia até desconectar ou sair do painel.
+O painel usa o endpoint definido em `ESCRITURA_MINIO_ENDPOINT` e as chaves
+do servidor. Para uma identidade administrativa separada, preencha
+`ESCRITURA_MINIO_MANAGER_ACCESS_KEY` e `ESCRITURA_MINIO_MANAGER_SECRET_KEY`;
+quando ambas estiverem vazias, são usadas as chaves operacionais já configuradas.
 
 Use o catálogo para criar buckets, navegar por prefixos, consultar detalhes,
 enviar arquivos de até 24 MiB por operação e baixar objetos. O envio preserva a
@@ -324,6 +330,6 @@ de buckets auxiliares. A consulta por chave completa permite acessar versões
 anteriores e baixar uma versão específica. A remoção de um marcador de exclusão
 pode tornar a versão anterior novamente visível.
 
-O bucket definido em `ESCRITURA_MINIO_BUCKET` fica disponível para consulta e
-download no painel. O Escritura administra os objetos operacionais de acordo com
-os registros e referências do banco de dados.
+Administradores podem operar também o bucket `ESCRITURA_MINIO_BUCKET`, conforme as
+permissões da chave S3. As operações de exclusão solicitam confirmação. O escopo
+por empresa tem acesso aos buckets dedicados vinculados a ela.

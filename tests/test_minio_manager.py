@@ -59,9 +59,12 @@ class MinioManagerRealTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, {
             'ESCRITURA_DATABASE_BACKEND': 'sqlite', 'ESCRITURA_MINIO_ENDPOINT': ENDPOINT,
             'ESCRITURA_MINIO_BUCKET': self.protected,
+            'ESCRITURA_MINIO_ACCESS_KEY': self.credential['access_key'],
+            'ESCRITURA_MINIO_SECRET_KEY': self.credential['secret_key'],
+            'ESCRITURA_MINIO_MANAGER_ACCESS_KEY': '', 'ESCRITURA_MINIO_MANAGER_SECRET_KEY': '',
         }))
         self.minio = MinioManager.from_env()
-        self.minio.bucket_action(BucketAction(**self.credential, bucket=self.protected, action='create'))
+        self.minio.bucket_action(BucketAction( bucket=self.protected, action='create'))
         self.addCleanup(self.remove_fixture)
         self.client = self.enterContext(TestClient(create_app(self.tmp)))
         login = self.client.post('/api/setup', json={'username': 'gestor', 'password': 'Senha-Escritura-123!'})
@@ -69,28 +72,26 @@ class MinioManagerRealTests(unittest.TestCase):
         self.client.headers['x-csrf-token'] = login.json()['csrf_token']
 
     def remove_fixture(self):
-        self.minio.bucket_action(BucketAction(**self.credential, bucket=self.protected, action='delete'))
+        self.minio.bucket_action(BucketAction( bucket=self.protected, action='delete'))
 
     def post(self, path, expected=200, **params):
-        result = self.client.post(ROOT + path, json=self.credential | params)
+        result = self.client.post(ROOT + path, json=params)
         self.assertEqual(expected, result.status_code, result.text)
         return result
 
     def upload(self, key, content, expected=200, bucket=None):
-        result = self.client.post(ROOT + '/upload', data=self.credential | {'bucket': bucket or self.bucket, 'key': key},
+        result = self.client.post(ROOT + '/upload', data={'bucket': bucket or self.bucket, 'key': key},
                                   files={'file': ('fixture.txt', content, 'text/plain')})
         self.assertEqual(expected, result.status_code, result.text)
         return result.json()
 
-    def test_bucket_object_and_version_workflow_with_operational_guard(self):
+    def test_bucket_object_and_version_workflow_with_managed_credentials(self):
         self.assertTrue(self.client.get(ROOT).json()['available'])
-        self.post('/buckets', 403, secret_key='credencial-incorreta')
         names = self.post('/buckets').json()['buckets']
         self.assertTrue(next(item for item in names if item['name'] == self.protected)['operational'])
         self.post('/bucket-action', bucket=self.bucket, action='create')
-        self.post('/bucket-action', 409, bucket=self.protected, action='delete', confirmation=self.protected)
-        self.post('/versioning-action', 409, bucket=self.protected, status='Enabled')
-        self.upload('arquivo', b'protegido', 409, bucket=self.protected)
+        self.upload('arquivo', b'operacional', bucket=self.protected)
+        self.post('/delete-object', bucket=self.protected, key='arquivo', confirmation='arquivo')
         self.post('/folder', 422, bucket=self.bucket, prefix='../' + self.protected)
         self.post('/folder', 422, bucket=self.bucket, prefix='a' * 1024)
 
@@ -147,6 +148,35 @@ class MinioManagerRealTests(unittest.TestCase):
         self.assertTrue(any(item['details']['operation'] == 'object_upload' for item in history))
         self.assertNotIn(self.credential['secret_key'], str(history))
         self.assertNotIn(key, str(history))
+
+
+    def test_delegation_checks_the_bucket_on_list_and_direct_access(self):
+        from app.core import cnpj_digits
+
+        first = '110022330001'
+        company = self.client.post('/api/companies', json={
+            'name':'Empresa autorizada', 'code':'21', 'tax_id':first+cnpj_digits(first), 'regime':'outros',
+        })
+        self.assertEqual(201,company.status_code,company.text)
+        cid = company.json()['id']
+        self.post('/bucket-action', bucket=self.bucket, action='create')
+        mapping = self.client.put(ROOT + '/company', json={'bucket':self.bucket, 'company_id':cid})
+        self.assertEqual(200,mapping.status_code,mapping.text)
+        self.assertEqual(201,self.client.post('/api/users',json={
+            'username':'consulta','password':'Senha-consulta-123!','role':'viewer','company_ids':[cid],
+            'tools_access':{'minio':{'scope':'companies'}},
+        }).status_code)
+        with TestClient(self.client.app) as delegated:
+            login = delegated.post('/api/login',json={'username':'consulta','password':'Senha-consulta-123!'})
+            self.assertEqual(200,login.status_code,login.text)
+            delegated.headers['x-csrf-token'] = login.json()['csrf_token']
+            self.assertEqual([self.bucket],[item['name'] for item in delegated.post(ROOT + '/buckets').json()['buckets']])
+            self.assertEqual(200,delegated.post(ROOT + '/objects',json={'bucket':self.bucket}).status_code)
+            self.assertEqual(403,delegated.post(ROOT + '/objects',json={'bucket':self.protected}).status_code)
+            self.assertEqual(403,delegated.post(ROOT + '/bucket-action',json={
+                'bucket':self.bucket,'action':'delete','confirmation':self.bucket,
+            }).status_code)
+        self.post('/bucket-action', bucket=self.bucket, action='delete', confirmation=self.bucket)
 
 
 if __name__ == '__main__':

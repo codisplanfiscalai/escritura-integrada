@@ -65,6 +65,12 @@ print('API e fila de backups acessíveis como 10001:10001')
                 if run(['docker','wait',container],capture=True).stdout.strip() != '0':
                     run(['docker','logs',container])
                     raise RuntimeError('A API não iniciou sobre o bind preparado automaticamente.')
+                ready = run([*compose,'ps','-q','app-data-init'],capture=True).stdout.strip()
+                state = run(['docker','inspect','--format','{{.State.Status}}/{{.State.Health.Status}}',ready],capture=True)
+                assert state.stdout.strip() == 'running/healthy'
+                status = run(['docker','exec',ready,'cat','/proc/1/status'],capture=True).stdout.splitlines()
+                assert next(line for line in status if line.startswith('Uid:')).split()[1:] == ['10001'] * 4
+                assert int(next(line for line in status if line.startswith('CapEff:')).split()[1], 16) == 0
             run([*helper,"from pathlib import Path; import stat; p=Path('/fixture/postgres-do-not-touch'); assert p.read_bytes()==b'preserved'; assert p.stat().st_uid==0; assert stat.S_IMODE(p.stat().st_mode)==0o640"])
         finally:
             try:
