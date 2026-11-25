@@ -92,7 +92,7 @@ class InfrastructureTests(unittest.TestCase):
     def test_runtime_lock_pins_all_runtime_packages_and_windows_marker(self):
         text = (ROOT / "docker/runtime.lock").read_text()
         blocks = [b for b in text.split("\n\n") if re.search(r"(?m)^[a-z][\w.-]*==", b)]
-        self.assertEqual(len(blocks), 47)
+        self.assertEqual(len(blocks), 60)
         for name in ('jsonschema', 'attrs', 'jsonschema-specifications', 'referencing', 'rpds-py'):
             self.assertRegex(text, rf'(?m)^{name}==')
         self.assertIn('websockets==16.0', text)
@@ -397,7 +397,7 @@ class InfrastructureTests(unittest.TestCase):
             for entry in result["packages"]:
                 with zipfile.ZipFile(output / entry["file"]) as archive:
                     self.assertEqual({Path(n).name for n in archive.namelist()},
-                                     {"compose.yaml", ".env", ".env.example", "images.json", "LEIA-ME.txt", "DEPLOY.md", "STORAGE.md", "COFRE_A1.md", "deploy_storage.py", "THIRD-PARTY.md"})
+                                     {"compose.yaml", "compose.ferramentas.yaml", ".env", ".env.example", "images.json", "LEIA-ME.txt", "DEPLOY.md", "STORAGE.md", "COFRE_A1.md", "deploy_storage.py", "THIRD-PARTY.md"})
                     for name in archive.namelist():
                         self.assertNotIn(poison, archive.read(name))
                     compose_name = next(name for name in archive.namelist() if Path(name).name == "compose.yaml")
@@ -413,7 +413,7 @@ class InfrastructureTests(unittest.TestCase):
                     # Assert the shipped bytes, not just equality to a possibly stale template.
                     for service_name, service in bundled_compose["services"].items():
                         self.assertEqual(service["pull_policy"], "always" if service_name == "app" or service_name.endswith('-data-init') else "missing")
-                    self.assertEqual(['compose.yaml'], sorted(Path(n).name for n in archive.namelist() if Path(n).suffix in {'.yaml','.yml'}))
+                    self.assertEqual(['compose.ferramentas.yaml', 'compose.yaml'], sorted(Path(n).name for n in archive.namelist() if Path(n).suffix in {'.yaml','.yml'}))
                     env_text = archive.read(next(n for n in archive.namelist() if Path(n).name == '.env')).decode()
                     env_values = dict(line.split('=',1) for line in env_text.splitlines() if line and not line.startswith('#'))
                     expected_app = data['images']['app']['reference'] if entry['environment']=='production' else data['images']['app']['repository']+':develop'
@@ -435,7 +435,7 @@ class InfrastructureTests(unittest.TestCase):
                     self.assertEqual(bundled_compose["services"]["app"]["environment"]["ESCRITURA_MIGRATION_SOURCE"],
                                      "${ESCRITURA_MIGRATION_SOURCE:-}")
                     self.assertIn("ESCRITURA_IMAGE", readme)
-                    self.assertNotIn("-f compose.", readme)
+                    self.assertNotIn("-f compose.", readme.partition("### Interfaces de administração de código aberto")[0])
                     self.assertIn("--acknowledge-stopped-sqlite", readme)
                     self.assertIsInstance(bundled_compose["services"]["app"]["ports"][0], str)
                 self.assertTrue((output / (entry["file"] + ".sha256")).is_file())

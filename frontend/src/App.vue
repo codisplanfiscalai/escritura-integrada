@@ -97,9 +97,30 @@ const current=computed(()=>permittedMenus.value.find(x=>x.id===state.tab)||menus
 watch(permittedMenus,items=>{const ids=new Set(items.map(m=>m.id));openTabs.value=openTabs.value.filter(id=>ids.has(id));if(!ids.has(state.tab))state.tab='dashboard';});const filteredMenu=computed(()=>permittedMenus.value.filter(x=>normalized(x.label).includes(normalized(search.value))));const filteredCompanies=computed(()=>state.companies.filter(x=>normalized(`${x.code} ${x.name} ${x.tax_id}`).includes(normalized(search.value))));
 const login=ref({username:'',password:''}),loginError=ref(''),loginBusy=ref(false);
 watch(()=>state.tab,id=>{if(!openTabs.value.includes(id))openTabs.value.push(id);mobileMenu.value=false;});watch(()=>state.confirm,()=>{confirmInput.value='';});
-async function initialize(){try{await refreshSession();if(!state.companyId&&state.session?.authenticated)state.tab='companies';}catch(e){loginError.value=e.message;state.loading=false;}}
+async function initialize(){try{
+  await refreshSession();
+  if(!state.session?.authenticated)return;
+  let saved;
+  try {
+    saved=JSON.parse(window.sessionStorage.getItem('escritura.console-return') || 'null');
+    window.sessionStorage.removeItem('escritura.console-return');
+  } catch {}
+  if(saved?.user===state.session.user.id && Array.isArray(saved.tabs)) {
+    const permitted=new Set(permittedMenus.value.map(m=>m.id));
+    openTabs.value=saved.tabs.filter(id=>permitted.has(id));
+    if(permitted.has(saved.active)) { state.tab=saved.active;return; }
+  }
+  if(!state.companyId)state.tab='companies';
+}catch(e){loginError.value=e.message;state.loading=false;}}
 onMounted(initialize);
-async function navigate(id){if(state.confirm||state.contextBusy)return;if(state.editor){notify('Feche a janela em edição para navegar para outra guia.','warning');return;}const target=permittedMenus.value.find(m=>m.id===id);if(!target)return;const request=++navigationId;try{if(target.module&&!['system','registrations','tools'].includes(target.module)&&target.module!==state.module&&state.companyId){const activated=await activate(state.companyId,undefined,target.module);if(activated===false)return;}if(request!==navigationId)return;state.tab=id;searchOpen.value=false;}catch(e){notify(e.message,'error');}}
+async function navigate(id){if(state.confirm||state.contextBusy)return;if(state.editor){notify('Feche a janela em edição para navegar para outra guia.','warning');return;}const target=permittedMenus.value.find(m=>m.id===id);if(!target)return;
+ const consolePath=state.session?.vendor_tools?.[target.tool];
+ if(consolePath){
+   try { window.sessionStorage.setItem('escritura.console-return',JSON.stringify({user:state.session.user.id,tabs:openTabs.value,active:state.tab})); } catch {}
+   window.location.assign(consolePath);
+   return;
+ }
+ const request=++navigationId;try{if(target.module&&!['system','registrations','tools'].includes(target.module)&&target.module!==state.module&&state.companyId){const activated=await activate(state.companyId,undefined,target.module);if(activated===false)return;}if(request!==navigationId)return;state.tab=id;searchOpen.value=false;}catch(e){notify(e.message,'error');}}
 state.navigate=navigate;
 async function closeTab(id){if(state.editor||state.confirm||state.contextBusy)return;const remaining=removeWorkspaceTab(openTabs.value,id);if(remaining===openTabs.value)return;const ix=openTabs.value.indexOf(id);if(state.tab===id){await navigate(remaining[Math.max(0,ix-1)]);if(state.tab===id)return;}openTabs.value=removeWorkspaceTab(openTabs.value,id);}
 async function closeOtherTabs(){

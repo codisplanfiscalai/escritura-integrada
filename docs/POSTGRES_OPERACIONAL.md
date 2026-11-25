@@ -377,3 +377,21 @@ por empresa tem acesso aos buckets dedicados vinculados a ela.
 O menu segue a configuração real de banco e armazenamento. No MinIO, métricas do servidor e operações sobre identidades exigem que a credencial tenha as permissões correspondentes. Para separar a administração do acesso de arquivos, configure `ESCRITURA_MINIO_MANAGER_ACCESS_KEY` e `ESCRITURA_MINIO_MANAGER_SECRET_KEY`. No armazenamento local, os originais seguem a integridade da aplicação e a pasta administrativa aceita arquivos e subpastas independentes.
 
 A imagem Docker já inclui o MinIO Client. Em uma instalação com MinIO fora do Docker, `ESCRITURA_MINIO_ADMIN_CLIENT` pode apontar para o caminho absoluto do executável oficial.
+
+### Interfaces de administração de código aberto
+
+O administrador abre as interfaces pelo menu **Ferramentas**. São páginas próprias no domínio do Escritura, na mesma aba, com um botão de retorno. A sessão de administrador é verificada para cada requisição às ferramentas.
+
+- **PostgreSQL** abre o pgAdmin 4 oficial. A sessão do Escritura identifica o usuário no pgAdmin. Ao conectar à base PostgreSQL cadastrada, o pgAdmin pede a senha desse banco.
+- **MinIO** abre o OpenS3 Console, com gestão de buckets, objetos, identidades e políticas. O Escritura usa as credenciais MinIO configuradas no servidor para iniciar a sessão. Se o MinIO recusar a autenticação automática, o console abre sua tela de acesso.
+- **SQLite** abre o sqlite-web no aplicativo, inclusive no desktop. A ferramenta consulta a base operacional e permite baixar uma cópia. A base ativa é aberta em modo somente leitura.
+
+No pacote Docker, inclua `compose.ferramentas.yaml` na mesma stack para ativar pgAdmin e OpenS3. Mantenha o nome atual do projeto e o mesmo arquivo de ambiente.
+
+```sh
+docker compose -f compose.yaml -f compose.ferramentas.yaml up -d
+```
+
+Se o MinIO pertence à própria stack, acrescente `--profile minio --profile opens3` antes de `up`. Para um MinIO externo já configurado no Escritura, ative apenas `--profile opens3`. Os consoles usam portas internas no loopback da aplicação. O proxy HTTPS externo deve continuar encaminhando as requisições ao Escritura, inclusive upgrades WebSocket.
+
+Projetos usados: [pgAdmin 4](https://www.pgadmin.org/), [OpenS3 Console](https://github.com/opens3/console) e [sqlite-web](https://github.com/coleifer/sqlite-web).
