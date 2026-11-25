@@ -5,7 +5,7 @@ import json
 
 from fastapi import Body, Request
 
-from .core import DomainError, audit
+from .core import DomainError, audit, pack
 from .permissions import require
 
 # The PostgreSQL migration uses the same relations with native FK types.
@@ -39,6 +39,34 @@ def _office_ids(values):
     return ids
 
 
+DEFAULT_KEY = 'accounting_responsibility_defaults'
+
+
+def defaults(conn):
+    row = conn.execute('SELECT value FROM meta WHERE key=?', (DEFAULT_KEY,)).fetchone()
+    return json.loads(row['value']) if row else {'office_company_id': None, 'accountant_id': None}
+
+
+def save_defaults(conn, value, actor):
+    if not isinstance(value, dict) or set(value) != {'office_company_id', 'accountant_id'}:
+        raise DomainError('Informe o escritório e o contador padrão.', 422)
+    office_id = _identifier(value['office_company_id'], 'o escritório')
+    accountant_id = _identifier(value['accountant_id'], 'o contador')
+    if office_id is not None and not conn.execute('SELECT 1 FROM accounting_offices WHERE company_id=?', (office_id,)).fetchone():
+        raise DomainError('Selecione um escritório cadastrado.', 422, 'accounting_office_missing')
+    if accountant_id is not None and not conn.execute(
+        "SELECT 1 FROM shared_registrations WHERE id=? AND kind='accountant' AND active=1", (accountant_id,),
+    ).fetchone():
+        raise DomainError('Selecione um contador ativo.', 422, 'accounting_professional_missing')
+    before = defaults(conn)
+    after = {'office_company_id': office_id, 'accountant_id': accountant_id}
+    if before != after:
+        conn.execute('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+                     (DEFAULT_KEY, pack(after)))
+        audit(conn, None, actor, 'update', 'accounting_responsibility', 'defaults', {'before': before, 'after': after})
+    return after
+
+
 def office_directory(conn):
     return [dict(row) for row in conn.execute("""
         SELECT c.id AS company_id, c.code, c.name, c.tax_id
@@ -59,6 +87,9 @@ def save_directory(conn, payload, actor):
         conn.execute('INSERT INTO accounting_offices(company_id) VALUES(?)', (company_id,))
         audit(conn, company_id, actor, 'include', 'accounting_office', company_id)
     for company_id in sorted(current - selected):
+        if company_id == defaults(conn)['office_company_id']:
+            raise DomainError('Altere o escritório padrão antes de removê-lo do cadastro.', 409,
+                              'accounting_office_in_use')
         if conn.execute('SELECT 1 FROM company_accounting_responsibility WHERE office_company_id=? LIMIT 1',
                         (company_id,)).fetchone():
             raise DomainError('O escritório ainda é responsável por uma empresa. Reatribua o vínculo antes de removê-lo.',
@@ -69,13 +100,23 @@ def save_directory(conn, payload, actor):
 
 
 def assignments(conn):
-    return {row['company_id']: dict(row) for row in conn.execute("""
-        SELECT a.company_id, a.office_company_id, a.accountant_id,
-               c.name AS office_name, r.name AS accountant_name
-        FROM company_accounting_responsibility a
-        LEFT JOIN companies c ON c.id=a.office_company_id
-        LEFT JOIN shared_registrations r ON r.id=a.accountant_id
-    """)}
+    default = defaults(conn)
+    result = {}
+    rows = conn.execute("""
+        SELECT c.id AS company_id, a.office_company_id, a.accountant_id,
+               office.name AS office_name, r.name AS accountant_name
+        FROM companies c
+        LEFT JOIN company_accounting_responsibility a ON a.company_id=c.id
+        LEFT JOIN companies office ON office.id=COALESCE(a.office_company_id,?)
+        LEFT JOIN shared_registrations r ON r.id=COALESCE(a.accountant_id,?)
+        WHERE a.company_id IS NOT NULL OR office.id IS NOT NULL OR r.id IS NOT NULL
+    """, (default['office_company_id'], default['accountant_id']))
+    for row in rows:
+        result[row['company_id']] = dict(row) | {
+            'office_default': row['office_company_id'] is None and row['office_name'] is not None,
+            'accountant_default': row['accountant_id'] is None and row['accountant_name'] is not None,
+        }
+    return result
 
 
 def save_assignment(conn, company_id, value, actor):
@@ -108,12 +149,15 @@ def save_assignment(conn, company_id, value, actor):
 def responsibility_snapshot(conn, company_id):
     row = conn.execute("""SELECT office_company_id,accountant_id FROM company_accounting_responsibility
         WHERE company_id=?""", (company_id,)).fetchone()
-    if not row:
+    default = defaults(conn)
+    office_id = (row['office_company_id'] if row else None) or default['office_company_id']
+    accountant_id = (row['accountant_id'] if row else None) or default['accountant_id']
+    if not office_id and not accountant_id:
         return None
     office = conn.execute("""SELECT id, name, tax_id, address, number, district, postal_code, ibge, email, phone
-        FROM companies WHERE id=?""", (row['office_company_id'],)).fetchone() if row['office_company_id'] else None
+        FROM companies WHERE id=?""", (office_id,)).fetchone() if office_id else None
     professional = conn.execute("""SELECT id,name,tax_id,active,data_json FROM shared_registrations
-        WHERE kind='accountant' AND id=?""", (row['accountant_id'],)).fetchone() if row['accountant_id'] else None
+        WHERE kind='accountant' AND id=?""", (accountant_id,)).fetchone() if accountant_id else None
     accountant = None
     if professional:
         info = json.loads(professional['data_json'])
@@ -128,7 +172,7 @@ def register(app, db):
         return request.state.session['user']
 
     def options(conn):
-        return {'offices': office_directory(conn), 'accountants': [
+        return {'offices': office_directory(conn), 'defaults': defaults(conn), 'accountants': [
             {'id': row['id'], 'name': row['name'], 'active': bool(row['active']),
              'crc': json.loads(row['data_json']).get('crc', '')}
             for row in conn.execute("""SELECT id,name,active,data_json FROM shared_registrations
@@ -147,6 +191,13 @@ def register(app, db):
         with db.transaction() as conn:
             require(conn, actor['id'], None, admin=True)
             return {'offices': save_directory(conn, payload, actor['username'])}
+
+    @app.put('/api/accounting-offices/defaults')
+    def update_defaults(request: Request, payload: dict = Body(...)):
+        actor = user(request)
+        with db.transaction() as conn:
+            require(conn, actor['id'], None, admin=True)
+            return {'defaults': save_defaults(conn, payload, actor['username'])}
 
     @app.get('/api/accounting-offices/options')
     def create_options(request: Request):

@@ -2,9 +2,11 @@
 import { computed, onMounted, ref } from 'vue';
 import Icon from '../components/Icon.vue';
 import { normalized, taxId } from '../lib/format';
-import { api, notify, state } from '../lib/workspace';
+import { api, loadCompanies, notify, state } from '../lib/workspace';
 
 const selected = ref([]), baseline = ref([]), query = ref('');
+const defaults = ref({ office_company_id:null, accountant_id:null });
+const offices = ref([]), accountants = ref([]);
 const busy = ref(false), ready = ref(false), error = ref('');
 const companies = computed(() => state.companies.filter(company =>
   normalized(`${company.code} ${company.name} ${company.tax_id}`).includes(normalized(query.value))));
@@ -12,6 +14,7 @@ const dirty = computed(() => selected.value.length !== baseline.value.length
   || baseline.value.some(id => !selected.value.includes(id)));
 
 function apply(data) {
+  offices.value = data.offices;
   baseline.value = data.offices.map(office => office.company_id);
   selected.value = [...baseline.value];
   ready.value = true;
@@ -19,7 +22,12 @@ function apply(data) {
 async function load() {
   busy.value = true;
   error.value = '';
-  try { apply(await api('/accounting-offices')); }
+  try {
+    const data = await api('/accounting-offices/options');
+    apply(data);
+    defaults.value = data.defaults;
+    accountants.value = data.accountants.filter(item => item.active);
+  }
   catch (err) { error.value = err.message; }
   finally { busy.value = false; }
 }
@@ -35,6 +43,17 @@ async function save() {
   } catch (err) { error.value = err.message; }
   finally { busy.value = false; }
 }
+async function saveDefaults() {
+  busy.value = true;
+  error.value = '';
+  try {
+    const data = await api('/accounting-offices/defaults', { method:'PUT', body:defaults.value });
+    defaults.value = data.defaults;
+    await loadCompanies();
+    notify('Responsáveis padrão atualizados.');
+  } catch (err) { error.value = err.message; }
+  finally { busy.value = false; }
+}
 onMounted(load);
 </script>
 
@@ -47,6 +66,20 @@ onMounted(load);
       </button>
     </header>
     <p v-if="error" class="message error" role="alert">{{ error }}</p>
+    <form v-if="ready" class="panel panel-body" @submit.prevent="saveDefaults">
+      <h2>Responsáveis padrão</h2>
+      <div class="form-grid">
+        <label>Escritório padrão<select v-model="defaults.office_company_id" :disabled="busy">
+          <option :value="null">Selecione</option>
+          <option v-for="office in offices" :key="office.company_id" :value="office.company_id">{{office.name}}</option>
+        </select></label>
+        <label>Contador padrão<select v-model="defaults.accountant_id" :disabled="busy">
+          <option :value="null">Selecione</option>
+          <option v-for="item in accountants" :key="item.id" :value="item.id">{{item.name}} · {{item.crc}}</option>
+        </select></label>
+      </div>
+      <button class="button primary" :disabled="busy">Salvar padrão</button>
+    </form>
     <section class="panel">
       <div class="table-toolbar">
         <label class="search-field"><Icon name="search"/><input v-model="query" type="search"

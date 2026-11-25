@@ -104,6 +104,10 @@ class SharedRegistrationsMixin:
             active = boolean(payload.get('active'),True)
             if old and old['active'] != active:
                 effect(conn,cid,routine(kind),'delete' if not active else 'edit')
+            if old and old['active'] and not active and kind == 'accountant':
+                from .accounting_responsibility import defaults
+                if defaults(conn)['accountant_id'] == rid:
+                    raise DomainError('Altere o contador padrão antes de desativá-lo.', 409, 'accountant_default_in_use')
             raw = payload.get('data',{})
             if not isinstance(raw,dict):
                 raise DomainError('Dados cadastrais inválidos.')
@@ -181,6 +185,10 @@ class SharedRegistrationsMixin:
             check_version(row,payload)
             self._registration_admin(conn)
             effect(conn,cid,routine(kind),'delete')
+            if kind == 'accountant':
+                from .accounting_responsibility import defaults
+                if defaults(conn)['accountant_id'] == rid:
+                    raise DomainError('Altere o contador padrão antes de desativá-lo.', 409, 'accountant_default_in_use')
             conn.execute('UPDATE shared_registrations SET active=0,version=version+1,updated_at=? WHERE id=?',(now(),rid))
             for company_id in {cid} | {link['company_id'] for link in conn.execute('SELECT company_id FROM shared_registration_links WHERE registration_id=?',(rid,))}:
                 audit(conn,company_id,actor,'deactivate','shared_registration',rid,{'preserved_local_links':True})

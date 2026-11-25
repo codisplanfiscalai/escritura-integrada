@@ -92,6 +92,34 @@ class AccountingOfficeTests(unittest.TestCase):
                          ['accounting_responsibility']['office_company_id'])
 
 
+    def test_global_defaults_apply_to_new_and_existing_companies_with_overrides(self):
+        office = self.company('Padrão', '21')
+        alternate = self.company('Alternativo', '22')
+        customer = self.company('Existente', '23')
+        self.directory([office['id'], alternate['id']], [])
+        path = f"/api/companies/{customer['id']}"
+        self.assert_response(self.client.post('/api/context', json={'company_id': customer['id'], 'period': '2026-11'}), 200)
+        professional = self.assert_response(self.client.post(path + '/registrations/accountant', json={
+            'name': 'Conta Padrão', 'tax_id': '52998224725',
+            'data': {'crc': 'SP123456O0', 'crc_state': 'SP', 'category': 'accountant', 'ibge': '3550308'},
+        }), 201)
+        self.assert_response(self.client.put('/api/accounting-offices/defaults', json={
+            'office_company_id': office['id'], 'accountant_id': professional['id'],
+        }), 200)
+        new = self.company('Novo', '24', accounting_responsibility={'office_company_id': alternate['id']})
+        listing = {item['id']: item['accounting_responsibility'] for item in self.client.get('/api/companies').json()}
+        self.assertTrue(listing[customer['id']]['office_default'])
+        self.assertEqual('Padrão', listing[customer['id']]['office_name'])
+        self.assertTrue(listing[new['id']]['accountant_default'])
+        self.assertFalse(listing[new['id']]['office_default'])
+        self.assertEqual('Alternativo', listing[new['id']]['office_name'])
+        exported = self.assert_response(self.client.post(path + '/sped-generator/bookkeeping-block-c',
+                                                        json={'period': '2026-11'} | OPTIONS), 200)
+        raw = base64.b64decode(exported['content_base64']).decode('latin-1')
+        self.assertIn(f"|0100|Conta Padrão|52998224725|SP123456O0|{office['tax_id']}|", raw)
+        self.assertEqual('accounting_office_in_use', self.directory([alternate['id']], [office['id'], alternate['id']], 409)['code'])
+
+
 @unittest.skipUnless(DSN, 'Requer servidor descartável PostgreSQL 17')
 class PostgresAccountingOfficeTests(_PostgresFixture, AccountingOfficeTests):
     pass

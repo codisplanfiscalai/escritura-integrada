@@ -48,8 +48,8 @@ onUnmounted(()=>{if(show.value)state.editor=null;});
 <div class="summary-strip"><div><Icon name="building"/><strong>{{state.companies.length}}</strong><span>empresas cadastradas</span></div><div v-if="company"><span class="dot green"></span><span>Empresa ativa:</span><strong>{{company.code}} · {{company.trade_name||company.name}}</strong></div><div v-else><span class="dot amber"></span><span>Selecione uma empresa para iniciar os lançamentos.</span></div></div>
 <section class="panel"><div class="table-toolbar"><div class="search-field"><Icon name="search"/><input v-model="query" placeholder="Pesquisar por código, nome ou CNPJ" aria-label="Pesquisar empresas"/></div><select v-model="regimeFilter" aria-label="Filtrar regime tributário"><option value="">Todos os regimes</option><option v-for="(label,key) in regimes" :key="key" :value="key">{{label}}</option></select><span class="count">{{filtered.length}} empresas</span></div>
 <div v-if="filtered.length" class="table-scroll"><table><thead><tr><th>Código</th><th>Empresa</th><th>CNPJ</th><th>Regime tributário</th><th>UF</th><th>Responsabilidade contábil</th><th class="right">Ações</th></tr></thead><tbody><tr v-for="c in filtered" :key="c.id" :class="{'active-row':c.id===state.companyId}"><td class="mono">{{c.code}}</td><td><div class="company-cell"><span class="avatar"><Icon name="building"/></span><div><strong>{{c.trade_name||c.name}}</strong><small>{{c.name}}</small></div><span v-if="c.id===state.companyId" class="badge success">Ativa</span></div></td><td class="mono nowrap">{{taxId(c.tax_id)}}</td><td>{{regimes[c.regime]||c.regime||'A definir'}}</td><td>{{c.state||'—'}}</td><td>
-<span v-if="c.accounting_responsibility?.office_name">{{c.accounting_responsibility.office_name}}</span>
-<small v-if="c.accounting_responsibility?.accountant_name" class="accounting-owner">{{c.accounting_responsibility.accountant_name}}</small>
+<span v-if="c.accounting_responsibility?.office_name">{{c.accounting_responsibility.office_name}}{{c.accounting_responsibility.office_default?' (padrão)':''}}</span>
+<small v-if="c.accounting_responsibility?.accountant_name" class="accounting-owner">{{c.accounting_responsibility.accountant_name}}{{c.accounting_responsibility.accountant_default?' (padrão)':''}}</small>
 <span v-if="!c.accounting_responsibility">—</span></td><td><div class="actions"><button class="icon-button" v-allow="c.can_edit!==false" @click="open(c)" :aria-label="`Editar empresa ${c.name}`" title="Editar cadastro"><Icon name="edit"/></button><button class="button small" :class="c.id===state.companyId?'muted-button':'outline'" :disabled="c.id===state.companyId||state.contextBusy" @click="select(c)" :aria-label="`Ativar empresa ${c.name}`"><Icon :name="c.id===state.companyId?'check':'arrow'" :size="15"/>{{c.id===state.companyId?'Em uso':'Ativar'}}</button></div></td></tr></tbody></table></div>
 <EmptyState v-else title="Nenhuma empresa encontrada" text="Cadastre a primeira empresa ou ajuste sua pesquisa." icon="building"/>
 <footer class="table-footer"><span>Ativar uma empresa define o contexto dos lançamentos e relatórios.</span><span>{{filtered.length}} de {{state.companies.length}}</span></footer></section>
@@ -68,12 +68,12 @@ onUnmounted(()=>{if(show.value)state.editor=null;});
 <div v-else-if="responsibilityOptions" class="form-grid">
 <label>Escritório contábil responsável
 <select v-model="form.accounting_responsibility.office_company_id">
-<option :value="null">Sem escritório vinculado</option>
+<option :value="null">Usar escritório padrão</option>
 <option v-for="office in responsibilityOptions.offices" :key="office.company_id" :value="office.company_id">{{office.name}} · {{taxId(office.tax_id)}}</option>
 </select></label>
 <label>Contador responsável
 <select v-model="form.accounting_responsibility.accountant_id">
-<option :value="null">Sem contador vinculado</option>
+<option :value="null">Usar contador padrão</option>
 <option v-for="accountant in responsibilityOptions.accountants.filter(item=>item.active||item.id===form.accounting_responsibility.accountant_id)"
 :key="accountant.id" :value="accountant.id" :disabled="!accountant.active">{{accountant.name}} · {{accountant.crc}}{{accountant.active?'':' (inativo)'}}</option>
 </select></label>
