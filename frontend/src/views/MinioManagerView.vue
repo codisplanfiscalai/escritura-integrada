@@ -13,12 +13,15 @@ const details = ref(null), versions = ref(null), keyLookup = ref('');
 const form = ref(null), busy = ref(false), error = ref('');
 const archiveForm = ref(null);
 const copyForm = ref(null);
+const selection = ref([]), uploads = ref(null);
 let generation = 0;
 
 const active = computed(() => buckets.value?.find(item => item.name === bucket.value));
 const writable = computed(() => isAdmin.value && !!active.value);
-const limitLabel = computed(() => ((availability.value?.upload_limit || 0) / 1024 / 1024) + ' MiB');
-const formTitle = computed(() => ({bucket:'Criar bucket', folder:'Nova pasta', upload:'Enviar arquivo'})[form.value?.kind]);
+const limitLabel = computed(() => (availability.value?.stream_upload_limit || 0) / 1024 / 1024 + ' MiB');
+const selectable = computed(() => objects.value.filter(item => !item.key.endsWith('/')).map(item => item.key));
+const allSelected = computed(() => selectable.value.length > 0 && selection.value.length === selectable.value.length);
+const formTitle = computed(() => ({bucket:'Criar bucket', folder:'Nova pasta', upload:'Enviar arquivos'})[form.value?.kind]);
 const pagination = new Intl.NumberFormat('pt-BR');
 const dates = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 
@@ -57,6 +60,8 @@ function disconnect() {
   form.value = null;
   archiveForm.value = null;
   copyForm.value = null;
+  selection.value = [];
+  uploads.value = null;
   details.value = null;
   versions.value = null;
   keyLookup.value = '';
@@ -98,6 +103,7 @@ async function loadObjects(name, path, cursors, current) {
   search.value = path;
   folders.value = data.folders;
   objects.value = data.objects;
+  selection.value = [];
   nextCursor.value = data.next_cursor;
   pageCursors.value = cursors;
   details.value = null;
@@ -131,12 +137,42 @@ function openSection(next) {
 }
 function openForm(kind) {
   error.value = '';
-  form.value = { kind, value: kind === 'bucket' ? '' : prefix.value, file: null };
+  form.value = { kind, value: kind === 'bucket' ? '' : prefix.value, files: [] };
 }
-function chooseFile(event) {
-  const file = event.target.files[0] || null;
-  form.value.file = file;
-  if (file) form.value.value = prefix.value + file.name;
+function chooseFiles(event) {
+  const files = Array.from(event.target.files);
+  form.value.files = files;
+  form.value.value = prefix.value + (files.length === 1 ? files[0].name : '');
+}
+async function submitUploads(operation, current) {
+  const files = operation.files;
+  if (!files.length || files.length > 100 || files.some(file => file.size > availability.value.stream_upload_limit))
+    throw new Error('Selecione de 1 a 100 arquivos de até ' + limitLabel.value + ' cada.');
+  const folder = operation.value ? operation.value.replace(/\/+$/, '') + '/' : '';
+  const failures = [];
+  uploads.value = {current: 0, total: files.length};
+  try {
+    for (const file of files) {
+      if (!current()) return;
+      const key = files.length === 1 ? operation.value : folder + file.name;
+      const query = new URLSearchParams({bucket: bucket.value, key});
+      try {
+        await api('/minio-manager/upload-stream?' + query, {method: 'POST', body: file,
+          headers: {'Content-Type': 'application/octet-stream'}});
+      } catch (reason) {
+        failures.push(file.name + ' · ' + reason.message);
+      }
+      if (current()) uploads.value.current += 1;
+    }
+    if (!current()) return;
+    form.value = null;
+    await loadObjects(bucket.value, prefix.value, [null], current);
+    if (!current()) return;
+    notify((files.length - failures.length) + ' arquivo(s) enviado(s).');
+    if (failures.length) error.value = failures.join('\n');
+  } finally {
+    if (current()) uploads.value = null;
+  }
 }
 function submitForm() {
   const operation = form.value;
@@ -151,20 +187,11 @@ function submitForm() {
       await loadBuckets(current, name);
       return;
     }
-    if (operation.kind === 'folder') {
-      await request('/folder', { bucket: bucket.value, prefix: operation.value });
-    } else {
-      if (!operation.file || operation.file.size > availability.value.upload_limit)
-        throw new Error('Selecione um arquivo de até ' + limitLabel.value + '.');
-      const body = new FormData();
-      body.set('bucket', bucket.value);
-      body.set('key', operation.value);
-      body.set('file', operation.file);
-      await api('/minio-manager/upload', { method: 'POST', body });
-    }
+    if (operation.kind === 'upload') return submitUploads(operation, current);
+    await request('/folder', { bucket: bucket.value, prefix: operation.value });
     if (!current()) return;
     form.value = null;
-    notify(operation.kind === 'folder' ? 'Pasta criada.' : 'Arquivo enviado.');
+    notify('Pasta criada.');
     await loadObjects(bucket.value, prefix.value, [null], current);
   });
 }
@@ -257,6 +284,22 @@ async function removeObject(key, versionId = null) {
     else await loadObjects(bucket.value, prefix.value, [null], current);
   });
 }
+async function removeSelection() {
+  const keys = [...selection.value];
+  const target = bucket.value;
+  const confirmation = await ask({title: 'Excluir objetos selecionados?',
+    message: 'Serão removidos ' + keys.length + ' objeto(s) de “' + target + '”.',
+    inputLabel: 'Digite o nome do bucket', required: true, confirmLabel: 'Excluir objetos', danger: true});
+  if (!confirmation) return;
+  await work(async current => {
+    const result = await request('/delete-objects', {bucket: target, keys, confirmation});
+    if (!current()) return;
+    await loadObjects(target, prefix.value, [null], current);
+    if (!current()) return;
+    notify(result.deleted.length + ' objeto(s) removido(s).');
+    if (result.errors.length) error.value = result.errors.map(item => item.key + ' · ' + item.code).join('\n');
+  });
+}
 async function updateVersioning(value) {
   const enabling = value === 'Enabled';
   if (!await ask({
@@ -276,7 +319,7 @@ async function updateVersioning(value) {
     <header class="view-heading"><div><h1>Buckets MinIO</h1></div>
       <button class="button" :disabled="busy" @click="initialize"><Icon name="refresh"/> Atualizar</button>
     </header>
-    <p v-if="error && !form && !archiveForm && !copyForm" class="message error" role="alert">{{ error }}</p>
+    <p v-if="error && !form && !archiveForm && !copyForm" class="message error minio-errors" role="alert">{{ error }}</p>
     <section v-if="availability?.available === false" class="panel panel-body">
       Configure o endpoint MinIO da instalação para usar o gerenciador.
     </section>
@@ -316,7 +359,7 @@ async function updateVersioning(value) {
             <h2 class="minio-path">{{ bucket }}<span v-if="prefix"> / {{ prefix }}</span></h2>
             <div v-if="writable" class="minio-toolbar">
               <button class="button" :disabled="busy" @click="openForm('folder')"><Icon name="folder"/> Nova pasta</button>
-              <button class="button primary" :disabled="busy" @click="openForm('upload')"><Icon name="import"/> Enviar arquivo</button>
+              <button class="button primary" :disabled="busy" @click="openForm('upload')"><Icon name="import"/> Enviar arquivos</button>
             </div>
           </div>
           <form class="minio-toolbar minio-filter" @submit.prevent="openFolder(search)">
@@ -324,13 +367,25 @@ async function updateVersioning(value) {
             <label>Prefixo<input v-model="search" maxlength="1024" placeholder="Exemplo: documentos/"></label>
             <button class="button" :disabled="busy">Buscar</button>
           </form>
+          <div v-if="selection.length" class="minio-toolbar">
+            <span role="status">{{ selection.length }} selecionado(s)</span>
+            <button class="button danger" :disabled="busy" @click="removeSelection">Excluir selecionados</button>
+          </div>
           <div class="table-scroll">
-            <table><thead><tr><th>Nome</th><th>Tamanho</th><th>Modificado</th><th>Ações</th></tr></thead>
+            <table><thead><tr>
+              <th v-if="writable"><input type="checkbox" aria-label="Selecionar objetos desta página" :checked="allSelected"
+                :disabled="busy || !selectable.length" @change="selection = $event.target.checked ? [...selectable] : []"></th>
+              <th>Nome</th><th>Tamanho</th><th>Modificado</th><th>Ações</th></tr></thead>
               <tbody>
                 <tr v-for="item in folders" :key="'folder:' + item">
+                  <td v-if="writable"></td>
                   <td><button class="button" :disabled="busy" @click="openFolder(item)"><Icon name="folder"/> {{ item.slice(prefix.length) }}</button></td><td>—</td><td>—</td><td></td>
                 </tr>
                 <tr v-for="item in objects" :key="'object:' + item.key">
+                  <td v-if="writable">
+                    <input v-if="!item.key.endsWith('/')" v-model="selection" type="checkbox" :value="item.key"
+                      :aria-label="'Selecionar ' + item.key" :disabled="busy">
+                  </td>
                   <td class="minio-path">{{ item.key === prefix ? 'Marcador da pasta' : item.key.slice(prefix.length) }}</td>
                   <td>{{ bytes(item.size) }}</td><td>{{ date(item.modified_at) }}</td>
                   <td><div class="minio-toolbar">
@@ -404,14 +459,16 @@ async function updateVersioning(value) {
 
     <BaseModal v-if="form" :title="formTitle" narrow @close="!busy && (form = null)">
       <form id="minio-action" class="minio-form" @submit.prevent="submitForm">
-        <label v-if="form.kind === 'upload'">Arquivo de até {{ limitLabel }}<input type="file" required @change="chooseFile"></label>
-        <label>{{ {bucket:'Nome do bucket',folder:'Prefixo da pasta',upload:'Chave do objeto'}[form.kind] }}
-          <input v-model="form.value" :maxlength="form.kind === 'bucket' ? 63 : 1024" required>
+        <label v-if="form.kind === 'upload'">Arquivos de até {{ limitLabel }} cada<input type="file" multiple required :disabled="busy" @change="chooseFiles"></label>
+        <label>{{ {bucket:'Nome do bucket',folder:'Prefixo da pasta',upload:form.files.length === 1 ? 'Chave do objeto' : 'Pasta de destino'}[form.kind] }}
+          <input v-model="form.value" :maxlength="form.kind === 'bucket' ? 63 : 1024" :disabled="busy"
+            :required="form.kind !== 'upload' || form.files.length === 1">
         </label>
-        <p v-if="error" class="message error" role="alert">{{ error }}</p>
+        <progress v-if="uploads" :value="uploads.current" :max="uploads.total" aria-label="Progresso do envio"></progress>
+        <p v-if="error" class="message error minio-errors" role="alert">{{ error }}</p>
       </form>
       <template #footer><button class="button" :disabled="busy" @click="form = null">Cancelar</button>
-        <button class="button primary" form="minio-action" :disabled="busy">{{ form.kind === 'upload' ? 'Enviar' : 'Criar' }}</button></template>
+        <button class="button primary" form="minio-action" :disabled="busy || (form.kind === 'upload' && !form.files.length)">{{ form.kind === 'upload' ? 'Enviar' : 'Criar' }}</button></template>
     </BaseModal>
 
     <BaseModal v-if="copyForm" title="Copiar objeto" :subtitle="copyForm.source" narrow @close="!busy && (copyForm = null)">
@@ -450,6 +507,7 @@ async function updateVersioning(value) {
 
 <style scoped>
 .minio-layout { display:grid; grid-template-columns:minmax(13rem, 17rem) minmax(0, 1fr); gap:1rem; align-items:start; }
+.minio-errors { white-space:pre-wrap; }
 .minio-content, .minio-catalog { min-width:0; }
 .minio-catalog, .minio-form { display:grid; gap:.75rem; }
 .minio-toolbar { display:flex; gap:.55rem; align-items:center; flex-wrap:wrap; }

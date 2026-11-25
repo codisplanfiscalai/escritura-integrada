@@ -41,6 +41,26 @@ class ManagerAccessTests(unittest.TestCase):
 
 @unittest.skipUnless(DSN, 'Requires disposable PostgreSQL 17')
 class PostgresManagerTests(unittest.TestCase):
+    def test_catalog_management_protects_operational_schema_and_dependencies(self):
+        import psycopg
+        from psycopg.conninfo import make_conninfo
+
+        self.post('/schema-action', 409, database=self.active, schema_name=self.schema, action='drop',
+                  confirmation=self.schema)
+        self.post('/database-action', action='create', database=self.active, name=self.target)
+        schema = {'database': self.target, 'schema_name': 'Projetos do escritório'}
+        self.post('/schema-action', **schema, action='create')
+        with psycopg.connect(make_conninfo(DSN, dbname=self.target)) as conn:
+            conn.execute('CREATE TABLE "Projetos do escritório".cadastro (id integer)')
+        self.post('/schema-action', 400, **schema, action='drop', confirmation=schema['schema_name'])
+        table = next(item for item in self.post('/objects', **schema)['items'] if item['name'] == 'cadastro')
+        relation = schema | {'oid': table['oid'], 'kind': 'table'}
+        self.post('/relation-action', **relation, action='rename', new_name='Cadastro fiscal')
+        self.post('/relation-action', 422, **relation, action='drop', confirmation='cadastro')
+        self.post('/relation-action', **relation, action='drop', confirmation='Cadastro fiscal')
+        self.post('/schema-action', **schema, action='rename', new_name='Projetos')
+        self.post('/schema-action', database=self.target, schema_name='Projetos', action='drop', confirmation='Projetos')
+
     def test_full_csv_export_and_transactional_import(self):
         import psycopg
         from psycopg.conninfo import make_conninfo

@@ -11,10 +11,11 @@ export async function api(path, options = {}) {
   if(options.context&&(!contextMatches(options.context)||state.contextBusy))throw new Error('O contexto mudou. Confira a empresa, o módulo e o exercício antes de continuar.');
   const {context:requestContext,responseType,...fetchOptions}=options;
   const headers = { ...options.headers };
+  const rawBody = options.body instanceof FormData || options.body instanceof Blob;
   if(options.method && options.method!=='GET' && state.companyId){headers['X-Company-Id']=String(state.companyId);headers['X-Year']=state.period.slice(0,4);headers['X-Module']=state.module;}
-  if (options.body && !(options.body instanceof FormData)) headers['Content-Type'] = 'application/json';
+  if (options.body && !rawBody) headers['Content-Type'] = 'application/json';
   if (state.session?.csrf_token) headers['X-CSRF-Token'] = state.session.csrf_token;
-  const response = await fetch(`/api${path}`, { credentials: 'same-origin', ...fetchOptions, headers, body: options.body && !(options.body instanceof FormData) ? JSON.stringify(options.body) : options.body });
+  const response = await fetch(`/api${path}`, { credentials: 'same-origin', ...fetchOptions, headers, body: options.body && !rawBody ? JSON.stringify(options.body) : options.body });
   if (!response.ok) {
     let data; try { data = await response.json(); } catch { data = {}; }
     const detail = data.detail || data.message || `Não foi possível concluir a operação (${response.status}).`;

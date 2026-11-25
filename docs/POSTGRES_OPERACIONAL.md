@@ -306,6 +306,10 @@ instrução por vez e oferece os modos
 adequado para comandos como VACUUM. Use Ctrl+Enter ou ⌘+Enter para executar
 a seleção do editor. A auditoria registra o operador, o login PostgreSQL, o
 destino, o resultado e a impressão digital de instruções de gravação e manutenção.
+Cada base pode ter guias SQL independentes na sessão, com instrução, modo e
+resultado próprios. O catálogo permite criar e renomear schemas, além de
+renomear tabelas, visões e sequências. Excluir pelo catálogo exige confirmação
+e respeita dependências. O schema operacional fica protegido nessas ações.
 Em **Dados**, exporte uma tabela inteira ou importe CSV em uma única transação.
 Use UTF-8, vírgula como separador e o mesmo cabeçalho do CSV exportado. A
 transferência comporta até 128 MiB.
@@ -334,8 +338,9 @@ do servidor. Para uma identidade administrativa separada, preencha
 quando ambas estiverem vazias, são usadas as chaves operacionais já configuradas.
 
 Use o catálogo para criar buckets, navegar por prefixos, consultar detalhes,
-enviar arquivos de até 24 MiB por operação e baixar objetos. O envio preserva a
-chave existente em caso de conflito. A exclusão de bucket exige que o MinIO o
+enviar até 100 arquivos por vez e baixar objetos. Cada upload comporta 512 MiB,
+sujeito aos limites do proxy da instalação. O envio preserva chaves existentes.
+A seleção na lista permite excluir objetos do bucket em lote. A exclusão de bucket exige que o MinIO o
 reconheça como vazio, incluindo versões e marcadores de exclusão. O histórico
 registra as alterações administrativas.
 Use **Copiar** para duplicar um objeto de até 24 MiB no mesmo bucket ou em
