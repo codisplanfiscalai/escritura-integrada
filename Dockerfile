@@ -6,7 +6,8 @@ ARG POSTGRES_TOOLS_IMAGE
 FROM ${POSTGRES_TOOLS_IMAGE} AS postgres-tools
 RUN set -eu; mkdir -p /out/bin /out/lib; \
     for tool in pg_dump pg_restore; do \
-      binary="$(command -v "$tool")"; cp -L "$binary" /out/bin/; \
+      binary="/usr/lib/postgresql/${PG_MAJOR}/bin/${tool}"; \
+      test -x "$binary"; cp -L "$binary" /out/bin/; \
       ldd "$binary" | awk '$2 == "=>" && $3 ~ /^\// && $1 !~ /^(libc|libm|libpthread|libdl|librt|libresolv|libutil)\.so/ {print $3}' \
         | xargs -r cp -Lt /out/lib/; \
     done
