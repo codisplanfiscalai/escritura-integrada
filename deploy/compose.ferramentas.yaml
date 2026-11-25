@@ -37,11 +37,20 @@ services:
         from hashlib import sha256
         import json
         import os
+        from pathlib import Path
         from secrets import token_urlsafe
         secret = os.environ.pop('ESCRITURA_PGADMIN_BOOTSTRAP_SECRET')
         os.environ['PGADMIN_CONFIG_WEBSERVER_SHARED_SECRET'] = repr(sha256(
             b'escritura-pgadmin-webserver-v1\0' + secret.encode()).hexdigest())
         os.environ['PGADMIN_DEFAULT_PASSWORD'] = token_urlsafe(32)
+        # pgAdmin's documented key hook unlocks the Webserver-authenticated session.
+        hook = Path('/var/lib/pgadmin/.escritura-master-key')
+        try:
+            with os.fdopen(os.open(hook, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o700), 'w') as stream:
+                stream.write("#!/bin/sh\nprintf '%s\\n' " + token_urlsafe(32) + "\n")
+        except FileExistsError:
+            pass
+        os.environ['PGADMIN_CONFIG_MASTER_PASSWORD_HOOK'] = repr(str(hook))
         with open(os.environ['PGADMIN_SERVER_JSON_FILE'], 'w', encoding='utf-8') as stream:
             json.dump({'Servers': {'1': {'Name': 'PostgreSQL do Escritura', 'Group': 'Escritura',
                        'Host': 'postgres', 'Port': 5432, 'MaintenanceDB': os.environ['ESCRITURA_PGADMIN_DATABASE'],
