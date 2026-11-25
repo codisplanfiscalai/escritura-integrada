@@ -99,6 +99,12 @@ def create_app(data_dir=None, demo=False):
     register_postgres_manager(application, database)
     from .minio_manager import register as register_minio_manager
     register_minio_manager(application, database)
+    from .minio_admin import register as register_minio_admin
+    from .sqlite_manager import register as register_sqlite_manager
+    from .local_storage_manager import register as register_local_storage
+    register_minio_admin(application, database)
+    register_sqlite_manager(application, database)
+    register_local_storage(application, database)
     from .integrations import register as register_integrations
     register_integrations(application, database)
     frontend = Path(__file__).resolve().parents[1] / "frontend" / "dist"

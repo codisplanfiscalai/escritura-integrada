@@ -34,7 +34,9 @@ def deployment_env(manifest, environment):
              "ESCRITURA_MINIO_ACCESS_KEY=", "ESCRITURA_MINIO_SECRET_KEY=", "ESCRITURA_MINIO_CREATE_BUCKET=1",
              "ESCRITURA_MINIO_MANAGER_ACCESS_KEY=", "ESCRITURA_MINIO_MANAGER_SECRET_KEY=",
              "ESCRITURA_POSTGRES_MANAGER_USER=", "ESCRITURA_POSTGRES_MANAGER_PASSWORD=",
-             "MINIO_ROOT_USER=", "MINIO_ROOT_PASSWORD=", ""]
+             "MINIO_ROOT_USER=", "MINIO_ROOT_PASSWORD=",
+             "ESCRITURA_PGADMIN_URL=", "ESCRITURA_PGADMIN_PORT=5050",
+             "PGADMIN_DEFAULT_EMAIL=", "PGADMIN_DEFAULT_PASSWORD=", ""]
     return "\n".join(rows)
 
 
@@ -63,6 +65,7 @@ def package(manifest, output_dir, root=ROOT):
         stem = "EscrituraIntegrada-" + manifest["version"] + "-" + environment + "-deploy"
         files = {
             "compose.yaml": (root / "deploy" / environment / "compose.yaml").read_bytes(),
+            "compose.pgadmin.yaml": (root / "deploy" / "compose.pgadmin.yaml").read_bytes(),
             ".env": deployment_env(manifest, environment).encode(),
             ".env.example": deployment_env(manifest, environment).encode(),
             "images.json": (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode(),

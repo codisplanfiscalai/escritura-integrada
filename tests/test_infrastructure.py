@@ -397,7 +397,7 @@ class InfrastructureTests(unittest.TestCase):
             for entry in result["packages"]:
                 with zipfile.ZipFile(output / entry["file"]) as archive:
                     self.assertEqual({Path(n).name for n in archive.namelist()},
-                                     {"compose.yaml", ".env", ".env.example", "images.json", "LEIA-ME.txt", "DEPLOY.md", "STORAGE.md", "COFRE_A1.md", "deploy_storage.py", "THIRD-PARTY.md"})
+                                     {"compose.yaml", "compose.pgadmin.yaml", ".env", ".env.example", "images.json", "LEIA-ME.txt", "DEPLOY.md", "STORAGE.md", "COFRE_A1.md", "deploy_storage.py", "THIRD-PARTY.md"})
                     for name in archive.namelist():
                         self.assertNotIn(poison, archive.read(name))
                     compose_name = next(name for name in archive.namelist() if Path(name).name == "compose.yaml")
@@ -413,7 +413,7 @@ class InfrastructureTests(unittest.TestCase):
                     # Assert the shipped bytes, not just equality to a possibly stale template.
                     for service_name, service in bundled_compose["services"].items():
                         self.assertEqual(service["pull_policy"], "always" if service_name == "app" or service_name.endswith('-data-init') else "missing")
-                    self.assertEqual(['compose.yaml'], sorted(Path(n).name for n in archive.namelist() if Path(n).suffix in {'.yaml','.yml'}))
+                    self.assertEqual(['compose.pgadmin.yaml','compose.yaml'], sorted(Path(n).name for n in archive.namelist() if Path(n).suffix in {'.yaml','.yml'}))
                     env_text = archive.read(next(n for n in archive.namelist() if Path(n).name == '.env')).decode()
                     env_values = dict(line.split('=',1) for line in env_text.splitlines() if line and not line.startswith('#'))
                     expected_app = data['images']['app']['reference'] if entry['environment']=='production' else data['images']['app']['repository']+':develop'
@@ -435,7 +435,8 @@ class InfrastructureTests(unittest.TestCase):
                     self.assertEqual(bundled_compose["services"]["app"]["environment"]["ESCRITURA_MIGRATION_SOURCE"],
                                      "${ESCRITURA_MIGRATION_SOURCE:-}")
                     self.assertIn("ESCRITURA_IMAGE", readme)
-                    self.assertNotIn("-f compose.", readme)
+                    self.assertNotIn("-f compose.", readme.partition("### Console pgAdmin 4")[0])
+                    self.assertIn("-f compose.yaml -f compose.pgadmin.yaml --profile pgadmin", readme)
                     self.assertIn("--acknowledge-stopped-sqlite", readme)
                     self.assertIsInstance(bundled_compose["services"]["app"]["ports"][0], str)
                 self.assertTrue((output / (entry["file"] + ".sha256")).is_file())

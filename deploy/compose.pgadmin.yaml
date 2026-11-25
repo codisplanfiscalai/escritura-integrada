@@ -1,0 +1,40 @@
+services:
+  pgadmin:
+    image: dpage/pgadmin4:9.19@sha256:3591b3d02910dcd817dec6fcaa681c278ba6966945283dd0ea0042731c330c83
+    profiles: [pgadmin]
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:?Informe o e-mail do administrador do pgAdmin}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:?Informe uma senha própria para o pgAdmin}
+      PGADMIN_DISABLE_POSTFIX: "1"
+      PGADMIN_LISTEN_PORT: "5050"
+      PGADMIN_SERVER_JSON_FILE: /tmp/escritura-servers.json
+      ESCRITURA_PGADMIN_DATABASE: ${POSTGRES_DB:-escritura}
+      ESCRITURA_PGADMIN_USER: ${POSTGRES_USER:-escritura}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        /venv/bin/python3 - <<'PY'
+        import json
+        import os
+        with open(os.environ['PGADMIN_SERVER_JSON_FILE'], 'w', encoding='utf-8') as stream:
+            json.dump({'Servers': {'1': {'Name': 'PostgreSQL do Escritura', 'Group': 'Escritura',
+                       'Host': 'postgres', 'Port': 5432, 'MaintenanceDB': os.environ['ESCRITURA_PGADMIN_DATABASE'],
+                       'Username': os.environ['ESCRITURA_PGADMIN_USER'], 'SSLMode': 'prefer'}}}, stream)
+        PY
+        exec /entrypoint.sh
+    ports:
+      - "127.0.0.1:${ESCRITURA_PGADMIN_PORT:-5050}:5050"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    networks:
+      - application
+      - internal
+    depends_on:
+      postgres:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+volumes:
+  pgadmin_data:

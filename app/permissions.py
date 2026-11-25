@@ -136,6 +136,8 @@ def route_policy(path, method, query, payload, session):
         return None, None, write and not read_only_route(path, method)
     if path in {'/api/context', '/api/logout', '/api/permissions/me', '/api/permissions/catalog'}:
         return None, None, False
+    if re.match(r'^/api/(minio-admin|sqlite-manager|local-storage-manager)(/|$)', path):
+        return None, None, True
     if re.match(r'^/api/(users|groups|access-audit|storage|docker-updates|backups|accounting-offices)(/|$)', path):
         return None, None, True
     if path == '/api/companies':

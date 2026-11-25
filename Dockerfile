@@ -41,6 +41,8 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 USER 10001:10001
 
 FROM reception-runtime AS app
+ADD --checksum=sha256:01f866e9c5f9b87c2b09116fa5d7c06695b106242d829a8bb32990c00312e891 --chmod=0755 https://github.com/minio/mc/releases/download/RELEASE.2025-08-13T08-35-41Z/mc.linux-amd64.RELEASE.2025-08-13T08-35-41Z /opt/escritura/minio/mc
+RUN /opt/escritura/minio/mc --version
 COPY --from=postgres-tools /out/ /opt/escritura/postgres/
 RUN LD_LIBRARY_PATH=/opt/escritura/postgres/lib /opt/escritura/postgres/bin/pg_dump --version \
     && LD_LIBRARY_PATH=/opt/escritura/postgres/lib /opt/escritura/postgres/bin/pg_restore --version

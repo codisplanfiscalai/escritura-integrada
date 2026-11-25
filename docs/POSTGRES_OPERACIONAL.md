@@ -360,3 +360,28 @@ do bucket nos procedimentos de recuperação da infraestrutura quando forem nece
 Administradores podem operar também o bucket `ESCRITURA_MINIO_BUCKET`, conforme as
 permissões da chave S3. As operações de exclusão solicitam confirmação. O escopo
 por empresa tem acesso aos buckets dedicados vinculados a ela.
+
+### Console pgAdmin 4
+
+**Ferramentas → Bases de dados** abre o pgAdmin configurado em `ESCRITURA_PGADMIN_URL` para administradores do Escritura. A sessão do pgAdmin usa a autenticação do próprio console. A consulta interna continua disponível para os perfis autorizados.
+
+Para aproveitar um pgAdmin existente, informe seu endereço HTTPS no `.env` do Escritura e recrie o serviço `app`. Para instalar o pgAdmin junto da stack, preencha `PGADMIN_DEFAULT_EMAIL` e `PGADMIN_DEFAULT_PASSWORD` no `.env`, configure `ESCRITURA_PGADMIN_URL` e use o arquivo complementar incluído no pacote:
+
+```sh
+docker compose -f compose.yaml -f compose.pgadmin.yaml --profile pgadmin up -d app pgadmin
+```
+
+O serviço publica `127.0.0.1:5050` no servidor. Em acesso remoto, encaminhe um endereço HTTPS do proxy para essa porta. Para uso no próprio servidor, `http://127.0.0.1:5050/` é aceito. O perfil registra o PostgreSQL da stack no primeiro acesso com o usuário de `POSTGRES_USER`. Informe a senha da conexão no pgAdmin.
+
+### Seleção das ferramentas de administração
+
+| Configuração ativa | Ferramenta |
+|---|---|
+| PostgreSQL | Bases de dados, com acesso ao pgAdmin |
+| SQLite | Administração SQLite com catálogo, dados, SQL, integridade e backup |
+| MinIO | Estado, identidades e políticas, com navegação de buckets em sua própria guia |
+| Armazenamento local | Arquivos por empresa e pasta administrativa para arquivos avulsos |
+
+O menu segue a configuração real de banco e armazenamento. No MinIO, métricas do servidor e operações sobre identidades exigem que a credencial tenha as permissões correspondentes. Para separar a administração do acesso de arquivos, configure `ESCRITURA_MINIO_MANAGER_ACCESS_KEY` e `ESCRITURA_MINIO_MANAGER_SECRET_KEY`. No armazenamento local, os originais seguem a integridade da aplicação e a pasta administrativa aceita arquivos e subpastas independentes.
+
+A imagem Docker já inclui o MinIO Client. Em uma instalação com MinIO fora do Docker, `ESCRITURA_MINIO_ADMIN_CLIENT` pode apontar para o caminho absoluto do executável oficial.
