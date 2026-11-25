@@ -14,7 +14,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from psycopg import sql
 from .postgres_backend import PostgresDatabase, PostgresSettings
-from .postgres_operational import ASSISTED_TABLES, MODEL, migrations, reset_sequences, tables_at
+from .postgres_operational import ACCOUNTING_RESPONSIBILITY_TABLES, ASSISTED_TABLES, MODEL, migrations, reset_sequences, tables_at
 from .migration_checkpoint import copy_consistent, readonly, encode_cell, decode_cell, canonical
 
 FORMAT='escritura-postgresql-operational-1'
@@ -82,7 +82,7 @@ def migrate_sqlite(settings, source, *, isolated=False):
             if src.execute('PRAGMA integrity_check').fetchone()[0]!='ok' or src.execute('PRAGMA foreign_key_check').fetchone():
                 raise ValueError('Origem inconsistente; importação recusada.')
             known={(o['type'],o['name']) for o in MODEL['objects']}
-            known.update(('table',name) for name in ASSISTED_TABLES)
+            known.update(('table', name) for name in (*ASSISTED_TABLES, *ACCOUNTING_RESPONSIBILITY_TABLES))
             known.update({('index','rtc_quota'),('index','rtc_period')})
             objects={(r['type'],r['name']) for r in src.execute("SELECT type,name FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'")}
             if objects-known:

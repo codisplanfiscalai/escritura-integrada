@@ -1,5 +1,6 @@
 """Fronteira HTTP e operações nativas em bases descartáveis."""
 import os
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -8,6 +9,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from app.api import create_app
+from app.postgres_manager_transfer import tool
 
 ROOT = '/api/postgres-manager'
 DSN = os.environ.get('ESCRITURA_POSTGRES_TEST_DSN')
@@ -39,6 +41,52 @@ class ManagerAccessTests(unittest.TestCase):
 
 @unittest.skipUnless(DSN, 'Requires disposable PostgreSQL 17')
 class PostgresManagerTests(unittest.TestCase):
+    def test_full_csv_export_and_transactional_import(self):
+        import psycopg
+        from psycopg.conninfo import make_conninfo
+
+        self.post('/database-action', action='create', database=self.active, name=self.target)
+        dsn = make_conninfo(DSN, dbname=self.target)
+        with psycopg.connect(dsn) as conn:
+            conn.execute("CREATE TABLE public.fixture (id integer PRIMARY KEY, name text)")
+        items = self.post('/objects', database=self.target, schema_name='public')['items']
+        table = next(item for item in items if item['name'] == 'fixture')
+        target = {'database': self.target, 'schema_name': 'public', 'oid': table['oid'], 'kind': 'table'}
+
+        def upload(content, expected):
+            response = self.client.post(ROOT + '/import-csv', data=target, files={'file': ('fixture.csv', content)})
+            self.assertEqual(expected, response.status_code, response.text)
+            return response
+
+        self.assertEqual({'rows': 1}, upload('id,name\n1,Escritório\n'.encode(), 200).json())
+        upload(b'id,name\n2,nao-gravar\n1,duplicado\n', 400)
+        exported = self.client.post(ROOT + '/export-csv', json=target)
+        self.assertEqual(200, exported.status_code, exported.text)
+        self.assertEqual('id,name\n1,Escritório\n', exported.content.decode())
+
+    def test_native_backup_and_restore_to_a_new_database(self):
+        import psycopg
+        from psycopg.conninfo import make_conninfo
+
+        dump_tool = tool('pg_dump')
+        if not dump_tool or not tool('pg_restore') or b' 17.' not in subprocess.check_output([dump_tool, '--version']):
+            self.skipTest('Requires PostgreSQL 17 native clients')
+        self.post('/database-action', action='create', database=self.active, name=self.target)
+        with psycopg.connect(make_conninfo(DSN, dbname=self.target)) as conn:
+            conn.execute("CREATE TABLE public.fixture (id integer PRIMARY KEY, name text)")
+            conn.execute("INSERT INTO public.fixture VALUES (1, 'Dados da base de origem')")
+        backup = self.client.get(ROOT + '/backup', params={'database': self.target})
+        self.assertEqual(200, backup.status_code, backup.text if not backup.is_success else '')
+        self.assertTrue(backup.content.startswith(b'PGDMP'))
+        restore = self.client.post(ROOT + '/restore', data={'database': self.renamed},
+                                   files={'file': ('fixture.dump', backup.content)})
+        self.assertEqual(200, restore.status_code, restore.text)
+        with psycopg.connect(make_conninfo(DSN, dbname=self.renamed)) as conn:
+            self.assertEqual((1, 'Dados da base de origem'), conn.execute('SELECT * FROM public.fixture').fetchone())
+        duplicate = self.client.post(ROOT + '/restore', data={'database': self.target},
+                                     files={'file': ('fixture.dump', backup.content)})
+        self.assertEqual(409, duplicate.status_code, duplicate.text)
+
     def setUp(self):
         import psycopg
         from psycopg import sql

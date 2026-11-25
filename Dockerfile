@@ -1,6 +1,16 @@
 # syntax=docker/dockerfile:1.7.1
 ARG NODE_IMAGE
 ARG RUNTIME_IMAGE
+ARG POSTGRES_TOOLS_IMAGE
+
+FROM ${POSTGRES_TOOLS_IMAGE} AS postgres-tools
+RUN set -eu; mkdir -p /out/bin /out/lib; \
+    for tool in pg_dump pg_restore; do \
+      binary="$(command -v "$tool")"; cp -L "$binary" /out/bin/; \
+      ldd "$binary" | awk '$2 == "=>" && $3 ~ /^\// && $1 !~ /^(libc|libm|libpthread|libdl|librt|libresolv|libutil)\.so/ {print $3}' \
+        | xargs -r cp -Lt /out/lib/; \
+    done
+
 FROM ${NODE_IMAGE} AS interface
 WORKDIR /frontend
 COPY frontend/package.json frontend/package-lock.json ./
@@ -30,6 +40,9 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 USER 10001:10001
 
 FROM reception-runtime AS app
+COPY --from=postgres-tools /out/ /opt/escritura/postgres/
+RUN LD_LIBRARY_PATH=/opt/escritura/postgres/lib /opt/escritura/postgres/bin/pg_dump --version \
+    && LD_LIBRARY_PATH=/opt/escritura/postgres/lib /opt/escritura/postgres/bin/pg_restore --version
 ARG APP_VERSION
 ARG SOURCE_REVISION
 ARG CONTENT_ID

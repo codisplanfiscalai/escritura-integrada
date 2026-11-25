@@ -2,7 +2,7 @@
 import { computed, onDeactivated, onActivated, ref } from 'vue';
 import BaseModal from '../components/BaseModal.vue';
 import Icon from '../components/Icon.vue';
-import { api, ask, notify, state } from '../lib/workspace';
+import { api, ask, notify, saveDownload, state } from '../lib/workspace';
 
 const kinds = {
   table: 'Tabela', partitioned: 'Tabela particionada', view: 'Visão', materialized: 'Visão materializada',
@@ -16,6 +16,7 @@ const objects = ref([]), selected = ref(null), detail = ref(null), filter = ref(
 const section = ref('estrutura'), grid = ref(null), dataPage = ref(1);
 const statement = ref(''), mode = ref('read'), result = ref(null), server = ref(null), history = ref([]);
 const busy = ref(false), error = ref(''), actionForm = ref(null), rowForm = ref(null);
+const restoreForm = ref(null);
 let connectionGeneration = 0;
 
 const activeDb = computed(() => cluster.value?.databases.find(item => item.name === database.value));
@@ -64,6 +65,7 @@ function disconnect() {
   server.value = null;
   section.value = 'estrutura';
   actionForm.value = null;
+  restoreForm.value = null;
   rowForm.value = null;
   error.value = '';
 }
@@ -201,6 +203,67 @@ function runSelection(event) {
   const field = event.target;
   return executeSql(field.value.slice(field.selectionStart, field.selectionEnd));
 }
+async function loadSqlFile(event) {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  await work(async current => {
+    if (file.size > 65536) throw new Error('Selecione um arquivo SQL de até 64 KiB.');
+    const sql = await file.text();
+    if (current()) {
+      statement.value = sql;
+      result.value = null;
+    }
+  });
+}
+function downloadBackup() {
+  const name = database.value;
+  return work(async current => {
+    const dump = await api('/postgres-manager/backup?' + new URLSearchParams({database: name}), {responseType: 'blob'});
+    if (current()) saveDownload(dump, name + '.dump');
+  });
+}
+function restoreBackup() {
+  const target = restoreForm.value;
+  return work(async current => {
+    if (target.file.size > availability.value.transfer_limit) throw new Error('Selecione um arquivo de até 1 GiB.');
+    const body = new FormData();
+    body.set('database', target.database.trim());
+    body.set('file', target.file);
+    const restored = await api('/postgres-manager/restore', {method: 'POST', body});
+    if (!current()) return;
+    restoreForm.value = null;
+    database.value = restored.name;
+    await loadCluster(current);
+    notify('Novo banco restaurado.');
+  });
+}
+function exportTable() {
+  const target = objectTarget(selected.value);
+  const filename = selected.value.name + '.csv';
+  return work(async current => {
+    const file = await api('/postgres-manager/export-csv', {method: 'POST', body: target, responseType: 'blob'});
+    if (current()) saveDownload(file, filename);
+  });
+}
+async function importTable(event) {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file || !await ask({
+    title: 'Importar registros CSV?',
+    message: 'Os registros serão inseridos em ' + schema.value + '.' + selected.value.name + '. Use UTF-8, vírgula e cabeçalho igual ao CSV exportado.',
+    confirmLabel: 'Importar CSV',
+  })) return;
+  const body = new FormData();
+  for (const [key, value] of Object.entries(objectTarget(selected.value))) body.set(key, value);
+  body.set('file', file);
+  await work(async current => {
+    const result = await api('/postgres-manager/import-csv', {method: 'POST', body});
+    if (!current()) return;
+    notify(result.rows + ' registro(s) importado(s).');
+    await browsePage(dataPage.value, current);
+  });
+}
 async function submitDatabase() {
   const form = actionForm.value;
   if (!form || busy.value) return;
@@ -278,10 +341,7 @@ function downloadGrid(data) {
     return '"' + text.replaceAll('"', '""') + '"';
   };
   const csv = [data.columns, ...data.rows].map(row => row.map(escape).join(';')).join('\r\n');
-  const url = URL.createObjectURL(new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8' }));
-  const link = document.createElement('a');
-  link.href = url; link.download = 'consulta-postgresql.csv'; link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  saveDownload(new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8' }), 'consulta-postgresql.csv');
 }
 </script>
 
@@ -338,7 +398,7 @@ function downloadGrid(data) {
 
       <div class="panel panel-body pg-content">
         <nav class="pg-toolbar pg-tabs" aria-label="Visões do gerenciador">
-          <button v-for="[key, label] in [['estrutura', 'Estrutura'], ['dados', 'Dados'], ...(isAdmin ? [['sql', 'SQL'], ['servidor', 'Servidor'], ['historico', 'Histórico']] : [])]" :key="key"
+          <button v-for="[key, label] in [['estrutura', 'Estrutura'], ['dados', 'Dados'], ...(isAdmin ? [['sql', 'SQL'], ['backup', 'Backup e restauração'], ['servidor', 'Servidor'], ['historico', 'Histórico']] : [])]" :key="key"
             class="button" :class="{primary: section === key}" :aria-pressed="section === key" :disabled="busy || (key === 'dados' && !canBrowse)"
             @click="key === 'dados' ? browse() : openSection(key)">{{ label }}</button>
         </nav>
@@ -386,7 +446,23 @@ function downloadGrid(data) {
               <select v-model="mode"><option value="read">Somente leitura</option><option value="write">Gravação em transação</option><option value="maintenance">Manutenção (autocommit)</option></select>
             </label>
             <button class="button primary" :disabled="busy || !statement.trim()" @click="executeSql()">Executar</button>
+            <label class="pg-inline">Abrir arquivo SQL<input type="file" accept=".sql,text/plain" :disabled="busy" @change="loadSqlFile"></label>
           </div>
+        </section>
+
+        <section v-if="section === 'backup'">
+          <h2>Backup e restauração</h2>
+          <p v-if="!availability.transfer_available">Os utilitários PostgreSQL estão indisponíveis nesta instalação.</p>
+          <template v-else>
+            <p v-if="database">Base selecionada: <strong>{{ database }}</strong></p>
+            <div class="pg-toolbar">
+              <button class="button primary" :disabled="busy || !database" @click="downloadBackup"><Icon name="download"/> Baixar backup (.dump)</button>
+              <button class="button" :disabled="busy || !cluster.sql_available" @click="restoreForm = {database: '', file: null}">
+                <Icon name="import"/> Restaurar em nova base
+              </button>
+            </div>
+            <p class="pg-meta">{{ cluster.sql_available ? 'Use um backup confiável de até 1 GiB.' : 'Configure o papel do editor SQL, com CREATEDB, para restaurar.' }}</p>
+          </template>
         </section>
 
         <section v-if="section === 'dados' && grid">
@@ -398,6 +474,10 @@ function downloadGrid(data) {
           </div>
           <div class="pg-toolbar"><button class="button" :disabled="busy || dataPage <= 1" @click="browse(dataPage - 1)">Anterior</button>
             <span>Página {{ dataPage }}</span><button class="button" :disabled="busy || !grid.more" @click="browse(dataPage + 1)">Próxima</button>
+          </div>
+          <div v-if="canOpenRowEditor" class="pg-toolbar">
+            <button class="button" :disabled="busy" @click="exportTable"><Icon name="download"/> Exportar tabela CSV</button>
+            <label class="pg-inline">Importar CSV na tabela<input type="file" accept=".csv,text/csv" :disabled="busy" @change="importTable"></label>
           </div>
         </section>
 
@@ -439,6 +519,15 @@ function downloadGrid(data) {
       </div>
     </section>
 
+    <BaseModal v-if="restoreForm" title="Restaurar em nova base" narrow @close="!busy && (restoreForm = null)">
+      <form id="pg-restore-form" @submit.prevent="restoreBackup">
+        <label>Nome da nova base<input v-model="restoreForm.database" maxlength="63" required></label>
+        <label>Backup (.dump)<input type="file" accept=".dump,.backup" required @change="restoreForm.file = $event.target.files[0]"></label>
+        <p v-if="error" class="message error" role="alert">{{ error }}</p>
+      </form>
+      <template #footer><button class="button" :disabled="busy" @click="restoreForm = null">Cancelar</button>
+        <button class="button primary" form="pg-restore-form" :disabled="busy || !restoreForm.file || !restoreForm.database.trim()">Restaurar</button></template>
+    </BaseModal>
     <BaseModal v-if="actionForm" :title="actionForm.action === 'create' ? 'Criar base PostgreSQL' : 'Renomear base PostgreSQL'" narrow @close="!busy && (actionForm = null)">
       <form id="pg-database-action" @submit.prevent="submitDatabase">
         <label>Nome da base<input v-model="actionForm.name" maxlength="63" required autofocus></label>

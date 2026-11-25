@@ -7,6 +7,7 @@ from fastapi import Body, Request
 from ..core import DomainError, company_row, integer, select_one, period as validate_period
 from ..import_package_cleanup import require_original
 from .native_export import consolidate_native_sped
+from ..accounting_responsibility import responsibility_snapshot
 from .ecd_snapshot import register_ecd_snapshot_routes
 from ..permissions import effect
 from .consolidation import preview_nfce_groups
@@ -89,7 +90,8 @@ def register_sped_generator_routes(app, core, check_period):
             rows = conn.execute('SELECT * FROM documents WHERE company_id=? AND period=? ORDER BY id',
                                 (cid, competence))
             result = generate_nfce_block_c((core._document_values(row) for row in rows),
-                company=company, competence=competence, options={key: value for key, value in payload.items() if key != 'period'})
+                company=company, competence=competence, options={key: value for key, value in payload.items() if key != 'period'},
+                responsibility=responsibility_snapshot(conn, cid))
             content = result.pop('payload')
             name = 'consolidacao-operacional-bloco-c' if result.get('consolidated') else 'efd-bloco-c-parcial'
             return {**result, 'filename': f'{name}-{competence}-empresa-{cid}.txt',

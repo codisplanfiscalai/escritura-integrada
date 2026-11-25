@@ -31,8 +31,17 @@ ASSISTED_TABLES={
 for table,fields in ASSISTED_TABLES.items():
     MODEL['tables'][table]={'columns':fields.split(),'identity':'id' if fields.startswith('id ') else None}
 
+ACCOUNTING_RESPONSIBILITY_TABLES = {
+    'accounting_offices': 'company_id',
+    'company_accounting_responsibility': 'company_id office_company_id accountant_id',
+}
+for table, fields in ACCOUNTING_RESPONSIBILITY_TABLES.items():
+    MODEL['tables'][table] = {'columns': fields.split(), 'identity': None}
+
 def tables_at(version):
-    return {k:v for k,v in MODEL['tables'].items() if version>=3 or k not in ASSISTED_TABLES}
+    return {k: v for k, v in MODEL['tables'].items()
+            if (version >= 3 or k not in ASSISTED_TABLES)
+            and (version >= 4 or k not in ACCOUNTING_RESPONSIBILITY_TABLES)}
 
 
 def qmark(statement):
@@ -104,7 +113,8 @@ def migrations():
     # Single multi-statement native script is trusted versioned application code.
     return (Migration(1,'operational_schema',((DATA/'001.sql').read_text(), (DATA/'002_triggers.sql').read_text())),
             Migration(2,'service_register',((DATA/'003_service_register.sql').read_text(),)),
-            Migration(3,'assisted_receipts',((DATA/'004_assisted_receipts.sql').read_text(),)))
+            Migration(3,'assisted_receipts',((DATA/'004_assisted_receipts.sql').read_text(),)),
+            Migration(4, 'accounting_responsibility', ((DATA/'005_accounting_responsibility.sql').read_text(),)))
 
 
 def reset_sequences(conn, reservations=None, version=None):

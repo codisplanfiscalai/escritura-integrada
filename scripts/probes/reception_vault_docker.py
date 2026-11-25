@@ -61,7 +61,9 @@ def main():
                    'PYTHON_IMAGE=' + catalog['upstreams']['python']['reference'], '-t', base, '.')
             images.append(base)
             docker('build', *secret, '--target', 'reception-runtime', '--build-arg', 'RUNTIME_IMAGE=' + base,
-                   '--build-arg', 'NODE_IMAGE=' + catalog['upstreams']['node']['reference'], '-t', runtime, '.')
+                   '--build-arg', 'NODE_IMAGE=' + catalog['upstreams']['node']['reference'],
+                   '--build-arg', 'POSTGRES_TOOLS_IMAGE=' + catalog['upstreams']['postgres']['reference'],
+                   '-t', runtime, '.')
             images.append(runtime)
         for name in ('data', 'vault', 'empty-vault', 'wrong-vault', 'backup', 'key-backup', 'restored-data', 'restored-vault'):
             volume = prefix + '-' + name

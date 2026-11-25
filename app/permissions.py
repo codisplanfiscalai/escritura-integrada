@@ -136,7 +136,7 @@ def route_policy(path, method, query, payload, session):
         return None, None, write and not read_only_route(path, method)
     if path in {'/api/context', '/api/logout', '/api/permissions/me', '/api/permissions/catalog'}:
         return None, None, False
-    if re.match(r'^/api/(users|groups|access-audit|storage|docker-updates|backups)(/|$)', path):
+    if re.match(r'^/api/(users|groups|access-audit|storage|docker-updates|backups|accounting-offices)(/|$)', path):
         return None, None, True
     if path == '/api/companies':
         return None, None, write
@@ -151,6 +151,8 @@ def route_policy(path, method, query, payload, session):
     if tail == '':
         return 'system.companies', action, False
     root = tail.strip('/').split('/')[0]
+    if root == 'accounting-responsibility-options':
+        return 'system.companies', 'edit', False
     if root == 'integrations':
         return 'system.integrations', action, False
     if root in {'fiscal-sales-accounting', 'fiscal-purchases-accounting'}:

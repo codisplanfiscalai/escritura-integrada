@@ -261,6 +261,12 @@ Em bucket já provisionado, omita `--create-bucket`. O resultado informa a quant
 
 ## Gerenciador PostgreSQL
 
+Use em `POSTGRES_USER` o nome do papel que já existe no volume PostgreSQL. O
+valor pode ser `escritura`, `postgres` ou outro nome escolhido na primeira
+inicialização. Em um volume existente, editar `POSTGRES_USER` ou
+`POSTGRES_PASSWORD` altera a configuração dos contêineres. Para alterar o papel
+ou a senha no banco, faça a operação pelo PostgreSQL e sincronize o `.env`.
+
 Abra **Ferramentas → Bases de dados** com a sessão do Escritura. O servidor usa
 a conexão PostgreSQL operacional para as ações do catálogo. Para o editor SQL,
 configure um papel PostgreSQL dedicado em `ESCRITURA_POSTGRES_MANAGER_USER`
@@ -300,6 +306,15 @@ instrução por vez e oferece os modos
 adequado para comandos como VACUUM. Use Ctrl+Enter ou ⌘+Enter para executar
 a seleção do editor. A auditoria registra o operador, o login PostgreSQL, o
 destino, o resultado e a impressão digital de instruções de gravação e manutenção.
+Em **Dados**, exporte uma tabela inteira ou importe CSV em uma única transação.
+Use UTF-8, vírgula como separador e o mesmo cabeçalho do CSV exportado. A
+transferência comporta até 128 MiB.
+
+A aba **Backup e restauração** exporta a base escolhida em formato nativo
+`.dump` e importa arquivos desse formato de até 1 GiB em uma nova base.
+A restauração usa o papel do editor SQL com `CREATEDB` e sem associação a
+outros papéis. Use um dump de origem confiável. A imagem Docker inclui
+`pg_dump` e `pg_restore` da mesma linha do PostgreSQL empacotado.
 
 Prepare tabelas auxiliares em schema próprio ou em outra base. O schema
 operacional do Escritura é validado no início do aplicativo e segue o histórico
@@ -308,8 +323,7 @@ Os lançamentos de rotina continuam nas telas do Escritura.
 
 O painel administra as bases visíveis no servidor. O vínculo entre empresa e
 conexão operacional do ERP continua no banco central. **Backups remotos** gerencia
-a cópia do ambiente operacional. As ferramentas nativas de dump e restauração
-seguem disponíveis no terminal PostgreSQL.
+a cópia do ambiente operacional.
 
 ## Gerenciador MinIO
 
@@ -324,11 +338,19 @@ enviar arquivos de até 24 MiB por operação e baixar objetos. O envio preserva
 chave existente em caso de conflito. A exclusão de bucket exige que o MinIO o
 reconheça como vazio, incluindo versões e marcadores de exclusão. O histórico
 registra as alterações administrativas.
+Use **Copiar** para duplicar um objeto de até 24 MiB no mesmo bucket ou em
+outro bucket, com a chave de destino escolhida.
 
 A aba **Versionamento** permite consultar, ativar ou suspender o versionamento
 de buckets auxiliares. A consulta por chave completa permite acessar versões
 anteriores e baixar uma versão específica. A remoção de um marcador de exclusão
 pode tornar a versão anterior novamente visível.
+
+Em **Transferências**, exporte os objetos atuais do bucket ou do prefixo em ZIP
+e importe arquivos em uma pasta escolhida. A importação preserva chaves existentes
+e informa quantas foram gravadas. Cada ZIP comporta 2.000 entradas, 512 MiB
+no conjunto e 24 MiB por objeto. Inclua as versões históricas e as configurações
+do bucket nos procedimentos de recuperação da infraestrutura quando forem necessárias.
 
 Administradores podem operar também o bucket `ESCRITURA_MINIO_BUCKET`, conforme as
 permissões da chave S3. As operações de exclusão solicitam confirmação. O escopo

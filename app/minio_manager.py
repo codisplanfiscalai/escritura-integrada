@@ -12,7 +12,7 @@ from typing import Annotated, Literal
 from urllib.parse import quote, unquote_plus, urlencode, urlsplit
 from xml.etree import ElementTree
 
-from fastapi import APIRouter, Form, Request, UploadFile
+from fastapi import APIRouter, Form, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, SecretStr
 from starlette.background import BackgroundTask
@@ -53,6 +53,11 @@ class Object(Bucket):
 
 class Versions(Object):
     cursor: str | None = Field(default=None, max_length=1024)
+
+
+class ObjectCopy(Object):
+    target_bucket: str = Field(min_length=3, max_length=63)
+    target_key: str = Field(min_length=1, max_length=1024)
 
 
 class BucketAction(Bucket):
@@ -227,6 +232,18 @@ class MinioManager:
                    for item in root.findall('Contents')]
         return {'folders': folders, 'objects': objects, 'next_cursor': root.findtext('NextContinuationToken')}
 
+    def archive_objects(self, bucket, prefix):
+        query = {'list-type': '2', 'max-keys': str(PAGE_SIZE), 'prefix': validate_key(prefix), 'encoding-type': 'url'}
+        while True:
+            root = self.xml(bucket=bucket, query=query)
+            for item in root.findall('Contents'):
+                yield {'key': unquote_plus(item.findtext('Key', '')), 'size': integer_size(item.findtext('Size')),
+                       'etag': item.findtext('ETag', '').strip('"')}
+            cursor = root.findtext('NextContinuationToken')
+            if not cursor or cursor == query.get('continuation-token'):
+                break
+            query['continuation-token'] = cursor
+
     def version_list(self, target):
         query = {'versions': '', 'max-keys': str(PAGE_SIZE), 'encoding-type': 'url', 'prefix': validate_key(target.key)}
         if target.cursor:
@@ -278,6 +295,19 @@ class MinioManager:
                           extra={'if-none-match': '*', 'content-type': 'application/octet-stream'}) as reply:
             return {'key': target.key, 'etag': (reply.getheader('ETag') or '').strip('"')}
 
+    def copy_object(self, target):
+        destination = Object(bucket=validate_bucket(target.target_bucket), key=validate_key(target.target_key))
+        with self.request('GET', **self.object_args(target)) as reply:
+            size = integer_size(reply.getheader('Content-Length'))
+            if size is not None and size > MAX_UPLOAD:
+                raise DomainError('A cópia pelo gerenciador aceita objetos de até 24 MiB.', 413, 'minio_upload_limit')
+            data = reply.read(MAX_UPLOAD + 1)
+        if len(data) > MAX_UPLOAD:
+            raise DomainError('A cópia pelo gerenciador aceita objetos de até 24 MiB.', 413, 'minio_upload_limit')
+        if size is not None and len(data) != size:
+            raise DomainError('O MinIO retornou uma cópia incompleta.', 502, 'minio_unavailable')
+        return self.put(destination, data)
+
     def delete(self, target):
         with self.request('DELETE', statuses=(204,), **self.object_args(target)):
             return {'key': target.key}
@@ -296,6 +326,8 @@ class MinioManager:
 
 
 def register(app, db):
+    from . import minio_manager_transfer as transfer
+
     router = APIRouter(prefix=ROOT)
     manager = MinioManager.from_env() if not app.state.demo else None
 
@@ -332,7 +364,7 @@ def register(app, db):
     @router.get('')
     def status(request: Request):
         _, access = operator(request, available=False)
-        return {'available': manager is not None, 'upload_limit': MAX_UPLOAD, 'admin': access['admin']}
+        return {'available': manager is not None, 'upload_limit': MAX_UPLOAD, 'archive_limit': transfer.MAX_ARCHIVE, 'admin': access['admin']}
 
     @router.post('/buckets')
     def buckets(request: Request):
@@ -406,6 +438,12 @@ def register(app, db):
         action = 'version_delete' if payload.version_id is not None else 'object_delete'
         return mutate(user, action, payload, lambda: manager.delete(payload), key=payload.key)
 
+    @router.post('/copy-object')
+    def copy_object(request: Request, payload: ObjectCopy):
+        user, _ = operator(request, payload, admin=True)
+        target = Object(bucket=payload.target_bucket, key=payload.target_key)
+        return mutate(user, 'object_copy', target, lambda: manager.copy_object(payload), key=target.key)
+
     @router.post('/folder')
     def create_folder(request: Request, payload: Directory):
         user, _ = operator(request, admin=True)
@@ -426,6 +464,21 @@ def register(app, db):
         if len(data) > MAX_UPLOAD:
             raise DomainError('O upload pelo gerenciador aceita arquivos de até 24 MiB.', 413, 'minio_upload_limit')
         return mutate(user, 'object_upload', target, lambda: manager.put(target, data), key=key)
+
+    @router.get('/backup')
+    def backup(request: Request, bucket: Annotated[str, Query(min_length=3, max_length=63)],
+               prefix: Annotated[str, Query(max_length=1024)] = ''):
+        target = Bucket(bucket=bucket)
+        user, _ = operator(request, target, admin=True)
+        return mutate(user, 'bucket_export', target, lambda: transfer.capture(manager, bucket, prefix, db.data_dir))
+
+    @router.post('/restore')
+    def restore(request: Request, file: UploadFile,
+                bucket: Annotated[str, Form(min_length=3, max_length=63)],
+                prefix: Annotated[str, Form(max_length=1024)] = ''):
+        target = Bucket(bucket=bucket)
+        user, _ = operator(request, admin=True)
+        return mutate(user, 'bucket_import', target, lambda: transfer.import_archive(manager, bucket, prefix, file))
 
     @router.get('/history')
     def history(request: Request):

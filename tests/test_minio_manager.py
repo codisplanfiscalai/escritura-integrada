@@ -1,15 +1,17 @@
 """Fronteira administrativa e operações S3 em uma instância descartável."""
+from io import BytesIO
 import os
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
+from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
 
 from app.api import create_app
 from app.core import DomainError
-from app.minio_manager import BucketAction, MinioManager, parse_xml, validate_key
+from app.minio_manager import BucketAction, MinioManager, Object, parse_xml, validate_key
 
 ROOT = '/api/minio-manager'
 ENDPOINT = os.environ.get('ESCRITURA_MINIO_TEST_ENDPOINT')
@@ -84,6 +86,34 @@ class MinioManagerRealTests(unittest.TestCase):
                                   files={'file': ('fixture.txt', content, 'text/plain')})
         self.assertEqual(expected, result.status_code, result.text)
         return result.json()
+
+    def test_export_and_import_preserve_keys_and_existing_objects(self):
+        key = 'origem/relatório + 100%.txt'
+        self.upload(key, b'origem', bucket=self.protected)
+        self.addCleanup(self.minio.delete, Object(bucket=self.protected, key=key))
+        archive = self.client.get(ROOT + '/backup', params={'bucket': self.protected, 'prefix': 'origem/'})
+        self.assertEqual(200, archive.status_code, archive.text if not archive.is_success else '')
+        with ZipFile(BytesIO(archive.content)) as bundle:
+            self.assertEqual(b'origem', bundle.read(key))
+        restored_key = 'destino/' + key
+        self.addCleanup(self.minio.delete, Object(bucket=self.protected, key=restored_key))
+
+        def restore(content):
+            return self.client.post(ROOT + '/restore', data={'bucket': self.protected, 'prefix': 'destino'},
+                                    files={'file': ('arquivo.zip', content)})
+        self.assertEqual({'imported': 1, 'existing': 0}, restore(archive.content).json())
+        self.assertEqual({'imported': 0, 'existing': 1}, restore(archive.content).json())
+        self.assertEqual(b'origem', self.post('/download', bucket=self.protected, key=restored_key).content)
+        copied_key = 'copia/relatorio.txt'
+        self.addCleanup(self.minio.delete, Object(bucket=self.protected, key=copied_key))
+        copy = {'bucket': self.protected, 'key': restored_key, 'target_bucket': self.protected, 'target_key': copied_key}
+        self.post('/copy-object', **copy)
+        self.post('/copy-object', 409, **copy)
+        self.assertEqual(b'origem', self.post('/download', bucket=self.protected, key=copied_key).content)
+        malformed = BytesIO()
+        with ZipFile(malformed, 'w') as bundle:
+            bundle.writestr('../fora', 'ignorar')
+        self.assertEqual(422, restore(malformed.getvalue()).status_code)
 
     def test_bucket_object_and_version_workflow_with_managed_credentials(self):
         self.assertTrue(self.client.get(ROOT).json()['available'])

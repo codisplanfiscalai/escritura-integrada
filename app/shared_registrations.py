@@ -104,10 +104,14 @@ class SharedRegistrationsMixin:
             active = boolean(payload.get('active'),True)
             if old and old['active'] != active:
                 effect(conn,cid,routine(kind),'delete' if not active else 'edit')
+            if old and old['active'] and not active and kind == 'accountant':
+                from .accounting_responsibility import defaults
+                if defaults(conn)['accountant_id'] == rid:
+                    raise DomainError('Altere o contador padrão antes de desativá-lo.', 409, 'accountant_default_in_use')
             raw = payload.get('data',{})
             if not isinstance(raw,dict):
                 raise DomainError('Dados cadastrais inválidos.')
-            fields = (*FIELDS,'email','phone') if kind=='third-party' else ('crc','crc_state','category','email','phone')
+            fields = (*FIELDS,'email','phone') if kind=='third-party' else ('crc','crc_state','category','email','phone','ibge')
             data = {k:text(raw.get(k),k,k in {'crc','crc_state','category'},500) for k in fields}
             if kind=='accountant':
                 if len(tax_id)!=11:
@@ -115,6 +119,8 @@ class SharedRegistrationsMixin:
                 data['crc_state']=data['crc_state'].upper()
                 if data['crc_state'] not in UFS or data['category'] not in {'accountant','technician'}:
                     raise DomainError('Confira UF do CRC e categoria profissional.')
+                if data['ibge'] and (len(data['ibge']) != 7 or not data['ibge'].isascii() or not data['ibge'].isdigit()):
+                    raise DomainError('O código IBGE do domicílio do contador deve ter sete dígitos.')
             if kind=='third-party' and data['state'] and data['state'] not in UFS:
                 raise DomainError('UF inválida.')
             if not old and tax_id and conn.execute('SELECT 1 FROM shared_registrations WHERE kind=? AND tax_id=?',(kind,tax_id)).fetchone():
@@ -179,6 +185,10 @@ class SharedRegistrationsMixin:
             check_version(row,payload)
             self._registration_admin(conn)
             effect(conn,cid,routine(kind),'delete')
+            if kind == 'accountant':
+                from .accounting_responsibility import defaults
+                if defaults(conn)['accountant_id'] == rid:
+                    raise DomainError('Altere o contador padrão antes de desativá-lo.', 409, 'accountant_default_in_use')
             conn.execute('UPDATE shared_registrations SET active=0,version=version+1,updated_at=? WHERE id=?',(now(),rid))
             for company_id in {cid} | {link['company_id'] for link in conn.execute('SELECT company_id FROM shared_registration_links WHERE registration_id=?',(rid,))}:
                 audit(conn,company_id,actor,'deactivate','shared_registration',rid,{'preserved_local_links':True})

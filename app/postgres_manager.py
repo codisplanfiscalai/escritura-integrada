@@ -7,11 +7,11 @@ import json
 import os
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Form, Request, UploadFile
 from pydantic import BaseModel, Field, SecretStr
 
 from .core import DomainError, audit
-from . import tool_access
+from . import postgres_manager_transfer as transfer, tool_access
 
 ROOT = '/api/postgres-manager'
 SAFE_TRANSPORT = (
@@ -89,7 +89,7 @@ def pg_error(exc):
     elif isinstance(exc, psycopg.errors.QueryCanceled):
         status = 408
     elif isinstance(exc, psycopg.OperationalError) and not exc.sqlstate:
-        return DomainError('A conexão PostgreSQL falhou. Confira o login, a senha e a conexão SCRAM.',
+        return DomainError('A conexão PostgreSQL falhou. Confira o usuário e a senha configurados no servidor e a autenticação SCRAM.',
                            403, 'pg_connection')
     else:
         status = 400
@@ -514,7 +514,9 @@ def register(application, db):
         _, access = operator(request, available=False)
         return {'available': manager is not None, 'admin': access['admin'],
                 'active_database': manager.active_database if manager else None,
-                'active_schema': manager.active_schema if manager else None}
+               'active_schema': manager.active_schema if manager else None,
+               'transfer_available': bool(manager and access['admin'] and transfer.available()),
+               'transfer_limit': transfer.LIMIT}
 
     @router.post('/cluster')
     def cluster(request: Request):
@@ -618,6 +620,33 @@ def register(application, db):
         if payload.mode == 'read':
             return run()
         return mutate(user, 'sql_' + payload.mode, payload, run, payload.statement)
+
+    @router.get('/backup')
+    def backup(request: Request, database: Identifier):
+        target = Target(database=identifier(database))
+        user, _ = operator(request, target, admin=True)
+        return mutate(user, 'database_backup', target,
+                      lambda: transfer.download(manager, target.database, db.data_dir))
+
+    @router.post('/restore')
+    def restore(request: Request, database: Annotated[Identifier, Form()], file: UploadFile):
+        target = Target(database=identifier(database))
+        user, _ = operator(request, admin=True)
+        return mutate(user, 'database_restore', target,
+                      lambda: transfer.restore(manager, target.database, file, db.data_dir))
+
+    @router.post('/export-csv')
+    def export_csv(request: Request, payload: ObjectTarget):
+        user, _ = operator(request, payload, admin=True)
+        return mutate(user, 'table_export_csv', payload, lambda: transfer.export_csv(manager, payload, db.data_dir))
+
+    @router.post('/import-csv')
+    def import_csv(request: Request, file: UploadFile,
+                   database: Annotated[Identifier, Form()], schema_name: Annotated[Identifier, Form()],
+                   oid: Annotated[int, Form(gt=0, le=4_294_967_295)], kind: Annotated[Literal['table', 'partitioned'], Form()]):
+        target = ObjectTarget(database=database, schema_name=schema_name, oid=oid, kind=kind)
+        user, _ = operator(request, target, admin=True)
+        return mutate(user, 'table_import_csv', target, lambda: transfer.import_csv(manager, target, file))
 
     @router.get('/history')
     def history(request: Request):

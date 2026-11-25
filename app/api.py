@@ -85,6 +85,8 @@ def create_app(data_dir=None, demo=False):
     register_bulk_routes(application, core, actor=lambda request: request.state.session['user']['username'])
     from .shared_registration_api import register_routes as register_shared_routes
     register_shared_routes(application, core, actor=lambda request: request.state.session['user']['username'])
+    from .accounting_responsibility import register as register_accounting_responsibility
+    register_accounting_responsibility(application, database)
     from .third_party_api import register_third_party_routes
     register_third_party_routes(application, core, actor=lambda request: request.state.session['user']['username'])
     from .lookups import LookupService
