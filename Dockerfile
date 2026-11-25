@@ -1,6 +1,17 @@
 # syntax=docker/dockerfile:1.7.1
 ARG NODE_IMAGE
 ARG RUNTIME_IMAGE
+ARG POSTGRES_TOOLS_IMAGE
+
+FROM ${POSTGRES_TOOLS_IMAGE} AS postgres-tools
+RUN set -eu; mkdir -p /out/bin /out/lib; \
+    for tool in pg_dump pg_restore; do \
+      binary="/usr/lib/postgresql/${PG_MAJOR}/bin/${tool}"; \
+      test -x "$binary"; cp -L "$binary" /out/bin/; \
+      ldd "$binary" | awk '$2 == "=>" && $3 ~ /^\// && $1 !~ /^(libc|libm|libpthread|libdl|librt|libresolv|libutil)\.so/ {print $3}' \
+        | xargs -r cp -Lt /out/lib/; \
+    done
+
 FROM ${NODE_IMAGE} AS interface
 WORKDIR /frontend
 COPY frontend/package.json frontend/package-lock.json ./
@@ -30,6 +41,11 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 USER 10001:10001
 
 FROM reception-runtime AS app
+ADD --checksum=sha256:01f866e9c5f9b87c2b09116fa5d7c06695b106242d829a8bb32990c00312e891 --chmod=0755 https://github.com/minio/mc/releases/download/RELEASE.2025-08-13T08-35-41Z/mc.linux-amd64.RELEASE.2025-08-13T08-35-41Z /opt/escritura/minio/mc
+RUN /opt/escritura/minio/mc --version
+COPY --from=postgres-tools /out/ /opt/escritura/postgres/
+RUN LD_LIBRARY_PATH=/opt/escritura/postgres/lib /opt/escritura/postgres/bin/pg_dump --version \
+    && LD_LIBRARY_PATH=/opt/escritura/postgres/lib /opt/escritura/postgres/bin/pg_restore --version
 ARG APP_VERSION
 ARG SOURCE_REVISION
 ARG CONTENT_ID

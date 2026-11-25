@@ -39,11 +39,12 @@ fn cents(s: &str) -> Option<i64> {
     }
     Some(num)
 }
-fn month(s: &str) -> bool {
+pub(super) fn month(s: &str) -> bool {
     s.is_ascii()
         && s.len() == 7
         && s.as_bytes()[4] == b'-'
         && s[..4].bytes().all(|v| v.is_ascii_digit())
+        && s[5..].bytes().all(|v| v.is_ascii_digit())
         && matches!(s.get(5..).and_then(|v| v.parse::<u8>().ok()), Some(1..=12))
 }
 fn parse(raw: &[u8]) -> Option<Document> {
@@ -262,6 +263,10 @@ pub(crate) fn readable_xml(db: &Connection, raw: &[u8], est: &str) -> Result<boo
     Ok(doc.issuer == est || doc.recipients.iter().any(|id| id == est))
 }
 
+pub(super) fn fiscal_period(raw: &[u8]) -> Option<String> {
+    let document = parse(raw)?;
+    (!document.event && month(&document.period)).then_some(document.period)
+}
 pub fn archive(db: &Connection, sha: &str, raw: &[u8]) -> Result<()> {
     let est: String = db.query_row("SELECT est FROM binding WHERE id=1", [], |r| r.get(0))?;
     if let Some(d) = parse(raw).or_else(|| owned_xml(raw, &est)) {

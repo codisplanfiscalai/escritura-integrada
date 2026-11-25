@@ -35,6 +35,12 @@ class PeriodMixin:
             if not include_permissions:
                 return result
             cid, uid = result['active_company_id'], result['user']['id']
+            from .tool_access import grants_for, workspace_tools
+            admin = result['user']['role'] == 'admin'
+            grants = {} if admin else grants_for(conn, uid)
+            result['tools'] = workspace_tools(self.db, self.demo, admin, grants)
+            from .vendor_consoles import links
+            result['vendor_tools'] = links(self.db, self.demo, admin)
             result['permissions'] = {r:[a for a in actions.split() if decision(conn,uid,cid,r,a)['allowed']]
                                      for r,(_,actions) in ROUTINES.items()} if cid else {}
             result['available_modules'] = [m for m in (*BUSINESS_MODULES, 'auditor') if cid and module_readable(conn,uid,cid,m)]

@@ -354,8 +354,11 @@ class ServiceMigrationTests(PostgresFixture,Harness):
             self.assertEqual(before,snapshot())
             self.assertEqual('verified',restore_new(self.core.db,legacy_zip,verify_only=True)['status'])
             with self.core.db.read() as c:
-                self.assertEqual('assisted_receipts', c.execute('SELECT name FROM _escritura_migrations WHERE version=3').fetchone()[0])
-                self.assertEqual(migrations()[-1].version, c.execute('SELECT MAX(version) FROM _escritura_migrations').fetchone()[0])
+                history = c.execute('SELECT version,name,checksum FROM _escritura_migrations ORDER BY version').fetchall()
+                self.assertEqual(
+                    [(migration.version, migration.name, migration.checksum) for migration in migrations()],
+                    [tuple(row.values()) for row in history],
+                )
                 self.assertEqual('nfse:1:'+MATRIX+':outgoing:'+f'{31:050d}',c.execute('SELECT business_key FROM documents WHERE id=?',(did,)).fetchone()[0])
             self.assertEqual(MATRIX,vault.load(cid,MATRIX,'nfse_adn','production').tax_id)
             simulated=reprocess(self.core,cid,MATRIX,'2026-11',self.uid)

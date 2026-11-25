@@ -82,7 +82,7 @@ def _consolidate_native_sped(payload, *, company_tax_id, competence, enabled=Fal
         raise DomainError('Competência do EFD difere da consulta.', 409, 'period_mismatch')
     if partial_block_c:
         # Only the current bookkeeping projection can use this internal adapter.
-        if any(r[0] not in {'0000', 'C001', 'C100', 'C190', 'C990'} for r in records):
+        if any(r[0] not in {'0000', '0001', '0100', '0990', 'C001', 'C100', 'C190', 'C990'} for r in records):
             raise DomainError('Recorte de escrituração contém registro ainda não suportado pelo adaptador.')
         if any(sum(r[0] == code for r in records) != 1 for code in ('C001', 'C990')):
             raise DomainError('Recorte deve conter um C001 e um C990.')
@@ -192,11 +192,14 @@ def _consolidate_native_sped(payload, *, company_tax_id, competence, enabled=Fal
             output.append(lines[index])
         index += 1
     if obs not in existing:
-        at = next(i for i, line in enumerate(output) if _fields(line)[0] == ('C001' if partial_block_c else '0990'))
-        output.insert(at, _record('0460', [obs, OBS_DESCRIPTION]))
-    for prefix, closer in ((('C', 'C990'),) if partial_block_c else (('0', '0990'), ('C', 'C990'))):
-        count = sum(_fields(line)[0].startswith(prefix) for line in output)
+        closer = '0990' if any(_fields(line)[0] == '0990' for line in output) else 'C001'
         at = next(i for i, line in enumerate(output) if _fields(line)[0] == closer)
+        output.insert(at, _record('0460', [obs, OBS_DESCRIPTION]))
+    for prefix, closer in (('0', '0990'), ('C', 'C990')):
+        at = next((i for i, line in enumerate(output) if _fields(line)[0] == closer), None)
+        if at is None:
+            continue
+        count = sum(_fields(line)[0].startswith(prefix) for line in output)
         output[at] = _record(closer, [count])
     block9 = []
     if not partial_block_c:

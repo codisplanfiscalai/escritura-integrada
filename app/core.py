@@ -318,8 +318,16 @@ class Core:
         return self.session(token)
 
     def companies(self):
+        from .accounting_responsibility import assignments
         with self.db.read() as conn:
-            return [dict(row) | {"profile": json.loads(row["profile_json"])} for row in conn.execute("SELECT * FROM companies ORDER BY lower(code)")]
+            responsibility = assignments(conn)
+            result = []
+            for row in conn.execute("SELECT * FROM companies ORDER BY lower(code)"):
+                company = dict(row) | {"profile": json.loads(row["profile_json"])}
+                if row['id'] in responsibility:
+                    company['accounting_responsibility'] = responsibility[row['id']]
+                result.append(company)
+            return result
 
     def _company_values(self, payload, previous=None):
         values = {key: text(payload.get(key, previous.get(key, "") if previous else ""), key, key in {"code", "name", "tax_id", "regime"}, 500) for key in COMPANY_FIELDS if key != "profile_json"}
@@ -348,6 +356,9 @@ class Core:
             initialize_exercises(conn, cid)
             if initial:
                 self._default_accounts(conn, cid)
+            if 'accounting_responsibility' in payload:
+                from .accounting_responsibility import save_assignment
+                save_assignment(conn, cid, payload['accounting_responsibility'], actor)
             audit(conn, cid, actor, "create", "company", cid, {"code": values["code"], "default_accounts": initial})
             return company_row(conn, cid)
 
@@ -361,6 +372,9 @@ class Core:
                     if conn.execute(f"SELECT 1 FROM {table} WHERE company_id=? LIMIT 1", (company_id,)).fetchone():
                         raise DomainError("O CNPJ não pode ser trocado após registrar movimentos ou importações. Cadastre a outra pessoa jurídica separadamente.", 409, "company_identity_in_use")
             conn.execute(f"UPDATE companies SET {','.join(key+'=?' for key in COMPANY_FIELDS)},version=version+1,updated_at=? WHERE id=?", (*values.values(), now(), company_id))
+            if 'accounting_responsibility' in payload:
+                from .accounting_responsibility import save_assignment
+                save_assignment(conn, company_id, payload['accounting_responsibility'], actor)
             changed = {k: {"before": old[k], "after": v} for k, v in values.items() if old[k] != v}
             audit(conn, company_id, actor, "update", "company", company_id, changed)
             return company_row(conn, company_id)

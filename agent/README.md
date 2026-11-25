@@ -1,4 +1,4 @@
-# Escritura Sync 0.4.0
+# Escritura Sync 0.5.0
 
 O sincronizador usa o template Tauri desktop 1.2.0 fornecido pela Codisplan. A interface Vue administra um monitor Rust que mantém a fila local e entrega documentos ao Escritura por HTTPS.
 
@@ -9,6 +9,8 @@ Os botões **Consultar CNPJ** e **Consultar IE** usam o cadastro local autorizad
 Na atualização da 0.3.0, o agente importa os usuários legados e reaproveita a fila, as origens, os tokens, os documentos e os protocolos existentes. Após autenticar, a senha legada passa ao formato do núcleo. O banco SQLite local do agente é independente do PostgreSQL do servidor.
 
 ## Primeira instalação
+
+No Escritura, **Ferramentas → Downloads** oferece os instaladores para a versão em execução. A sessão do Escritura dá acesso ao download. A imagem da release inclui os arquivos conferidos, e a aplicação os replica no MinIO configurado. Os instaladores por plataforma também ficam nos artefatos da execução de entrega.
 
 1. No Escritura, abra **Cadastros → Empresas → editar empresa → Sincronizador**. Identifique a instalação, selecione matriz ou estabelecimento e escolha se o cliente pode consultar a apuração documental. Clique em **Emitir token**. Copie o token e a URL indicada nessa aba.
 2. Instale o EXE no Windows, copie o aplicativo do DMG para Aplicativos no macOS ou instale o DEB no Linux. Abra **Escritura Sync**, abra Primeiro acesso e defina a senha do usuário master que aparece na tela (por padrão, admin). Nas próximas aberturas, a tela inicial exige usuário e senha. Fechar para a bandeja bloqueia a sessão.
@@ -46,6 +48,8 @@ O HTTP 202 local confirma a gravação dos bytes na fila. O HTTP 202 do Escritur
 
 ## Relatórios e apuração local
 
+**Documentos fiscais**, na página inicial e na visão fiscal da Sincronização, mostra arquivos validados, em revisão, com validação parcial ou pendentes. Selecione a competência e clique em um total para abrir a fila filtrada. A competência vem do XML ou do retorno de processamento do Escritura. Arquivos sem competência ficam na visão geral.
+
 **Ferramentas → Sincronização → Arquivos e histórico** permite pesquisar arquivo, chave, hash e protocolo e consultar o motivo de uma revisão. A guia **Relatórios** resume arquivos distintos por mês de coleta, origem inicial, situação e volume, com impressão e exportação CSV.
 
 Na guia **Prévia de arquivos**, escolha um arquivo local de até 8 MiB. A conferência lê o arquivo em memória, antes de qualquer coleta. Em uma instalação vinculada, a estrutura fica disponível também para empresas que usam somente o transporte de arquivos. Para XML, apresenta raiz, namespace, versão, grupos e elementos. Para SPED, conta os tipos de registro. Para ZIP, lista os membros e permite inspecionar os arquivos internos.
@@ -62,7 +66,7 @@ O vínculo de transporte identifica uma instalação e um estabelecimento. As in
 
 ## Atualização e armazenamento
 
-A versão 0.4.0 conserva o identificador do instalador e o perfil `EscrituraSync`. Para atualizar a partir das versões 0.1 ou 0.2, encerre o painel e o serviço antes de substituir o executável. Preserve o diretório de dados da conta. No primeiro acesso crie o administrador local. A fila e os protocolos anteriores permanecem nesse diretório. Atualize o receptor do Escritura para a versão desta PR antes de conectar o novo agente.
+A versão 0.5.0 conserva o identificador do instalador e o perfil `EscrituraSync`. Para atualizar a partir das versões 0.1 ou 0.2, encerre o painel e o serviço antes de substituir o executável. Preserve o diretório de dados da conta. No primeiro acesso crie o administrador local. A fila e os protocolos anteriores permanecem nesse diretório. Atualize o receptor do Escritura para a versão desta PR antes de conectar o novo agente.
 
 Em **Empresas → Configurar → Atualizações**, cadastre a chave pública do distribuidor conferindo a impressão digital por um canal independente. Selecione o executável e o manifesto assinados. O supervisor testa a nova versão e recupera a anterior se a inicialização falhar. A chave privada permanece com o distribuidor. O utilitário `packaging/sign-update.py` gera manifestos e assina os executáveis.
 

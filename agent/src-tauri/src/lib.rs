@@ -151,6 +151,7 @@ pub fn run() {
             desktop::install_update,
             desktop::control,
             desktop::list_files,
+            desktop::fiscal_overview,
             desktop::inspect_file,
             desktop::configure_folders,
             desktop::frontend_ready,

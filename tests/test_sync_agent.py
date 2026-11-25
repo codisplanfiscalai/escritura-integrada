@@ -120,7 +120,7 @@ class IntakeSchemaUpgradeTests(unittest.TestCase):
         import psycopg
         from psycopg import sql
         from app import postgres_operational as pg, postgres_transfer as transfer
-        from app.postgres_intake_history import historical_plan
+        from app.postgres_intake_history import historical_plan, intake_tables_at
 
         dsn = os.environ["ESCRITURA_POSTGRES_TEST_DSN"]
         schema = "intake_legacy_" + uuid.uuid4().hex
@@ -141,7 +141,7 @@ class IntakeSchemaUpgradeTests(unittest.TestCase):
                                  (b'<exemplo/>',))
                 old_backup = Path(folder) / "historico.zip"
                 with patch.object(transfer, 'migrations', return_value=legacy), \
-                     patch.object(transfer, 'tables_at', return_value=pg.tables_at(6)):
+                     patch.object(transfer, 'tables_at', return_value=intake_tables_at(len(legacy), legacy, pg.tables_at)):
                     transfer.capture(raw, old_backup)
                 with self.assertRaises(pg.MigrationHistoryError):
                     pg.OperationalDatabase(settings,folder,upgrade=False)

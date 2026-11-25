@@ -17,11 +17,13 @@ import {
   invoke,
   command,
   date,
+  formatCompetence,
   pathLabel,
   stateLabel,
   type Entry,
 } from '../agent'
 const filter = ref('all'),
+  period = ref(''),
   term = ref(''),
   page = ref(0),
   total = ref(0),
@@ -34,6 +36,7 @@ let generation = 0,
 const columns = [
   { key: 'name', label: 'Arquivo' },
   { key: 'kind', label: 'Conteúdo' },
+  { key: 'competence', label: 'Competência' },
   { key: 'state', label: 'Situação' },
   { key: 'when', label: 'Última entrega' },
 ]
@@ -42,6 +45,7 @@ const rows = computed(() =>
     id: f.id,
     name: f.name,
     kind: f.kind || 'Sem identificação',
+    competence: formatCompetence(f.competence),
     state: stateLabel(f),
     when: date(f.delivered),
   })),
@@ -52,7 +56,7 @@ async function load() {
   try {
     const r = await invoke<{ files: Entry[]; total: number; page: number }>(
       'list_files',
-      { filter: filter.value, term: term.value, page: page.value },
+      { filter: filter.value, term: term.value, page: page.value, period: period.value },
     )
     if (rev !== generation) return
     items.value = r.files
@@ -73,19 +77,21 @@ function schedule() {
 }
 const route = useRoute()
 watch(
-  () => [route.path, route.query.situacao],
+  () => [route.path, route.query.situacao, route.query.competencia],
   () => {
     if (route.path !== '/sincronizacao') return
     const value = route.query.situacao
     filter.value =
       typeof value === 'string' &&
-      ['pending', 'error', 'delivered', 'review'].includes(value)
+      ['pending', 'error', 'delivered', 'review', 'valid', 'invalid', 'partial', 'awaiting'].includes(value)
         ? value
         : 'all'
+    const competence = route.query.competencia
+    period.value = typeof competence === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(competence) ? competence : ''
   },
   { immediate: true },
 )
-watch([filter, term], () => {
+watch([filter, term, period], () => {
   page.value = 0
   schedule()
 })
@@ -129,8 +135,13 @@ async function act() {
           <option value="error">Reenvio ou correção</option>
           <option value="delivered">Recebido pelo Escritura</option>
           <option value="review">Revisão no Escritura</option>
+          <option value="valid">Validados pelo Escritura</option>
+          <option value="invalid">Rejeitados ou em revisão</option>
+          <option value="partial">Validação parcial</option>
+          <option value="awaiting">Aguardando validação</option>
         </select></label
       >
+      <label>Competência fiscal<input v-model="period" type="month" /></label>
     </div>
     <p v-if="error" role="alert">{{ error }}</p>
     <BaseDataGrid
@@ -163,12 +174,14 @@ async function act() {
     <AppModal
       :open="!!selected"
       :title="selected?.name || 'Arquivo'"
-      width="lg"
+      width="xl"
       @close="selected = null"
       ><template v-if="selected"
         ><dl class="sync-kv">
           <dt>Situação</dt>
           <dd>{{ stateLabel(selected) }}</dd>
+          <dt>Competência fiscal</dt>
+          <dd>{{ formatCompetence(selected.competence) }}</dd>
           <dt>Origem</dt>
           <dd>
             {{

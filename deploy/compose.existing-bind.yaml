@@ -10,6 +10,64 @@
             "create_host_path": false
           }
         }
+      ],
+      "depends_on": {
+        "app-data-init": {
+          "condition": "service_healthy"
+        }
+      }
+    },
+    "app-data-init": {
+      "image": "${ESCRITURA_IMAGE:?Use a imagem publicada ou o pacote de deploy da release}",
+      "pull_policy": "always",
+      "platform": "linux/amd64",
+      "user": "0:0",
+      "entrypoint": [
+        "python",
+        "-m",
+        "app.container_data",
+        "--serve"
+      ],
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "./data/app",
+          "target": "/data",
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ],
+      "network_mode": "none",
+      "read_only": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "cap_add": [
+        "CHOWN",
+        "DAC_OVERRIDE",
+        "FOWNER",
+        "SETUID",
+        "SETGID"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "restart": "unless-stopped",
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "test",
+          "-f",
+          "/run/escritura-init/ready"
+        ],
+        "interval": "2s",
+        "timeout": "2s",
+        "retries": 3,
+        "start_period": "60s"
+      },
+      "tmpfs": [
+        "/run/escritura-init:rw,noexec,nosuid,nodev,size=1m,uid=10001,gid=10001,mode=0700"
       ]
     }
   }

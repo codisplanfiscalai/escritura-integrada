@@ -5,16 +5,18 @@ import BasePage from "../../components/base/BasePage.vue";
 import QueuePage from "../../modules/sincronizador/pages/QueuePage.vue";
 import ReportsPage from "../../modules/sincronizador/pages/ReportsPage.vue";
 import FileInspection from "../../modules/sincronizador/components/FileInspection.vue";
+import FiscalOverview from "../../modules/sincronizador/components/FiscalOverview.vue";
 import { date, failure, refresh, snapshot, workerLabel } from "../../modules/sincronizador/agent";
 import { desktopAgent, syncLocation } from "../../modules/sincronizador/navigation";
 const route = useRoute(), router = useRouter();
 const tabs = computed(() => [
+  { key: "visao", label: "Visão fiscal" },
   { key: "arquivos", label: "Arquivos e histórico" },
   { key: "previa", label: "Prévia de arquivos" },
   { key: "relatorios", label: "Relatórios" },
   ...(snapshot.value?.local_analytics ? [{ key: "apuracao", label: "Apuração documental" }] : []),
 ]);
-const current = computed(() => tabs.value.find(item => item.key === route.query.aba)?.key || "arquivos");
+const current = computed(() => tabs.value.find(item => item.key === route.query.aba)?.key || "visao");
 onMounted(() => { if (desktopAgent()) void refresh(); });
 </script>
 
@@ -32,7 +34,8 @@ onMounted(() => { if (desktopAgent()) void refresh(); });
         <button v-for="tab in tabs" :key="tab.key" type="button" class="secondary"
           :aria-current="tab.key === current ? 'page' : undefined" @click="router.replace(syncLocation(tab.key))">{{ tab.label }}</button>
       </nav>
-      <QueuePage v-if="current === 'arquivos'" />
+      <FiscalOverview v-if="current === 'visao'" />
+      <QueuePage v-else-if="current === 'arquivos'" />
       <FileInspection v-else-if="current === 'previa'" />
       <ReportsPage v-else :analysis="current === 'apuracao'" />
     </template>

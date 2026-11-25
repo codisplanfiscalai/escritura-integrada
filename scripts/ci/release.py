@@ -497,7 +497,7 @@ def main():
                 except StaleRun as exc:
                     result = {'proceed': False, 'needs_release': False, 'reason': str(exc)}
                 write_json(args.output, result)
-                outputs({key: result.get(key, '') for key in ('proceed', 'needs_release', 'already_released', 'version', 'source_sha', 'branch', 'channel', 'delivery_mode')})
+                outputs({key: result.get(key, '') for key in ('proceed', 'needs_release', 'already_released', 'version', 'source_sha', 'trigger_sha', 'branch', 'channel', 'delivery_mode')})
             else:
                 plan = json.loads(Path(args.plan).read_text(encoding='utf-8'))
                 if args.command == 'guard':

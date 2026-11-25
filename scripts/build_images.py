@@ -136,6 +136,7 @@ def build_args(name, manifest, catalog, publish):
         args["RUNTIME_IMAGE"] = base["repository"] + "@" + base["digest"] if publish else base["reference"]
         if name == "app":
             args["NODE_IMAGE"] = catalog["upstreams"]["node"]["reference"]
+            args["POSTGRES_TOOLS_IMAGE"] = catalog["upstreams"]["postgres"]["reference"]
             args["APP_VERSION"] = manifest["version"]
         else:
             source = catalog["minio_source"]

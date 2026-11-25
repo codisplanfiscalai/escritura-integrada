@@ -114,6 +114,12 @@ class HandoffTests(unittest.TestCase):
         with self.assertRaises(ValueError): self.check()
 
 
+class FullDeliveryTests(unittest.TestCase):
+    def test_develop_and_main_require_complete_delivery_by_default(self):
+        self.assertEqual(delivery_mode('develop'), 'full')
+        self.assertEqual(delivery_mode('main'), 'full')
+
+
 class DeliveryTests(unittest.TestCase):
     def fixture(self):
         value = full.DevelopAliasTests(); value.setUp(); self.addCleanup(value.doCleanups)
@@ -122,11 +128,12 @@ class DeliveryTests(unittest.TestCase):
         value.pub = receipt(value.ci, value.images, env)
         return value
 
-    def test_pause_applies_only_develop_and_resume_is_explicit(self):
+    def setUp(self):
+        self.enterContext(patch('scripts.ci.delivery_policy.DEVELOP_DESKTOP_ENABLED', False))
+
+    def test_pause_remains_supported_only_on_develop(self):
         self.assertEqual(delivery_mode('develop'), 'ghcr_only')
         self.assertEqual(delivery_mode('main'), 'full')
-        with patch('scripts.ci.delivery_policy.DEVELOP_DESKTOP_ENABLED', True):
-            self.assertEqual(delivery_mode('develop'), 'full')
         value = self.fixture(); value.ci.update(branch='main', channel='production', tag='v1.0.0', version='1.0.0')
         with self.assertRaises(ValueError): validate_plan(value.ci)
 

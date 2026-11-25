@@ -24,6 +24,7 @@ export interface Entry {
   hold: string | null
   processing: string | null
   detail: string | null
+  competence?: string | null
 }
 export interface Folder {
   path: string
@@ -105,6 +106,11 @@ export function date(ts: number | null | undefined) {
 }
 export function cnpj(id: string) {
   return id.replace(/^(.{2})(.{3})(.{3})(.{4})(.{2})$/, '$1.$2.$3/$4-$5')
+}
+export function formatCompetence(value?: string | null) {
+  return value?.split(', ').map(month => /^\d{4}-\d{2}$/.test(month)
+    ? month.slice(5) + '/' + month.slice(0, 4)
+    : month).join(', ') || 'Não identificada'
 }
 export function pathLabel(path: string) {
   return path.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\/, '')

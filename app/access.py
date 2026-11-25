@@ -31,9 +31,11 @@ def normalize_permissions(value):
 
 class AccessMixin:
     def _user(self,conn,uid):
+        from .tool_access import grants_for
         r=conn.execute('SELECT id,username,role,active,version FROM users WHERE id=?',(uid,)).fetchone()
         if not r:raise DomainError('Usuário não encontrado.',404)
         return dict(r)|{'active':bool(r['active']),
+            'tools_access':grants_for(conn,uid),
             'company_ids':[x[0] for x in conn.execute('SELECT company_id FROM user_companies WHERE user_id=?',(uid,))],
             'group_ids':[x[0] for x in conn.execute('SELECT group_id FROM group_users WHERE user_id=?',(uid,))],
             'company_access':[dict(x) for x in conn.execute('SELECT company_id,effect FROM user_company_access WHERE user_id=?',(uid,))],
@@ -59,6 +61,7 @@ class AccessMixin:
             if cid in company_rules or row.get('effect') not in {'allow','deny'}:raise DomainError('Exceção de empresa inválida ou repetida.')
             company_rules[cid]=row['effect']
         with self.db.transaction() as conn:
+            from .tool_access import validate_grants, write_meta
             old=self._user(conn,item_id) if item_id else None
             if old:
                 check_version(old,payload)
@@ -83,6 +86,8 @@ class AccessMixin:
             for gid in groups:conn.execute('INSERT INTO group_users VALUES(?,?)',(gid,item_id))
             for cid,effect in company_rules.items():conn.execute('INSERT INTO user_company_access VALUES(?,?,?)',(item_id,cid,effect))
             for p in permissions:conn.execute('INSERT INTO user_permissions VALUES(?,?,?,?,?)',(item_id,p['company_id'],p['routine'],p['action'],p['effect']))
+            if 'tools_access' in payload:
+                write_meta(conn, f'tool_grants:{item_id}', validate_grants(payload['tools_access']))
             result=self._user(conn,item_id)
             audit(conn,None,actor,'update' if old else 'create','user',item_id,{'before':old,'after':result,'password_changed':bool(hashed)})
             return result

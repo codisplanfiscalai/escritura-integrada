@@ -492,6 +492,15 @@ fn refresh_receipt(db: &Connection, http: &Client, c: &Config) -> Result<()> {
         ) {
             tx.execute("INSERT INTO receipt_members(parent,position,name,sha,layout,state) VALUES(?,?,?,?,?,?)",
                 params![sha, position, name, hash, file["layout"].as_str().unwrap_or(""), file["state"].as_str().unwrap_or("")])?;
+            if let Some(period) = file["competence"]
+                .as_str()
+                .filter(|value| crate::documents::month(value))
+            {
+                tx.execute(
+                    "INSERT OR IGNORE INTO file_competence VALUES(?,?)",
+                    params![sha, period],
+                )?;
+            }
         }
     }
     if crate::access::analytics(&tx)? {

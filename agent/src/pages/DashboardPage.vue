@@ -24,6 +24,8 @@ import DashboardRecentEvents from "../components/dashboard/DashboardRecentEvents
 import DashboardChartCard from "../components/dashboard/DashboardChartCard.vue";
 import DashboardModuleStatus from "../components/dashboard/DashboardModuleStatus.vue";
 import AppPageTitleBar from "../components/base/AppPageTitleBar.vue";
+import FiscalOverview from "../modules/sincronizador/components/FiscalOverview.vue";
+import { desktopAgent } from "../modules/sincronizador/navigation";
 
 const loading = ref(false);
 const stats = ref<Record<string, unknown>>({});
@@ -36,6 +38,7 @@ const dashboardWidgets = ref({
   modules: true,
   recentEvents: true,
   charts: true,
+  fiscal: true,
 });
 
 const session = useSessionStore();
@@ -80,6 +83,7 @@ function resetDashboardWidgets() {
     modules: true,
     recentEvents: true,
     charts: true,
+    fiscal: true,
   };
 }
 
@@ -190,6 +194,10 @@ onMounted(load);
           ><input v-model="dashboardWidgets.charts" type="checkbox" />
           Gráficos</label
         >
+        <label v-if="desktopAgent() && session.can('sync:view')">
+          <input v-model="dashboardWidgets.fiscal" type="checkbox" />
+          Documentos fiscais
+        </label>
       </div>
       <div class="dashboard-customizer-actions">
         <button class="secondary" type="button" @click="resetDashboardWidgets">
@@ -207,6 +215,8 @@ onMounted(load);
 
     <div v-if="error" class="alert error">{{ error }}</div>
     <div v-if="loading" class="muted-text">Carregando indicadores reais...</div>
+
+    <FiscalOverview v-if="dashboardWidgets.fiscal && desktopAgent() && session.can('sync:view')" />
 
     <section v-if="dashboardWidgets.metrics" class="dashboard-metrics-grid">
       <DashboardMetricCard

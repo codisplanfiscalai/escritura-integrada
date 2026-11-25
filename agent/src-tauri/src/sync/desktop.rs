@@ -240,15 +240,25 @@ pub(crate) async fn inspect_file(
     .map_err(|err| err.to_string())?
 }
 #[tauri::command]
-pub(crate) fn list_files(
+pub(crate) async fn list_files(
     filter: String,
     term: String,
     page: u32,
+    period: Option<String>,
 ) -> Result<serde_json::Value, String> {
     check(false)?;
-    queue::open()
-        .and_then(|db| operations::files(&db, &filter, &term, page))
-        .map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        rpc(|db| operations::files(db, &filter, &term, page, period.as_deref().unwrap_or("")))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub(crate) async fn fiscal_overview(period: String) -> Result<Value, String> {
+    check(false)?;
+    tauri::async_runtime::spawn_blocking(move || rpc(|db| operations::fiscal_overview(db, &period)))
+        .await
+        .map_err(|e| e.to_string())?
 }
 #[tauri::command]
 pub(crate) fn control(action: String, sha: Option<String>) -> Result<(), String> {

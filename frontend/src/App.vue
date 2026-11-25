@@ -1,5 +1,5 @@
 <script setup>
-import {ref,computed,onMounted,watch} from 'vue';
+import {ref,computed,onMounted,watch,defineAsyncComponent} from 'vue';
 import {version as applicationVersion} from '../package.json';
 import WorkspaceTabs from './components/WorkspaceTabs.vue';
 import WorkspaceContext from './components/WorkspaceContext.vue';
@@ -9,8 +9,10 @@ import AssessmentsView from './views/AssessmentsView.vue';import ProsoftView fro
 import AssistedView from './views/AssistedView.vue';
 import StorageView from './views/StorageView.vue';
 import BackupsView from './views/BackupsView.vue';
+import DownloadsView from './views/DownloadsView.vue';
 import DockerUpdatesView from './views/DockerUpdatesView.vue';
 import GlobalPlansView from './views/GlobalPlansView.vue';
+import AccountingOfficesView from './views/AccountingOfficesView.vue';
 import CfopView from './views/CfopView.vue';
 import AuditorView from './views/AuditorView.vue';
 import ModuleImportView from './views/ModuleImportView.vue';
@@ -25,6 +27,10 @@ import ServiceBooksView from './views/ServiceBooksView.vue';
 import FiscalSalesAccountingView from './views/FiscalSalesAccountingView.vue';
 import DocumentsView from './views/DocumentsView.vue';import FinanceView from './views/FinanceView.vue';import ImportView from './views/ImportView.vue';import ReconcileView from './views/ReconcileView.vue';import ReportsView from './views/ReportsView.vue';import SettingsView from './views/SettingsView.vue';import PeriodsView from './views/PeriodsView.vue';
 import {state,company,api,refreshSession,activate,notify,answer,ask,can,moduleNames} from './lib/workspace';import {taxId,normalized} from './lib/format';
+const PostgresManagerView = defineAsyncComponent(() => import('./views/PostgresManagerView.vue'));
+const MinioAdministrationView = defineAsyncComponent(() => import('./views/MinioAdministrationView.vue'));
+const SqliteManagerView = defineAsyncComponent(() => import('./views/SqliteManagerView.vue'));
+const LocalStorageManagerView = defineAsyncComponent(() => import('./views/LocalStorageManagerView.vue'));
 const menus=[
 {id:'dashboard',label:'Visão geral',icon:'dashboard',component:DashboardView,module:null},
 {id:'documents',label:'Escrituração e documentos',icon:'documents',component:DocumentsView,module:'fiscal',routine:'fiscal.documents'},
@@ -36,6 +42,7 @@ const menus=[
 {id:'imports',label:'Importações fiscais',icon:'import',component:ImportView,module:'fiscal',routine:'fiscal.imports'},
 {id:'companies',label:'Empresas',icon:'building',component:CompaniesView,module:'registrations'},
 {id:'third-parties',label:'Terceiros',icon:'building',component:SharedRegistrationsView,module:'registrations',routine:'fiscal.shared_parties',props:{kind:'third-party'}},
+{id:'accounting-offices',label:'Escritórios contábeis',icon:'building',component:AccountingOfficesView,module:'registrations',admin:true},
 {id:'accountants',label:'Contadores',icon:'building',component:SharedRegistrationsView,module:'registrations',routine:'accounting.accountants',props:{kind:'accountant'}},
 {id:'local-parties',label:'Vínculos locais de terceiros',icon:'building',component:MastersView,module:'registrations',routine:'fiscal.masters',props:{area:'parties'}},
 {id:'masters',label:'Produtos e serviços',icon:'building',component:MastersView,module:'fiscal',routine:'fiscal.masters',props:{area:'fiscal'}},
@@ -72,13 +79,18 @@ const menus=[
 {id:'financial-periods',label:'Competências financeiras',icon:'periods',component:PeriodsView,module:'financial',routine:'financial.periods',props:{module:'financial'}},
 {id:'social-periods',label:'Competências sociais',icon:'periods',component:PeriodsView,module:'social',routine:'social.periods',props:{module:'social'}},
 {id:'users',label:'Usuários e acessos',icon:'shield',component:UsersView,module:'system',admin:true},
+{id:'postgres-manager',label:'Bases de dados',icon:'layers',component:PostgresManagerView,module:'tools',tool:'postgres'},
+{id:'sqlite-manager',label:'Banco SQLite',icon:'layers',component:SqliteManagerView,module:'tools',tool:'sqlite',admin:true},
+{id:'minio-manager',label:'MinIO',icon:'folder',component:MinioAdministrationView,module:'tools',tool:'minio'},
+{id:'local-storage-manager',label:'Armazenamento local',icon:'folder',component:LocalStorageManagerView,module:'tools',tool:'local-files',admin:true},
+{id:'downloads',label:'Downloads',icon:'download',component:DownloadsView,module:'tools'},
 {id:'backups',label:'Backups remotos',icon:'folder',component:BackupsView,module:'system',admin:true},
 {id:'docker-updates',label:'Atualização da aplicação',icon:'refresh',component:DockerUpdatesView,module:'system',admin:true},
 {id:'groups',label:'Grupos de usuários',icon:'layers',component:GroupsView,module:'system',admin:true},
 {id:'storage',label:'Arquivos e backup',icon:'folder',component:StorageView,module:'system',routine:'system.storage'},
 {id:'audit',label:'Auditoria',icon:'shield',component:SettingsView,module:'system',routine:'system.audit',props:{initialSection:'audit'}}];
-const permittedMenus=computed(()=>menus.filter(m=>(!m.admin||state.session?.user?.role==='admin')&&(!m.routine||can(m.routine))));
-const navGroups=computed(()=>Object.entries({registrations:'Cadastros',...moduleNames}).map(([id,name])=>({id,name,items:permittedMenus.value.filter(m=>m.module===id)})).filter(g=>g.items.length));
+const permittedMenus=computed(()=>menus.filter(m=>(!m.admin||state.session?.user?.role==='admin')&&(!m.routine||can(m.routine))&&(!m.tool||state.session?.tools?.includes(m.tool))));
+const navGroups=computed(()=>Object.entries({registrations:'Cadastros',...moduleNames,tools:'Ferramentas'}).map(([id,name])=>({id,name,items:permittedMenus.value.filter(m=>m.module===id)})).filter(g=>g.items.length));
 
 const workspaceKey=ref(0);let navigationId=0;
 const openTabs=ref([OVERVIEW_TAB_ID]),mobileMenu=ref(false),search=ref(''),searchOpen=ref(false),confirmInput=ref('');
@@ -87,9 +99,30 @@ const current=computed(()=>permittedMenus.value.find(x=>x.id===state.tab)||menus
 watch(permittedMenus,items=>{const ids=new Set(items.map(m=>m.id));openTabs.value=openTabs.value.filter(id=>ids.has(id));if(!ids.has(state.tab))state.tab='dashboard';});const filteredMenu=computed(()=>permittedMenus.value.filter(x=>normalized(x.label).includes(normalized(search.value))));const filteredCompanies=computed(()=>state.companies.filter(x=>normalized(`${x.code} ${x.name} ${x.tax_id}`).includes(normalized(search.value))));
 const login=ref({username:'',password:''}),loginError=ref(''),loginBusy=ref(false);
 watch(()=>state.tab,id=>{if(!openTabs.value.includes(id))openTabs.value.push(id);mobileMenu.value=false;});watch(()=>state.confirm,()=>{confirmInput.value='';});
-async function initialize(){try{await refreshSession();if(!state.companyId&&state.session?.authenticated)state.tab='companies';}catch(e){loginError.value=e.message;state.loading=false;}}
+async function initialize(){try{
+  await refreshSession();
+  if(!state.session?.authenticated)return;
+  let saved;
+  try {
+    saved=JSON.parse(window.sessionStorage.getItem('escritura.console-return') || 'null');
+    window.sessionStorage.removeItem('escritura.console-return');
+  } catch {}
+  if(saved?.user===state.session.user.id && Array.isArray(saved.tabs)) {
+    const permitted=new Set(permittedMenus.value.map(m=>m.id));
+    openTabs.value=saved.tabs.filter(id=>permitted.has(id));
+    if(permitted.has(saved.active)) { state.tab=saved.active;return; }
+  }
+  if(!state.companyId)state.tab='companies';
+}catch(e){loginError.value=e.message;state.loading=false;}}
 onMounted(initialize);
-async function navigate(id){if(state.confirm||state.contextBusy)return;if(state.editor){notify('Feche a janela em edição para navegar para outra guia.','warning');return;}const target=permittedMenus.value.find(m=>m.id===id);if(!target)return;const request=++navigationId;try{if(target.module&&!['system','registrations'].includes(target.module)&&target.module!==state.module&&state.companyId){const activated=await activate(state.companyId,undefined,target.module);if(activated===false)return;}if(request!==navigationId)return;state.tab=id;searchOpen.value=false;}catch(e){notify(e.message,'error');}}
+async function navigate(id){if(state.confirm||state.contextBusy)return;if(state.editor){notify('Feche a janela em edição para navegar para outra guia.','warning');return;}const target=permittedMenus.value.find(m=>m.id===id);if(!target)return;
+ const consolePath=state.session?.vendor_tools?.[target.tool];
+ if(consolePath){
+   try { window.sessionStorage.setItem('escritura.console-return',JSON.stringify({user:state.session.user.id,tabs:openTabs.value,active:state.tab})); } catch {}
+   window.location.assign(consolePath);
+   return;
+ }
+ const request=++navigationId;try{if(target.module&&!['system','registrations','tools'].includes(target.module)&&target.module!==state.module&&state.companyId){const activated=await activate(state.companyId,undefined,target.module);if(activated===false)return;}if(request!==navigationId)return;state.tab=id;searchOpen.value=false;}catch(e){notify(e.message,'error');}}
 state.navigate=navigate;
 async function closeTab(id){if(state.editor||state.confirm||state.contextBusy)return;const remaining=removeWorkspaceTab(openTabs.value,id);if(remaining===openTabs.value)return;const ix=openTabs.value.indexOf(id);if(state.tab===id){await navigate(remaining[Math.max(0,ix-1)]);if(state.tab===id)return;}openTabs.value=removeWorkspaceTab(openTabs.value,id);}
 async function closeOtherTabs(){
@@ -111,7 +144,7 @@ function confirmAction(){if(state.confirm.required&&!confirmInput.value.trim())r
 <div class="workspace"><header class="topbar"><button class="icon-button mobile-only" @click="mobileMenu=true" aria-label="Abrir navegação"><Icon name="menu"/></button><WorkspaceContext/><button class="global-search" @click="search='';searchOpen=true" aria-label="Buscar módulo ou empresa"><Icon name="search"/><span>Buscar no escritório</span><kbd>⌕</kbd></button><div class="user-menu"><span class="user-avatar">{{(state.session.user?.username||state.session.user?.name||'C').slice(0,1).toUpperCase()}}</span><span>{{state.session.user?.username||state.session.user?.name||'Operador'}}</span><button class="icon-button" @click="signOut" aria-label="Sair da aplicação" title="Sair"><Icon name="logout" :size="17"/></button></div></header>
 <div v-if="state.session.demo" class="demo-banner"><Icon name="info" :size="14"/><span>Ambiente de demonstração · dados fictícios</span><span>Faça os testes sem usar documentos reais.</span></div>
 <WorkspaceTabs :tabs="visibleTabs" :active-id="state.tab" :locked="!!state.editor||!!state.confirm||state.contextBusy" @navigate="navigate" @close="closeTab" @close-others="closeOtherTabs"><div v-if="state.companyId" class="context-locks"><span>{{moduleNames[state.module]}} · {{state.period.slice(0,4)}}</span><span>{{state.contextPreferences.month?`Competência sugerida: ${state.contextPreferences.month}/${state.period.slice(0,4)}`:'Competência livre'}}{{state.contextPreferences.year?' · Ano fixado':''}}</span></div></WorkspaceTabs>
-<main id="workspace-panel" class="main-content" role="tabpanel" :aria-labelledby="`workspace-tab-${state.tab}`" tabindex="0"><EmptyState v-if="!state.companyId&&!['companies','users','groups','docker-updates','backups'].includes(state.tab)" title="Escolha a empresa de trabalho" text="Ative uma empresa para acessar seus documentos, lançamentos e relatórios." icon="building"><button class="button primary" @click="navigate('companies')">Abrir empresas<Icon name="arrow"/></button></EmptyState><KeepAlive v-else :key="workspaceKey"><component :is="current.component" :key="state.tab" v-bind="current.props||{}"/></KeepAlive></main></div></div>
+<main id="workspace-panel" class="main-content" role="tabpanel" :aria-labelledby="`workspace-tab-${state.tab}`" tabindex="0"><EmptyState v-if="!state.companyId&&!current.tool&&!['companies','users','groups','docker-updates','backups','accounting-offices','downloads'].includes(state.tab)" title="Escolha a empresa de trabalho" text="Ative uma empresa para acessar seus documentos, lançamentos e relatórios." icon="building"><button class="button primary" @click="navigate('companies')">Abrir empresas<Icon name="arrow"/></button></EmptyState><KeepAlive v-else :key="workspaceKey"><component :is="current.component" :key="state.tab" v-bind="current.props||{}"/></KeepAlive></main></div></div>
 <BaseModal v-if="state.confirm" :title="state.confirm.title" narrow @close="answer(false)"><p class="confirm-message">{{state.confirm.message}}</p><label v-if="state.confirm.inputLabel">{{state.confirm.inputLabel}}<textarea v-model="confirmInput" rows="3" :required="state.confirm.required" autofocus/></label><template #footer><button class="button" @click="answer(false)">Voltar</button><button class="button" :class="state.confirm.danger?'danger':'primary'" :disabled="state.confirm.required&&!confirmInput.trim()" @click="confirmAction">{{state.confirm.confirmLabel}}</button></template></BaseModal>
 <BaseModal v-if="searchOpen" title="Buscar no escritório" narrow @close="searchOpen=false"><div class="search-field"><Icon name="search"/><input v-model="search" placeholder="Módulo, empresa ou CNPJ" autofocus/></div><div class="search-results"><small>MÓDULOS</small><button v-for="m in filteredMenu" :key="m.id" @click="navigate(m.id)"><Icon :name="m.icon"/><span>{{m.label}}</span><Icon name="arrow" :size="15"/></button><small v-if="filteredCompanies.length">EMPRESAS</small><button v-for="c in filteredCompanies.slice(0,6)" :key="c.id" @click="chooseSearchCompany(c)"><Icon name="building"/><span>{{c.code}} · {{c.trade_name||c.name}}</span><span v-if="c.id===state.companyId" class="badge success">Ativa</span></button></div></BaseModal>
 <div class="toast-stack" aria-live="polite"><div v-for="t in state.toasts" :key="t.id" class="toast" :class="t.type" role="status"><Icon :name="t.type==='success'?'check':'alert'"/><span>{{t.message}}</span><button class="icon-button" @click="state.toasts=state.toasts.filter(x=>x.id!==t.id)" aria-label="Fechar aviso"><Icon name="close" :size="14"/></button></div></div>

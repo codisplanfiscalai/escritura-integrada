@@ -128,12 +128,19 @@ def route_policy(path, method, query, payload, session):
     """Toda rota de dados recebe rotina/ação explícitas; novas rotas falham fechadas."""
     write = method not in {'GET', 'HEAD', 'OPTIONS'}
     action = {'POST': 'create', 'PUT': 'edit', 'PATCH': 'edit', 'DELETE': 'delete'}.get(method, 'read')
+    if not write and (path == '/api/downloads' or path.startswith('/api/downloads/')):
+        return None, None, False
     if path == '/api/sped/obligations' and method == 'GET':
         # Global metadata only; authentication remains enforced by middleware.
         return None, None, False
+    if re.match(r'^/api/(postgres-manager|minio-manager)(/|$)', path):
+        from .tool_access import read_only_route
+        return None, None, write and not read_only_route(path, method)
     if path in {'/api/context', '/api/logout', '/api/permissions/me', '/api/permissions/catalog'}:
         return None, None, False
-    if re.match(r'^/api/(users|groups|access-audit|storage|docker-updates|backups)(/|$)', path):
+    if re.match(r'^/api/(minio-admin|sqlite-manager|local-storage-manager)(/|$)', path):
+        return None, None, True
+    if re.match(r'^/api/(users|groups|access-audit|storage|docker-updates|backups|accounting-offices)(/|$)', path):
         return None, None, True
     if path == '/api/companies':
         return None, None, write
@@ -148,6 +155,8 @@ def route_policy(path, method, query, payload, session):
     if tail == '':
         return 'system.companies', action, False
     root = tail.strip('/').split('/')[0]
+    if root == 'accounting-responsibility-options':
+        return 'system.companies', 'edit', False
     if root == 'integrations':
         return 'system.integrations', action, False
     if root in {'fiscal-sales-accounting', 'fiscal-purchases-accounting'}:

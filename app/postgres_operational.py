@@ -15,7 +15,7 @@ import psycopg
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from .postgres_backend import PostgresDatabase, PostgresSettings, Migration, MigrationHistoryError
-from .postgres_intake_history import align_intake_history, historical_plan
+from .postgres_intake_history import align_intake_history, backup_plan
 
 DATA = Path(__file__).parent / 'data' / 'postgres'
 MODEL = json.loads((DATA / 'source.json').read_text())
@@ -26,10 +26,18 @@ MODEL['objects'].extend(_assisted_catalog['objects'])
 
 ASSISTED_TABLES = {name for name in _assisted_catalog['tables'] if name.startswith('rtc_')}
 TABLE_INTRODUCED = {
-    name: (3 if name in ASSISTED_TABLES else 4) for name in _assisted_catalog['tables']
+    name: (3 if name in ASSISTED_TABLES else 5) for name in _assisted_catalog['tables']
 }
-TABLE_INTRODUCED.update(intake_bindings=5, sync_installations=6)
+TABLE_INTRODUCED.update(intake_bindings=6, sync_installations=7)
 
+
+ACCOUNTING_RESPONSIBILITY_TABLES = {
+    'accounting_offices': 'company_id',
+    'company_accounting_responsibility': 'company_id office_company_id accountant_id',
+}
+for table, fields in ACCOUNTING_RESPONSIBILITY_TABLES.items():
+    MODEL['tables'][table] = {'columns': fields.split(), 'identity': None}
+    TABLE_INTRODUCED[table] = 4
 
 def tables_at(version):
     return {name: model for name, model in MODEL['tables'].items()
@@ -106,14 +114,16 @@ def migrations():
     return (Migration(1,'operational_schema',((DATA/'001.sql').read_text(), (DATA/'002_triggers.sql').read_text())),
             Migration(2,'service_register',((DATA/'003_service_register.sql').read_text(),)),
             Migration(3,'assisted_receipts',((DATA/'004_assisted_receipts.sql').read_text(),)),
-            Migration(4,'intake_tables',((DATA/'006_intake_tables.sql').read_text(),)),
-            Migration(5,'intake_bindings',((DATA/'004_intake_bindings.sql').read_text(),)),
-            Migration(6,'sync_installations',((DATA/'005_sync_installations.sql').read_text(),)))
+            Migration(4,'accounting_responsibility',((DATA/'005_accounting_responsibility.sql').read_text(),)),
+            Migration(5,'intake_tables',((DATA/'006_intake_tables.sql').read_text(),)),
+            Migration(6,'intake_bindings',((DATA/'004_intake_bindings.sql').read_text(),)),
+            Migration(7,'sync_installations',((DATA/'005_sync_installations.sql').read_text(),)))
 
 
-def reset_sequences(conn, reservations=None, version=None):
+def reset_sequences(conn, reservations=None, version=None, *, tables=None):
     reservations=reservations or {}
-    for table, model in tables_at(version or migrations()[-1].version).items():
+    models = tables_at(version or migrations()[-1].version) if tables is None else tables
+    for table, model in models.items():
         column=model['identity']
         if not column: continue
         maximum=conn.execute(sql.SQL('SELECT COALESCE(MAX({}),0) AS n FROM {}').format(sql.Identifier(column),sql.Identifier(table))).fetchone()['n']
@@ -157,11 +167,12 @@ class OperationalDatabase(PostgresDatabase):
                 return [dict(version=m.version, name=m.name, checksum=m.checksum) for m in plan[:len(history)]]
             completed = len(history)
             if not history or history != records(available):
-                if completed < 2 or len(available) < 6 or history != records(historical_plan(available, DATA)):
+                plan = backup_plan([row['checksum'] for row in history], available, DATA)
+                if plan is None or history != records(plan):
                     raise MigrationHistoryError('Histórico operacional incompatível; atualização recusada.')
                 if not upgrade:
                     raise MigrationHistoryError("Aplique as migrações da aplicação antes da conferência.")
-                completed = align_intake_history(conn, completed, available)
+                completed = align_intake_history(conn, completed, available, plan)
             if not upgrade and completed != len(available):
                 raise MigrationHistoryError("Aplique as migrações da aplicação antes da conferência.")
             for m in available[completed:]:

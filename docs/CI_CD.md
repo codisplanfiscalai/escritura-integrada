@@ -1,26 +1,33 @@
 # Integração, versões e distribuição
 
-O repositório usa `main` para versões estáveis e `develop` para entregas de desenvolvimento. `main` conserva validações e distribuição completas. Temporariamente, `develop` entrega somente GHCR, conforme a política versionada descrita abaixo. A aplicação, os pacotes nativos quando habilitados e a imagem principal recebem a mesma SemVer. A existência destes arquivos de automação, por si só, não comprova que uma execução remota terminou: os resultados são registrados nos jobs, nos relatórios e no manifest de cada release.
+O repositório usa `main` para versões estáveis e `develop` para entregas de desenvolvimento. `main` conserva validações e distribuição completas. `develop` publica os binários, os pacotes de deploy e a pré-release, além das imagens GHCR. A aplicação, os pacotes nativos e a imagem principal recebem a mesma SemVer. A existência destes arquivos de automação, por si só, não comprova que uma execução remota terminou: os resultados são registrados nos jobs, nos relatórios e no manifest de cada release.
 
 ## Workflows e permissões
 
 | Arquivo | Disparo | Resultado | Permissões de escrita |
 |---|---|---|---|
-| `ci.yml` | PR para `main` ou `develop` | Testes, frontend/navegador e validação das seis imagens; empacotamento desktop reservado à release; sem publicação | Nenhuma permissão de escrita no repositório ou no GHCR |
-| `release.yml` | Push em `main`/`develop` ou execução manual | Commit de versão, gates e GHCR; bundles/release completos em main ou com desktop retomado; sincronização após main | `contents: write` nos jobs que alteram refs/releases; `packages: write` somente em publicação; `actions: write` somente para dispatch e limpeza de caches em job separado |
+| `ci.yml` | PR para `main` ou `develop` | Testes Linux, Chromium, PostgreSQL e MinIO com versão provisória, mais o relatório do código integrado | Somente leitura |
+| `release.yml` | Push em `main`/`develop` ou execução manual | Commit de versão, gates e GHCR; bundles e release completos em main e develop; sincronização após main | `contents: write` nos jobs que alteram refs/releases; `packages: write` somente em publicação; `actions: write` somente para dispatch e limpeza de caches em job separado |
 | `cache-cleanup.yml` | Diariamente às 04:23 UTC na branch padrão; manual em `main`/`develop`; também ao terminar release confiável | Plano ou exclusão limitada de caches elegíveis, com relatório | `actions: write`; não exclui releases |
 
 As actions externas estão fixadas por SHA, com a versão correspondente em comentário. Os runners são `ubuntu-24.04` e `windows-2022`; a construção usa Python 3.12 e Node.js 24. PRs usam `pull_request`, sem credenciais de publicação. Não há `pull_request_target` executando código do autor com token de escrita.
 
-## Pausa temporária de desktop em develop
+## Distribuição completa em develop
 
-`scripts/ci/delivery_policy.py` mantém `DEVELOP_DESKTOP_ENABLED = False`. PRs para qualquer base executam os testes de código, navegador e imagens sem empacotar o aplicativo desktop. Docker e Linux validam em paralelo o mesmo commit de integração e a mesma SemVer de teste.
+`scripts/ci/delivery_policy.py` define `DEVELOP_DESKTOP_ENABLED = True`. No push de `develop`, o plano usa `delivery_mode=full` e executa Windows x64 e macOS arm64/x64, além de Linux e Docker. Após a aprovação desses gates, publica os binários, os dois pacotes Compose, o bundle offline e as imagens GHCR. A pré-release GitHub usa o marcador `develop` e a mesma SemVer do aplicativo. A promoção do alias OCI exige a publicação conferida dessa execução.
 
-No push de `develop`, o plano grava `delivery_mode=ghcr_only`. A publicação exige Linux e Docker aprovados e os jobs nativos explicitamente `skipped`; falha/cancelamento nativo nunca equivale a sucesso. Não baixa/distribui ZIP, EXE ou PKG, não monta bundles offline e não cria/atualiza a pré-release GitHub. Publica as seis imagens por versão/digest, mantém seus smokes e promove somente o alias OCI `develop`. O recibo `escritura-ghcr-publication/1` identifica versão, SHA, run/tentativa e hash integral do manifesto de imagens. A promoção revalida contexto confiável, gates da mesma execução, head atual, leitura pública/digest/config da imagem e preservação de main/latest. Releases e assets históricos existentes não são removidos por essa pausa; nenhuma nova versão nativa é disponibilizada.
+A modalidade `ghcr_only` continua coberta para uma pausa explícita futura em `develop`, controlada pela constante versionada. `main` exige a distribuição completa.
 
-`main` sempre usa `delivery_mode=full`: exige Windows x64 instalado, macOS arm64/x64 instalado/atualizado, Linux e Docker, inventário/hashes, carga offline e publicação estável; a pausa não autoriza pular nenhum desses gates. Retomar develop exige mudar a constante para `True` em PR revisada e validar o fluxo completo. Não há flag de execução manual que contorne essa política.
+A PR distribui os testes de domínio em três grupos Linux, com Chromium em
+paralelo e uma compilação da interface para a execução das provas. A publicação
+reaproveita os relatórios de uma PR aprovada quando a árvore testada coincide
+com a integrada. Um push direto, teste ausente ou árvore diferente aciona a
+validação completa. Os artefatos da PR retêm a versão e o SHA que foram testados.
 
-Após a integração, a release constrói a interface uma vez para Linux, Windows e macOS. Docker inicia assim que a versão é reservada e reaproveita as bases GHCR por conteúdo. A suíte completa roda em Linux. Windows executa seus testes específicos e verifica o executável e o instalador. macOS verifica A1, instalação e interface nas duas arquiteturas. A publicação estável aguarda todos esses resultados.
+A construção de imagens e binários ocorre na release. Windows, macOS e Docker
+executam em paralelo com os testes dos próprios instaladores e imagens. A prova
+do cofre A1 aproveita a imagem construída para a publicação.
+
 
 ## Política SemVer
 
@@ -98,17 +105,17 @@ As seis imagens pertencem a `ghcr.io/codisplanfiscalai/escritura-integrada` e ao
 
 A publicação autenticada no GHCR não muda automaticamente a visibilidade de um package. `public_pullable=false` não invalida um binário ou uma imagem autenticada já conferida: o manifest registra a condição e o deploy orienta autenticação, ajuste de visibilidade pelo proprietário ou uso do bundle offline. Não há chamada de API inventada para tornar packages públicos.
 
-O backend permanece em SQLite. Redis, PostgreSQL, MySQL e MinIO são perfis opcionais de infraestrutura, com testes de inicialização e credenciais; ativá-los não implementa integração nem migra o banco da aplicação. Os gates de distribuição também não homologam regras fiscais, declarações SPED ou integração Prosoft. O README e a documentação funcional delimitam essas capacidades.
+Os pacotes Compose usam PostgreSQL como banco operacional e permitem configurar o MinIO para armazenamento de arquivos. A CI usa servidores PostgreSQL e MinIO já publicados para validar essas integrações. O README e a documentação funcional descrevem os fluxos de migração e as capacidades fiscais.
 
 ## Reaproveitamento de imagens e dependências
 
-`build_images.py validate` consulta somente as tags derivadas dos inputs da base/serviços. O digest é resolvido e conferido contra os bytes do manifesto; o pull usa `repository@sha256`, nunca `latest`/`develop`. A plataforma e o content ID completo devem coincidir. Cache ausente/inacessível permite construir normalmente, sem mascarar falhas de construção/smoke; manifesto/identidade divergente bloqueia. O app de PR é sempre construído para seu SHA/versão. Não há login nem push GHCR em PR.
+Na release, `build_images.py validate` consulta as tags derivadas dos inputs da base e dos serviços. O digest é resolvido e conferido contra os bytes do manifesto, e o pull usa `repository@sha256`. A plataforma e o content ID completo devem coincidir. Quando uma imagem ainda não está disponível, o job a constrói e executa o smoke correspondente. A imagem do aplicativo usa o SHA e a versão da release.
 
 Base, upstreams e dependências usam o catálogo e `runtime.lock` fixados; alteração da base invalida app e MinIO. O content ID do app cobre recursivamente as fontes SPED e demais arquivos de app efetivamente copiados pelo contexto, incluindo dados JSON e catálogos de auditoria, além do frontend; ignora bytecode e os arquivos excluídos pela política de segurança do contexto. pip/npm mantêm os caches existentes e a chave npm normalizada ignora apenas a SemVer do projeto. BuildKit conserva seu cache de camadas dentro do daemon de cada runner; não adicionamos um exporter externo `gha` ao driver Docker sem o image store containerd exigido pelo Docker. Reutilizar imagens imutáveis prontas evita reconstruir suas dependências entre runners.
 
-Em release, o job Docker salva **somente as imagens recém-construídas**, geralmente apenas o app, **somente após** smoke aprovado das seis imagens, em `release-image-handoff` (retenção de dois dias). A exportação usa gzip nível 1, sem comprimir novamente no upload. As auxiliares já disponíveis ficam identificadas pelos digests/IDs aprovados; não são duplicadas no arquivo. O publicador exige que a tag ainda corresponda ao digest validado e confere o ID depois do pull fixado. O job publish baixa exclusivamente o artefato do próprio run (sem `run-id` externo) e recusa SHA/versão/canal/catálogo/inputs/plataforma/run/tentativa/hash/tamanho divergentes, tags extras e configurações inválidas **antes de carregar/push**. IDs carregados são conferidos novamente. Handoff ausente ou inválido falha; o workflow não recompila silenciosamente. O publicador ainda verifica tags existentes sem sobrescrevê-las, repete smokes e pulls por digest; a distribuição completa também repete a carga/smoke offline. Artefatos de PR nunca são fonte de publicação. O bloqueio de head superado continua antes da publicação e na confirmação/promoção; imagens versionadas que já tenham sido enviadas não autorizam promover um commit superado.
+Em release, o job Docker salva **somente as imagens recém-construídas**, geralmente apenas o app, **somente após** smoke aprovado das seis imagens, em `release-image-handoff` (retenção de dois dias). A exportação usa gzip nível 1, sem comprimir novamente no upload. As auxiliares já disponíveis ficam identificadas pelos digests/IDs aprovados; não são duplicadas no arquivo. O publicador exige que a tag ainda corresponda ao digest validado e confere o ID depois do pull fixado. O job publish baixa exclusivamente o artefato do próprio run (sem `run-id` externo) e recusa SHA/versão/canal/catálogo/inputs/plataforma/run/tentativa/hash/tamanho divergentes, tags extras e configurações inválidas **antes de carregar/push**. IDs carregados são conferidos novamente. Handoff ausente ou inválido falha; o workflow não recompila silenciosamente. O publicador ainda verifica tags existentes sem sobrescrevê-las, repete smokes e pulls por digest; a distribuição completa também repete a carga/smoke offline. Relatórios da PR podem validar a release. Os binários e imagens publicados vêm dos jobs da própria release. O bloqueio de head superado continua antes da publicação e na confirmação/promoção; imagens versionadas que já tenham sido enviadas não autorizam promover um commit superado.
 
-A transferência possui custo de serialização/armazenamento/rede e não é um cache global nem substitui os gates. Quando os inputs de uma auxiliar mudam e ela precisa ser construída, essa imagem nova também entra no arquivo; bases/serviços já reutilizados por digest ficam fora dele. Não se reaproveita binário/app final entre commits distintos; versão/SHA continuam exatos. Não houve atualização de dependências ou alteração dos templates bind.
+A transferência possui custo de serialização/armazenamento/rede e não é um cache global nem substitui os gates. Quando os inputs de uma auxiliar mudam e ela precisa ser construída, essa imagem nova também entra no arquivo; bases/serviços já reutilizados por digest ficam fora dele. Não se reaproveita binário/app final entre commits distintos; versão/SHA continuam exatos.
 
 ## Retenção automática de caches
 

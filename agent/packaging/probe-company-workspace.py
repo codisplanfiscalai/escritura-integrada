@@ -19,8 +19,9 @@ const companies = [
 const user = {id:1,login:'operador',nome:'Operador de teste',ativo:true,master_user:true,
   senha_provisoria:false,permission_keys:[],company_ids:[1,2],company_names:companies.map(c => c.nome)};
 const config = {company:45,est:companies[0].documento,url:'https://fixture.invalid/integrations/v1/sync',dirs:[],token:''};
-const file = {id:'1'.repeat(64),name:'servico.xml',kind:'NFS-e',path:'api:1',size:225,tries:0,receipt:'protocolo-local',next:0};
+const file = {id:'1'.repeat(64),name:'servico.xml',kind:'NFS-e',path:'api:1',size:225,tries:0,processing:'disponivel',competence:'2026-11',receipt:'protocolo-local',next:0};
 let bound = false;
+window.fiscalPeriods = [];
 window.receivedCommands = [];
 window.__TAURI_INTERNALS__ = {
  metadata:{currentWindow:{label:'main'},currentWebview:{label:'main'}},
@@ -36,13 +37,14 @@ window.__TAURI_INTERNALS__ = {
        const c=companies.find(c=>c.id===args.companyId);
        return {name:c.nome,establishment:c.documento,bound:bound && c.id===1,occupied:bound && c.id!==1,config:bound && c.id===1 ? config : null,recursive:false};
      }
-     case 'status': return {version:'0.4.0',company_name:companies[0].nome, config:bound ? config : null,
+     case 'status': return {version:'0.5.0',company_name:companies[0].nome, config:bound ? config : null,
        local_analytics:bound, counts:{pending:0,total:1,delivered:1,error:0},files:[file],folders:[],daily:[]};
      case 'verify_binding':
        if(args.companyId!==1 || args.config.token!=='token-fixture') throw 'O CNPJ autorizado pelo token difere do estabelecimento selecionado.';
        return {company_id:45,establishment:config.est,company_name:companies[0].nome};
      case 'configure': if(args.companyId!==1) throw 'Empresa inválida'; bound=true; return;
      case 'list_files': return {files:[file],page:0,total:1};
+     case 'fiscal_overview': window.fiscalPeriods.push(args.period); return {counts:{valid:1,review:0,partial:0,pending:0},recent:[file]};
      case 'inspect_file': return {name:args.name || file.name,kind:'NFS-e',size:225,
        structure:{root:'NFSe',namespace:'urn:fixture',version:'1.00',elements:6,groups:{emit:1}},
        xml:'<NFSe xmlns="urn:fixture"><infNFSe><nNFSe>19</nNFSe><emit><CNPJ>11222333000181</CNPJ><xNome>Empresa Alfa de Teste</xNome></emit></infNFSe></NFSe>'};
@@ -89,6 +91,18 @@ def main():
             page.get_by_role("row").filter(has_text="Empresa Beta de Teste").get_by_role("button",name="Configurar",exact=True).click()
             expect(page.get_by_text("O monitor desta instalação pertence",exact=False)).to_be_visible()
             expect(page.get_by_label("Token emitido no cadastro da empresa")).to_have_count(0)
+            page.goto(base + "/sincronizacao")
+            expect(page.get_by_role("heading", name="Documentos fiscais", exact=True)).to_be_visible()
+            page.get_by_label("Competência fiscal", exact=True).fill("2026-11")
+            page.wait_for_function("fiscalPeriods.includes('2026-11')")
+            expect(page.get_by_text("servico.xml", exact=True)).to_be_visible()
+            page.screenshot(path=str(OUT / "painel-fiscal.png"))
+            page.get_by_role("button", name="Conferir", exact=True).click()
+            expect(page.get_by_text("Raiz do XML", exact=True)).to_be_visible()
+            page.keyboard.press("Escape")
+            page.get_by_role("link", name=re.compile("Validados")).click()
+            expect(page).to_have_url(re.compile("competencia=2026-11"))
+            expect(page).to_have_url(re.compile("situacao=valid"))
             page.goto(base + "/fila?situacao=delivered")
             expect(page).to_have_url(re.compile(r"#/sincronizacao\?"))
             expect(page.get_by_text("servico.xml",exact=True)).to_be_visible()
@@ -98,7 +112,7 @@ def main():
             page.get_by_role("button",name="Prévia de arquivos",exact=True).click()
             page.locator('input[type=file]').set_input_files({"name":"nota.xml","mimeType":"text/xml","buffer":b"<NFSe/>"})
             expect(page.get_by_text("Raiz do XML",exact=True)).to_be_visible()
-            page.get_by_text("Ver XML original",exact=True).click()
+            page.get_by_role("button", name="XML original", exact=True).click()
             expect(page.locator(".sync-print-doc pre")).to_contain_text("nNFSe")
             page.screenshot(path=str(OUT / "previa-xml.png"))
             assert page.evaluate("receivedCommands.includes('inspect_file') && !receivedCommands.includes('control')")

@@ -60,25 +60,80 @@ pub fn control(db: &Connection, action: &str, sha: Option<&str>) -> Result<()> {
     instance::signal("sync.request")
 }
 const FROM:&str=" FROM queue q LEFT JOIN metadata m ON m.sha=q.sha LEFT JOIN file_holds h ON h.sha=q.sha LEFT JOIN processing p ON p.sha=q.sha ";
-pub fn files(db: &Connection, filter: &str, term: &str, page: u32) -> Result<Value> {
+const PERIOD: &str = "(?3='' OR EXISTS(SELECT 1 FROM file_competence f WHERE f.sha=q.sha AND f.period=?3) OR EXISTS(SELECT 1 FROM local_numbers n WHERE n.sha=q.sha AND n.period=?3))";
+const STATE: &str = "CASE
+    WHEN p.state='parcial' THEN 'partial'
+    WHEN p.state='revisao' OR h.sha IS NOT NULL THEN 'review'
+    WHEN p.state IN ('disponivel','evento','concluido') THEN 'valid'
+    ELSE 'pending' END";
+
+fn check_period(period: &str) -> Result<()> {
+    ensure!(
+        period.is_empty() || crate::documents::month(period),
+        "Competência inválida"
+    );
+    Ok(())
+}
+
+pub fn fiscal_overview(db: &Connection, period: &str) -> Result<Value> {
+    check_period(period)?;
+    let mut counts = json!({"valid":0,"review":0,"partial":0,"pending":0});
+    let sql = format!("SELECT {STATE},count(*) {FROM} WHERE {PERIOD} GROUP BY 1");
+    let mut query = db.prepare(&sql)?;
+    for row in query.query_map(params!["", 0, period], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+    })? {
+        let (state, count) = row?;
+        counts[state] = json!(count);
+    }
+    let recent = file_rows(db, &format!("{FROM} WHERE {PERIOD}"), "", 0, period, 5)?;
+    Ok(json!({"counts":counts,"recent":recent}))
+}
+
+pub fn files(db: &Connection, filter: &str, term: &str, page: u32, period: &str) -> Result<Value> {
     ensure!(term.chars().count() <= 160, "Busca muito longa");
+    check_period(period)?;
+    let classified;
     let state = match filter {
         "all" => "1=1",
         "pending" => "q.receipt IS NULL AND q.error IS NULL AND h.sha IS NULL",
         "error" => "q.receipt IS NULL AND (q.error IS NOT NULL OR h.sha IS NOT NULL)",
         "delivered" => "q.receipt IS NOT NULL",
         "review" => "p.state IN ('revisao','parcial','aguardando_xml')",
+        "valid" | "invalid" | "partial" | "awaiting" => {
+            let outcome = match filter {
+                "invalid" => "review",
+                "awaiting" => "pending",
+                _ => filter,
+            };
+            classified = format!("({STATE})='{outcome}'");
+            &classified
+        }
         _ => anyhow::bail!("Filtro inválido"),
     };
-    let where_sql=format!("{FROM} WHERE {state} AND (?1='' OR instr(lower(q.name),lower(?1))>0 OR instr(q.sha,?1)>0 OR instr(q.receipt,?1)>0 OR instr(m.doc,?1)>0)");
-    let total: i64 = db.query_row(&format!("SELECT count(*) {where_sql}"), [term], |r| {
-        r.get(0)
-    })?;
+    let where_sql=format!("{FROM} WHERE ({state}) AND {PERIOD} AND (?1='' OR instr(lower(q.name),lower(?1))>0 OR instr(q.sha,?1)>0 OR instr(q.receipt,?1)>0 OR instr(m.doc,?1)>0)");
+    let total: i64 = db.query_row(
+        &format!("SELECT count(*) {where_sql}"),
+        params![term, 0, period],
+        |r| r.get(0),
+    )?;
     let page = page.min(total.saturating_sub(1).max(0) as u32 / 50);
-    let sql=format!("SELECT q.sha,q.name,q.receipt,q.error,q.tries,q.next,q.delivered,m.kind,m.doc,m.path,m.size,m.noticed,h.reason,p.state,p.detail {where_sql} ORDER BY q.rowid DESC LIMIT 50 OFFSET ?2");
-    let mut stmt = db.prepare(&sql)?;
-    let records=stmt.query_map(params![term,page*50],|r|Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"receipt":r.get::<_,Option<String>>(2)?,"error":r.get::<_,Option<String>>(3)?,"tries":r.get::<_,i64>(4)?,"next":r.get::<_,i64>(5)?,"delivered":r.get::<_,Option<i64>>(6)?,"kind":r.get::<_,Option<String>>(7)?,"doc":r.get::<_,Option<String>>(8)?,"path":r.get::<_,Option<String>>(9)?,"size":r.get::<_,Option<i64>>(10)?,"noticed":r.get::<_,Option<i64>>(11)?,"hold":r.get::<_,Option<String>>(12)?,"processing":r.get::<_,Option<String>>(13)?,"detail":r.get::<_,Option<String>>(14)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let records = file_rows(db, &where_sql, term, page * 50, period, 50)?;
     Ok(json!({"files":records,"total":total,"page":page}))
+}
+
+fn file_rows(
+    db: &Connection,
+    where_sql: &str,
+    term: &str,
+    offset: u32,
+    period: &str,
+    limit: u32,
+) -> Result<Vec<Value>> {
+    let sql=format!("SELECT q.sha,q.name,q.receipt,q.error,q.tries,q.next,q.delivered,m.kind,m.doc,m.path,m.size,m.noticed,h.reason,p.state,p.detail,COALESCE((SELECT group_concat(period, ', ' ORDER BY period) FROM file_competence WHERE sha=q.sha),(SELECT n.period FROM local_numbers n WHERE n.sha=q.sha AND n.period<>'')) {where_sql} ORDER BY q.rowid DESC LIMIT ?4 OFFSET ?2");
+    let mut stmt = db.prepare(&sql)?;
+    let records=stmt.query_map(params![term,offset,period,limit],|r|Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"receipt":r.get::<_,Option<String>>(2)?,"error":r.get::<_,Option<String>>(3)?,"tries":r.get::<_,i64>(4)?,"next":r.get::<_,i64>(5)?,"delivered":r.get::<_,Option<i64>>(6)?,"kind":r.get::<_,Option<String>>(7)?,"doc":r.get::<_,Option<String>>(8)?,"path":r.get::<_,Option<String>>(9)?,"size":r.get::<_,Option<i64>>(10)?,"noticed":r.get::<_,Option<i64>>(11)?,"hold":r.get::<_,Option<String>>(12)?,"processing":r.get::<_,Option<String>>(13)?,"detail":r.get::<_,Option<String>>(14)?,"competence":r.get::<_,Option<String>>(15)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(records)
 }
 pub fn status(db: &Connection) -> Result<Value> {
     let config = queue::load(db)?.map(|mut c| {
@@ -131,7 +186,7 @@ pub fn status(db: &Connection) -> Result<Value> {
     out["reviews"] = reviews.into();
     out["version"] = env!("CARGO_PKG_VERSION").into();
     // Mantém a listagem do --status da versão 0.1 e usa paginação independente no painel.
-    out["files"] = files(db, "all", "", 0)?["files"].take();
+    out["files"] = files(db, "all", "", 0, "")?["files"].take();
     out["error"] = json!(folders
         .iter()
         .filter_map(|f| f["detail"].as_str())
@@ -139,4 +194,47 @@ pub fn status(db: &Connection) -> Result<Value> {
         .collect::<Vec<_>>()
         .join("\n"));
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fiscal_dashboard_matches_queue_filters_for_each_competence() -> Result<()> {
+        let db = queue::initialize(Connection::open_in_memory()?)?;
+        db.execute_batch(
+            "
+            INSERT INTO queue(sha,name,receipt) VALUES
+              ('validated','válido.xml','protocolo-1'), ('review','revisar.xml','protocolo-2'),
+              ('partial','lote.zip','protocolo-3'), ('waiting','recebido.xml','protocolo-4'),
+              ('unknown','sem-data.xml',NULL);
+            INSERT INTO processing(sha,state,detail,due) VALUES
+              ('validated','disponivel','',0), ('review','revisao','',0),
+              ('partial','parcial','',0), ('waiting','recebido','',0);
+            INSERT INTO file_competence(sha,period) VALUES
+              ('validated','2026-11'), ('review','2026-10'), ('partial','2026-11'),
+              ('partial','2026-10'), ('waiting','2026-11');
+        ",
+        )?;
+        assert_eq!(
+            fiscal_overview(&db, "2026-11")?["counts"],
+            json!({"valid":1,"review":0,"partial":1,"pending":1})
+        );
+        assert_eq!(
+            fiscal_overview(&db, "2026-10")?["counts"],
+            json!({"valid":0,"review":1,"partial":1,"pending":0})
+        );
+        assert_eq!(fiscal_overview(&db, "")?["counts"]["pending"], 2);
+        assert_eq!(
+            files(&db, "partial", "", 0, "2026-10")?["files"][0]["competence"],
+            "2026-10, 2026-11"
+        );
+        assert_eq!(files(&db, "invalid", "", 0, "2026-11")?["total"], 0);
+        assert_eq!(
+            files(&db, "awaiting", "", 0, "2026-11")?["files"][0]["id"],
+            "waiting"
+        );
+        Ok(())
+    }
 }

@@ -48,3 +48,4 @@ frontend/public/pdfjs-codecs/
 # Experimental encrypted PostgreSQL fixtures; never publish payloads.
 *.eipg
 *.pgpass
+/app/data/downloads/

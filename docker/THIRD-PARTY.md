@@ -21,6 +21,13 @@ Esta distribuição compila o release oficial `RELEASE.2025-10-15T17-29-55Z`, co
 
 O arquivo de fonte completo está em `/usr/share/minio-source/source.tar.gz` dentro da imagem e a licença em `/usr/share/licenses/minio/LICENSE`. O [arquivo oficial do commit](https://codeload.github.com/minio/minio/tar.gz/9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a) e os scripts necessários para reconstrução permanecem identificados em `docker/minio.Dockerfile`, `docker/minio-entrypoint.sh`, `docker/images.lock.json` e `scripts/build_images.py` deste repositório.
 
-A [página oficial do release](https://github.com/minio/minio/releases/tag/RELEASE.2025-10-15T17-29-55Z) informa uma correção de segurança e orienta compilar containers a partir do fonte. O [README oficial](https://github.com/minio/minio) informa distribuição comunitária somente por fonte e ausência de manutenção do repositório. Por isso, a imagem aqui gerada não é anunciada como uma imagem oficial atualizada do fornecedor nem como um serviço já integrado à aplicação.
+A [página oficial do release](https://github.com/minio/minio/releases/tag/RELEASE.2025-10-15T17-29-55Z) informa uma correção de segurança e orienta compilar containers a partir do fonte. O [README oficial](https://github.com/minio/minio) informa distribuição comunitária somente por fonte e ausência de manutenção do repositório. A imagem é compilada pelo projeto. A integração de arquivos por empresa está descrita em `docs/POSTGRES_OPERACIONAL.md`.
 
 Os componentes opcionais não são necessários para usar o aplicativo SQLite. A eventual inclusão de novos serviços ou modificações deve preservar os avisos, os termos aplicáveis e a disponibilidade do fonte correspondente quando exigida pela licença escolhida.
+
+### MinIO Client (mc)
+
+A imagem Docker do aplicativo inclui o executável oficial MinIO Client
+`RELEASE.2025-08-13T08-35-41Z`, distribuído sob GNU AGPLv3. O código-fonte
+correspondente e os binários com seus SHA-256 estão na
+[publicação do MinIO Client](https://github.com/minio/mc/releases/tag/RELEASE.2025-08-13T08-35-41Z).

@@ -226,6 +226,8 @@ class Database:
             migrate_third_parties(conn)
             from .shared_registrations import migrate as migrate_shared_registrations
             migrate_shared_registrations(conn)
+            from .accounting_responsibility import SQLITE_SCHEMA as accounting_responsibility_schema
+            conn.executescript(accounting_responsibility_schema)
             from .migration_fiscal_library import migrate as migrate_fiscal_library
             migrate_fiscal_library(conn)
             # The schema 6 marker is written only after every global migration

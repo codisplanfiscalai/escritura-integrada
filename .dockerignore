@@ -53,3 +53,10 @@
 **/*.key
 **/node_modules
 frontend/dist
+!app/data/downloads/
+!app/data/downloads/index.json
+!app/data/downloads/*.exe
+!app/data/downloads/*.pkg
+!app/data/downloads/*.dmg
+!app/data/downloads/*.deb
+!app/data/downloads/*.zip

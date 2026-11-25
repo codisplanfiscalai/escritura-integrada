@@ -9,12 +9,13 @@ export const contextMatches=c=>c.companyId===state.companyId&&c.year===state.per
 export function notify(message, type = 'success') { const id = uid(); state.toasts.push({ id, message, type }); state.toasts = state.toasts.slice(-3); setTimeout(() => { state.toasts = state.toasts.filter(t => t.id !== id); }, type === 'error' ? 9000 : 5000); }
 export async function api(path, options = {}) {
   if(options.context&&(!contextMatches(options.context)||state.contextBusy))throw new Error('O contexto mudou. Confira a empresa, o módulo e o exercício antes de continuar.');
-  const {context:requestContext,...fetchOptions}=options;
+  const {context:requestContext,responseType,...fetchOptions}=options;
   const headers = { ...options.headers };
+  const rawBody = options.body instanceof FormData || options.body instanceof Blob;
   if(options.method && options.method!=='GET' && state.companyId){headers['X-Company-Id']=String(state.companyId);headers['X-Year']=state.period.slice(0,4);headers['X-Module']=state.module;}
-  if (options.body && !(options.body instanceof FormData)) headers['Content-Type'] = 'application/json';
+  if (options.body && !rawBody) headers['Content-Type'] = 'application/json';
   if (state.session?.csrf_token) headers['X-CSRF-Token'] = state.session.csrf_token;
-  const response = await fetch(`/api${path}`, { credentials: 'same-origin', ...fetchOptions, headers, body: options.body && !(options.body instanceof FormData) ? JSON.stringify(options.body) : options.body });
+  const response = await fetch(`/api${path}`, { credentials: 'same-origin', ...fetchOptions, headers, body: options.body && !rawBody ? JSON.stringify(options.body) : options.body });
   if (!response.ok) {
     let data; try { data = await response.json(); } catch { data = {}; }
     const detail = data.detail || data.message || `Não foi possível concluir a operação (${response.status}).`;
@@ -25,9 +26,18 @@ export async function api(path, options = {}) {
     throw error;
   }
   if (response.status === 204) return null;
+  if (responseType === 'blob') return response.blob();
   return response.json();
 }
 export const scope = (path, id = state.companyId) => `/companies/${id}${path}`;
+export function saveDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 export const rows = data => Array.isArray(data) ? data : data?.items || data?.rows || data?.entries || [];
 export async function refreshSession() {
   state.session = await api('/session');

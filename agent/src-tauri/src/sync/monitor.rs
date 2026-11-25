@@ -185,6 +185,14 @@ pub fn enqueue(db: &Connection, name: &str, source: &str, raw: &[u8]) -> Result<
         "INSERT OR IGNORE INTO captures VALUES(?,?,?)",
         params![sha, source, now()],
     )?;
+    if added && start.starts_with(b"<") {
+        if let Some(period) = crate::documents::fiscal_period(raw) {
+            db.execute(
+                "INSERT OR IGNORE INTO file_competence VALUES(?,?)",
+                params![sha, period],
+            )?;
+        }
+    }
     if start.starts_with(b"<") && crate::access::analytics(db)? {
         crate::documents::archive(db, &sha, raw)?;
     }
