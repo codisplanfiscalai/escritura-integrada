@@ -8,8 +8,9 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-IMAGE_NAMES = ("base", "app", "redis", "postgres", "mysql", "minio")
 OPTIONAL_NAMES = ("redis", "postgres", "mysql", "minio")
+SERVICE_IMAGE_NAMES = (*OPTIONAL_NAMES, "pgadmin")
+IMAGE_NAMES = ("base", "app", *SERVICE_IMAGE_NAMES)
 GHCR_PREFIX = "ghcr.io/codisplanfiscalai/escritura-integrada"
 SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$")
 DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -47,7 +48,7 @@ def load_catalog(root=ROOT):
     if catalog.get("schema_version") != 1 or catalog.get("platforms") != ["linux/amd64"]:
         raise ValueError("Catálogo deve declarar schema 1 e linux/amd64.")
     if set(catalog["images"]) != set(IMAGE_NAMES):
-        raise ValueError("Catálogo deve conter app, base, redis, postgres, mysql e minio.")
+        raise ValueError("Catálogo de imagens incompleto ou com entradas inesperadas.")
     for name, item in catalog["images"].items():
         expected = GHCR_PREFIX + ("" if name == "app" else "-" + name)
         if item["repository"] != expected or not (root / item["dockerfile"]).is_file():
@@ -113,7 +114,8 @@ def image_plan(version, channel, revision, root=ROOT):
                        ("golang", cat["upstreams"]["golang"]["reference"].encode()),
                        ("base", images["base"]["content_id"].encode())]
         else:
-            paths += ["docker/mirrors/" + name + "-entrypoint.sh"]
+            if name != "pgadmin":
+                paths += ["docker/mirrors/" + name + "-entrypoint.sh"]
             values += [("upstream", cat["upstreams"][name]["reference"].encode())]
         values += [(path, (root / path).read_bytes()) for path in paths]
         item["content_id"] = content_id(values)
@@ -138,7 +140,7 @@ def validate_manifest(data, require_published=True):
     if data.get("platform") != "linux/amd64" or not SHA.fullmatch(data.get("source_sha", "")):
         raise ValueError("Plataforma/SHA inválidos no manifesto.")
     if set(data.get("images", {})) != set(IMAGE_NAMES):
-        raise ValueError("Manifesto deve incluir as seis imagens.")
+        raise ValueError("Manifesto deve incluir todas as imagens do catálogo.")
     if require_published and data.get("status") != "published":
         raise ValueError("Pacote distribuível exige manifesto de publicação, não de planejamento/validação.")
     for name, item in data["images"].items():

@@ -8,7 +8,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-from image_tools import ROOT, OPTIONAL_NAMES, read_json, sha256_file, validate_manifest, write_json
+from image_tools import ROOT, SERVICE_IMAGE_NAMES, read_json, sha256_file, validate_manifest, write_json
 
 
 def deployment_env(manifest, environment):
@@ -24,8 +24,8 @@ def deployment_env(manifest, environment):
             "ESCRITURA_APP_DATA_BIND=", "ESCRITURA_POSTGRES_DATA_BIND=", "ESCRITURA_DATABASE_SCHEMA=public", "ESCRITURA_MIGRATION_SOURCE=",
             "ESCRITURA_BIND=127.0.0.1", "ESCRITURA_PORT=" + port,
             "ESCRITURA_IMAGE=" + app_reference, "ESCRITURA_COOKIE_SECURE=0", "",
-            "# PostgreSQL operacional obrigatório; demais serviços opcionais."]
-    for name in OPTIONAL_NAMES:
+            "# PostgreSQL operacional e pgAdmin; Redis, MySQL e MinIO opcionais."]
+    for name in SERVICE_IMAGE_NAMES:
         rows.append(name.upper() + "_IMAGE=" + manifest["images"][name]["reference"])
     rows += ["", "# POSTGRES_PASSWORD obrigatório; mínimo 16 caracteres por senha.",
              "REDIS_PASSWORD=", "POSTGRES_DB=escritura", "POSTGRES_USER=escritura", "POSTGRES_PASSWORD=",
@@ -42,7 +42,7 @@ def release_compose(manifest):
     """Override explícito: só imagens/pull policy, nunca dados ou configuração privada."""
     services = {
         name: {"image": manifest["images"][name]["reference"], "pull_policy": "missing"}
-        for name in ("app", *OPTIONAL_NAMES)
+        for name in ("app", *SERVICE_IMAGE_NAMES)
     }
     services['app-data-init'] = dict(services['app'])
     services['minio-data-init'] = dict(services['app'])

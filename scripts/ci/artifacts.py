@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import zipfile
 
+from ..image_tools import IMAGE_NAMES
 from .release import ReleaseError, file_hash, validate_assets, validate_plan, write_json
 from .versioning import verify_local
 
@@ -57,7 +58,7 @@ def validate_images(path, plan, *, published):
     expected = 'published' if published else 'validated'
     if data.get('version') != plan['version'] or data.get('source_sha') != plan['source_sha'] or data.get('channel') != plan['channel'] or data.get('status') != expected:
         raise ReleaseError('Manifest de imagens não corresponde ao gate/commit: ' + Path(path).name)
-    if set(data.get('images', {})) != {'app', 'base', 'redis', 'postgres', 'mysql', 'minio'}:
+    if set(data.get('images', {})) != set(IMAGE_NAMES):
         raise ReleaseError('Manifest de imagens incompleto.')
     smoke = data.get('smoke', {})
     if smoke.get('status') != 'passed':

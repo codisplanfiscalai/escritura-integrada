@@ -353,7 +353,7 @@
       ]
     },
     "pgadmin": {
-      "image": "${PGADMIN_IMAGE:-dpage/pgadmin4:9.19@sha256:3591b3d02910dcd817dec6fcaa681c278ba6966945283dd0ea0042731c330c83}",
+      "image": "${PGADMIN_IMAGE:-ghcr.io/codisplanfiscalai/escritura-integrada-pgadmin:9.19-a3db8d58d831fb57}",
       "pull_policy": "missing",
       "network_mode": "service:app",
       "restart": "unless-stopped",

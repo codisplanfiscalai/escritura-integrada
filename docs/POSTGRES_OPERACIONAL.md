@@ -386,7 +386,7 @@ O administrador abre as interfaces pelo menu **Ferramentas**. São páginas pró
 - **MinIO** abre o OpenS3 Console, com gestão de buckets, objetos, identidades e políticas. O Escritura usa as credenciais MinIO configuradas no servidor para iniciar a sessão. Se o MinIO recusar a autenticação automática, o console abre sua tela de acesso.
 - **SQLite** abre o sqlite-web no aplicativo, inclusive no desktop. A ferramenta consulta a base operacional e permite baixar uma cópia. A base ativa é aberta em modo somente leitura.
 
-O `compose.yaml` padrão inclui o pgAdmin. Para atualizar a stack no Dockge, use o Compose do ambiente correspondente, preserve o `.env` e os volumes existentes e clique em **Atualizar**. O pgAdmin guarda sua configuração em um volume separado, `pgadmin_data`. Nenhuma porta pública adicional é usada.
+O `compose.yaml` padrão inclui o pgAdmin pelo GHCR da Codisplan. O pacote offline carrega essa mesma imagem com `docker load`. Para atualizar a stack no Dockge, use o Compose do ambiente correspondente, preserve o `.env` e os volumes existentes e clique em **Atualizar**. O pgAdmin guarda sua configuração em um volume separado, `pgadmin_data`. Nenhuma porta pública adicional é usada.
 
 Em uma instalação que ainda usa o Compose anterior, inicie o pgAdmin com o arquivo complementar da release que já contém a integração.
 

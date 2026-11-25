@@ -1,8 +1,8 @@
 # Componentes de terceiros nas imagens
 
-As imagens com prefixo `escritura-integrada` são distribuições mantidas neste repositório. Os nomes Redis, PostgreSQL, MySQL, MinIO, Python, Node.js e Go continuam identificando seus respectivos projetos; não indicam patrocínio ou aprovação deles.
+As imagens com prefixo `escritura-integrada` são distribuições mantidas neste repositório. Os nomes Redis, PostgreSQL, MySQL, MinIO, pgAdmin, Python, Node.js e Go continuam identificando seus respectivos projetos; não indicam patrocínio ou aprovação deles.
 
-O catálogo [images.lock.json](images.lock.json) registra referências upstream, versões, digests e fontes. Os conteúdos desses componentes e das distribuições Linux permanecem sujeitos às respectivas licenças; a licença do código deste repositório não os relicencia. Os mirrors preservam as camadas upstream e acrescentam apenas a validação de credenciais e metadados do pacote.
+O catálogo [images.lock.json](images.lock.json) registra referências upstream, versões, digests e fontes. Os conteúdos desses componentes e das distribuições Linux permanecem sujeitos às respectivas licenças; a licença do código deste repositório não os relicencia. Os mirrors preservam as camadas upstream. O espelho do pgAdmin acrescenta metadados OCI de vínculo e identidade.
 
 | Componente | Origem e avisos |
 |---|---|
@@ -11,6 +11,7 @@ O catálogo [images.lock.json](images.lock.json) registra referências upstream,
 | Node.js / npm / frontend | [Node.js](https://github.com/nodejs/node/blob/main/LICENSE); dependências do frontend com `package-lock.json`; Node/npm são usados somente na compilação |
 | Redis 8 | [Licenciamento oficial](https://redis.io/legal/licenses/): opções AGPLv3, RSALv2 ou SSPLv1; [fonte Redis](https://github.com/redis/redis), [empacotamento oficial](https://github.com/redis/docker-library-redis) |
 | PostgreSQL | [Licença PostgreSQL](https://www.postgresql.org/about/licence/), [empacotamento oficial](https://github.com/docker-library/postgres) |
+| pgAdmin 4 | [Imagem oficial](https://hub.docker.com/r/dpage/pgadmin4), [código-fonte e licença PostgreSQL](https://github.com/pgadmin-org/pgadmin4/blob/REL-9_19/LICENSE) |
 | MySQL Community | [Fonte e licenças](https://github.com/mysql/mysql-server), [empacotamento oficial](https://github.com/docker-library/mysql); avisos upstream preservados |
 | Go | [Licença](https://go.dev/LICENSE); usado somente para compilar o MinIO |
 | MinIO Community | AGPL-3.0-or-later; [LICENSE no commit utilizado](https://github.com/minio/minio/blob/9e49d5e7a648f00e26f2246f4dc28e6b07f8c84a/LICENSE) |

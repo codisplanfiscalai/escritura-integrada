@@ -6,15 +6,22 @@ import argparse
 import json
 from pathlib import Path
 
-from image_tools import ROOT, OPTIONAL_NAMES, image_plan
+from image_tools import ROOT, OPTIONAL_NAMES, SERVICE_IMAGE_NAMES, image_plan
 from deploy_storage import TARGETS
 
 
 def sync(root=ROOT, check=False):
     root = Path(root)
     plan = image_plan((root / "VERSION").read_text().strip(), "develop", "0" * 40, root)
-    consoles = json.loads((root / "deploy" / "compose.ferramentas.yaml").read_text())
+    consoles_path = root / "deploy" / "compose.ferramentas.yaml"
+    consoles = json.loads(consoles_path.read_text())
+    consoles["services"]["pgadmin"]["image"] = "${PGADMIN_IMAGE:-" + plan["images"]["pgadmin"]["reference"] + "}"
     changed = []
+    wanted = json.dumps(consoles, ensure_ascii=False, indent=2) + "\n"
+    if consoles_path.read_text() != wanted:
+        changed.append(str(consoles_path.relative_to(root)))
+        if not check:
+            consoles_path.write_text(wanted)
     for environment in ("production", "develop"):
         folder = root / "deploy" / environment
         path = folder / "compose.yaml"
@@ -59,7 +66,7 @@ def sync(root=ROOT, check=False):
                 path.write_text(wanted)
         env_path = folder / ".env.example"
         lines = env_path.read_text().splitlines()
-        for name in OPTIONAL_NAMES:
+        for name in SERVICE_IMAGE_NAMES:
             key = name.upper() + "_IMAGE="
             lines = [key + plan["images"][name]["reference"] if line.startswith(key) else line for line in lines]
         wanted_env = "\n".join(lines) + "\n"
