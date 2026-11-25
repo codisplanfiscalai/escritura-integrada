@@ -225,8 +225,10 @@ function restoreArchive() {
     const result = await api('/minio-manager/restore', {method: 'POST', body});
     if (!current()) return;
     archiveForm.value = null;
-    notify(result.imported + ' objeto(s) importado(s). ' + result.existing + ' já existente(s).');
     await loadObjects(bucket.value, prefix.value, [null], current);
+    if (!current()) return;
+    section.value = 'transferencias';
+    notify(result.imported + ' objeto(s) importado(s). ' + result.existing + ' já existente(s).');
   });
 }
 function copyObject() {
