@@ -89,8 +89,8 @@ pub async fn run_with_config(state: &SharedState, config: InternalApiConfig) -> 
         listener,
         routes::router(api_state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
-        .await
-        .map_err(|err| format!("Falha no servidor da API interna: {err}"))
+    .await
+    .map_err(|err| format!("Falha no servidor da API interna: {err}"))
 }
 
 pub fn start_background(
@@ -199,13 +199,14 @@ pub fn start_background(
                 println!("API interna desktop ativa em http://{addr} desde {thread_started_at}");
                 axum::serve(
                     listener,
-                    routes::router(api_state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+                    routes::router(api_state)
+                        .into_make_service_with_connect_info::<std::net::SocketAddr>(),
                 )
-                    .with_graceful_shutdown(async move {
-                        let _ = rx.await;
-                    })
-                    .await
-                    .map_err(|err| format!("Falha no servidor da API interna: {err}"))
+                .with_graceful_shutdown(async move {
+                    let _ = rx.await;
+                })
+                .await
+                .map_err(|err| format!("Falha no servidor da API interna: {err}"))
             });
             if let Err(err) = result {
                 eprintln!("{err}");

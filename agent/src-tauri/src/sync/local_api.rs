@@ -83,7 +83,9 @@ pub fn credential(
     match (action, id) {
         ("create", None) => {
             ensure!(
-                matches!(channel, "api" | "webhook" | "websocket") && !name.trim().is_empty() && name.len() <= 80,
+                matches!(channel, "api" | "webhook" | "websocket")
+                    && !name.trim().is_empty()
+                    && name.len() <= 80,
                 "Nome ou canal inválido"
             );
             db.execute(
@@ -470,14 +472,16 @@ async fn listen() -> Result<()> {
         }
         drop(db);
         if let Some((_, listener, router)) = &bound {
-            if let Ok(Ok((socket, peer))) = timeout(Duration::from_secs(1), listener.accept()).await {
+            if let Ok(Ok((socket, peer))) = timeout(Duration::from_secs(1), listener.accept()).await
+            {
                 if let Ok(permit) = permits.clone().try_acquire_owned() {
                     let router = router.clone();
                     tokio::spawn(async move {
                         let _permit = permit;
                         let handler = service_fn(move |mut req: Request<Incoming>| {
                             use tower_service::Service;
-                            req.extensions_mut().insert(axum::extract::ConnectInfo(peer));
+                            req.extensions_mut()
+                                .insert(axum::extract::ConnectInfo(peer));
                             router.clone().call(req.map(axum::body::Body::new))
                         });
                         let _ = timeout(
