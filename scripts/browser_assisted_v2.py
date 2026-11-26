@@ -13,6 +13,7 @@ from unittest.mock import patch
 import uvicorn
 from playwright.sync_api import expect, sync_playwright
 
+from scripts.assisted_visual_review import check_visual_review
 from tests.fixtures.assisted_v2 import FIRST, PERIOD, seed_assisted_v2
 
 OUT = Path("artifacts/browser-assisted-v2")
@@ -158,8 +159,9 @@ def check_after(page, other_company):
     priorities.get_by_role("button", name="4108", exact=True).click()
     expect(detail.get_by_role("link", name="Baixar original").first).to_be_visible()
     capture(page, "depois-conferencia-celular")
+    expect(panel.get_by_role("searchbox", name="Documento")).to_be_hidden()
+    detail.get_by_role("button", name="Voltar à lista").press("Enter")
     expect(panel.get_by_role("searchbox", name="Documento")).to_have_value(FIRST)
-    detail.get_by_role("button", name="Fechar detalhe").press("Enter")
     expect(first).to_be_focused()
     panel.get_by_role("button", name="Tabela detalhada").click()
     capture(page, "depois-tabela-detalhada-celular")
@@ -215,6 +217,7 @@ def main():
                     check_before(page)
                 else:
                     check_after(page, other)
+                    check_visual_review(page)
                 assert not problems, problems
                 browser.close()
         finally:

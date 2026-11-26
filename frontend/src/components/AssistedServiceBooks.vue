@@ -7,11 +7,18 @@ const empty={rows:[],totals:{}};
 const data=ref(empty), error=ref(''), loading=ref(false), book=ref('outgoing');
 const labels={outgoing:'Serviços prestados',incoming:'Serviços tomados'};
 const fields=[['accounting','Valor contábil'],['base','Base de ISS'],['iss','ISS'],['iss_withheld','ISS retido']];
-const shown=computed(()=>data.value.rows.filter(row=>row.direction===book.value));
+const search = ref(''), reviewOnly = ref(false);
+const notes = computed(() => data.value.rows.filter(row => row.direction === book.value));
+const shown = computed(() => {
+  const text = search.value.trim().toLocaleLowerCase('pt-BR');
+  return notes.value.filter(row => (!reviewOnly.value || !row.in_totals) &&
+    [row.number, row.partner, row.target].some(item => String(item ?? '').toLocaleLowerCase('pt-BR').includes(text)));
+});
+const pending = computed(() => notes.value.filter(row => !row.in_totals).length);
 const totals=computed(()=>data.value.totals[book.value]||{});
 const amount=value=>value==null?'—':money(value);
 watch(()=>[state.companyId,props.period,props.env],async([companyId,period,env],_,cleanup)=>{
-  data.value=empty;error.value='';loading.value=false;
+  data.value=empty;error.value='';loading.value=false;search.value='';reviewOnly.value=false;
   if(!companyId||!period)return;
   const request=new AbortController();
   cleanup(()=>request.abort());
@@ -29,31 +36,44 @@ function registered(row){
 </script>
 
 <template>
-  <section class="panel service-basis">
-    <div class="panel-heading"><h2>Base escriturada de serviços</h2>
-      <button v-if="can('fiscal.assessments','read')" class="button" @click="navigate('assessments')">Abrir apurações e ajustes</button></div>
-    <div class="actions"><button v-for="(label,direction) in labels" :key="direction" class="button"
-      :class="{primary:book===direction}" :aria-pressed="book===direction" @click="book=direction">{{ label }}</button></div>
-    <p v-if="env!=='beta-producao'">A base de serviços escriturados usa o ambiente de produção.</p>
-    <p v-else>Valores registrados no livro de serviços. Notas com evento ou versão em conferência ficam fora dos subtotais.</p>
-    <p v-if="error" class="message error" role="alert">{{ error }}</p>
-    <div v-if="env==='beta-producao'" class="table-scroll">
-      <table>
-        <thead><tr><th>Nota</th><th>Estabelecimento</th><th>Participante</th>
-          <th v-for="([key,label]) in fields" :key="key">{{ label }}</th><th>Conferência</th></tr></thead>
-        <tbody><tr v-for="row in shown" :key="row.document_id">
-          <td><button v-if="can('fiscal.documents','read')" class="text-button" @click="registered(row)">{{ row.number }}</button><span v-else>{{ row.number }}</span></td>
-          <td>{{ taxId(row.target) }}</td><td>{{ row.partner }}</td>
-          <td v-for="([key]) in fields" :key="key">{{ amount(row.values[key]) }}</td>
-          <td>{{ row.in_totals ? 'Escriturado' : row.problem || 'Revisão fiscal pendente' }}</td>
-        </tr><tr v-if="!shown.length"><td colspan="8">{{ loading ? 'Consultando serviços…' : 'Nenhuma NFS-e escriturada para este filtro.' }}</td></tr></tbody>
-        <tfoot v-if="shown.length"><tr><th colspan="3">Subtotal · {{ totals.documents || 0 }} nota(s)</th>
-          <th v-for="([key]) in fields" :key="key">{{ amount(totals[key]) }}</th><th></th></tr></tfoot>
-      </table>
+  <section class="panel rtc-register-summary">
+    <div class="rtc-panel-heading">
+      <div><h2>Base escriturada de serviços</h2><p class="rtc-note">Valores do livro de serviços por direção.</p></div>
+      <button v-if="can('fiscal.assessments','read')" class="text-button" type="button" @click="navigate('assessments')">Apurações e ajustes →</button>
     </div>
+    <div class="rtc-service-filters">
+      <label>Livro de serviços
+        <select v-model="book" aria-label="Livro de serviços"><option v-for="(label,direction) in labels" :key="direction" :value="direction">{{ label }}</option></select>
+      </label>
+      <label v-if="env==='beta-producao'">Buscar nota<input v-model="search" type="search" placeholder="Número, participante ou estabelecimento"></label>
+      <label v-if="env==='beta-producao'" class="rtc-inline-check"><input v-model="reviewOnly" type="checkbox"> Somente pendências</label>
+    </div>
+    <p v-if="env!=='beta-producao'" class="rtc-note">A base de serviços escriturados usa o ambiente de produção.</p>
+    <template v-else>
+      <dl class="rtc-register-totals rtc-service-totals">
+        <div><dt>Notas no subtotal</dt><dd>{{ totals.documents ?? (loading || error ? '—' : 0) }}</dd><small v-if="pending" class="rtc-warning-text">{{ pending }} em conferência</small></div>
+        <div v-for="[key,label] in fields" :key="key"><dt>{{ label }}</dt><dd>{{ amount(totals[key]) }}</dd></div>
+      </dl>
+      <p class="rtc-note">Os indicadores mostram o livro selecionado. Notas com pendências ficam fora dos subtotais.</p>
+    </template>
+  </section>
+  <section v-if="env==='beta-producao'" class="panel rtc-flow-list">
+    <header class="rtc-block-heading rtc-panel-heading"><h2>{{ labels[book] }}</h2><span class="rtc-note">{{ shown.length }} nota(s) na lista</span></header>
+    <p v-if="error" class="message error" role="alert">{{ error }}</p>
+    <p v-else-if="!shown.length" class="rtc-empty" role="status">{{ loading ? 'Consultando serviços…' : 'Nenhuma NFS-e escriturada para este filtro.' }}</p>
+    <article v-for="row in shown" :key="row.document_id" class="rtc-flow-row">
+      <div class="rtc-panel-heading">
+        <div>
+          <button v-if="can('fiscal.documents','read')" class="text-button rtc-note-id" type="button" @click="registered(row)">NFS-e {{ row.number }}</button>
+          <h3 v-else>NFS-e {{ row.number }}</h3>
+          <p>{{ row.partner }}</p><small class="rtc-note">Estabelecimento {{ taxId(row.target) }}</small>
+        </div>
+        <span class="badge rtc-status" :data-tone="row.in_totals ? 'matching' : 'difference'">{{ row.in_totals ? 'Escriturado' : 'Conferência pendente' }}</span>
+      </div>
+      <dl class="rtc-flow-values">
+        <div v-for="[key,label] in fields" :key="key"><dt>{{ label }}</dt><dd>{{ amount(row.values[key]) }}</dd></div>
+      </dl>
+      <p v-if="!row.in_totals" class="rtc-job-detail">{{ row.problem || 'Revisão fiscal pendente' }}</p>
+    </article>
   </section>
 </template>
-
-<style scoped>
-.service-basis{padding:14px}.service-basis>.actions{margin-block:12px}.service-basis>p{margin-block:8px;color:var(--muted)}
-</style>

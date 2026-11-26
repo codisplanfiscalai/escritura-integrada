@@ -19,11 +19,22 @@ function clearFilters() {
   status.value = '';
   direction.value = '';
 }
-function focusDocument(key) {
-  const button = [...(results.value?.querySelectorAll('button[data-doc]') || [])].find(node => node.dataset.doc === key);
-  (button || heading.value)?.focus();
+function scrollPosition() {
+  return {
+    workspace: results.value?.closest('.main-content')?.scrollTop,
+    list: results.value?.querySelector('.rtc-grid')?.scrollTop,
+  };
 }
-defineExpose({ focusDocument });
+function focusDocument(key, position) {
+  const button = [...(results.value?.querySelectorAll('button[data-doc]') || [])].find(node => node.dataset.doc === key);
+  const workspace = results.value?.closest('.main-content');
+  const list = results.value?.querySelector('.rtc-grid');
+  if (position?.workspace != null && workspace) workspace.scrollTop = position.workspace;
+  if (position?.list != null && list) list.scrollTop = position.list;
+  (button || heading.value)?.focus();
+
+}
+defineExpose({ focusDocument, scrollPosition });
 </script>
 
 <template>

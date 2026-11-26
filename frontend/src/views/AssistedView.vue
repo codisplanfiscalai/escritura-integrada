@@ -1,5 +1,7 @@
 <script setup>
 import { computed, nextTick, ref, watch, onMounted, onActivated, onDeactivated, onUnmounted } from 'vue';
+import AssistedBooks from '../components/AssistedBooks.vue';
+import AssistedSync from '../components/AssistedSync.vue';
 import AssistedOverview from '../components/AssistedOverview.vue';
 import AssistedConference from '../components/AssistedConference.vue';
 import AssistedDocumentDetail from '../components/AssistedDocumentDetail.vue';
@@ -20,7 +22,7 @@ import {
   state,
   useResource,
 } from '../lib/workspace';
-import { dateTime as time, value } from '../lib/assisted-presentation';
+import { dateTime as time } from '../lib/assisted-presentation';
 import '../styles/assisted.css';
 import { useSuggestedCompetence } from '../lib/context-preferences.js';
 
@@ -178,16 +180,23 @@ function openHistory() {
   section.value = 'integrations';
   nextTick(() => sectionTabs.value?.focusTab('integrations'));
 }
+let scrollBeforeDocument = null;
 function closeDetail(restoreFocus = false) {
   const key = selected.value?.doc;
   selected.value = null;
   detailRevision++;
   history.value = null;
   detailError.value = '';
-  if (restoreFocus && key) nextTick(() => conference.value?.focusDocument(key));
+  if (restoreFocus && key) {
+    const position = scrollBeforeDocument;
+    nextTick(() => conference.value?.focusDocument(key, position));
+  }
+  scrollBeforeDocument = null;
 }
 async function inspect(row) {
+  const position = conference.value?.scrollPosition();
   closeDetail();
+  scrollBeforeDocument = position;
   selected.value = row;
   const request = detailRevision;
   nextTick(() => detailPanel.value?.focus());
@@ -197,6 +206,11 @@ async function inspect(row) {
   } catch (error) {
     if (request === detailRevision) detailError.value = error.message;
   }
+}
+function openJobAction(action, id) {
+  job.value = id;
+  ticket.value = '';
+  open(action);
 }
 function openAction(which) {
   actionsMenu.value.open = false;
@@ -304,7 +318,7 @@ const titles = {
 </script>
 
 <template>
-  <div class="view rtc">
+  <div class="view rtc" :class="{ 'rtc-document-open': tab === 'documents' && selected }">
     <header class="view-heading">
       <div>
         <h1>Apuração assistida</h1>
@@ -367,7 +381,7 @@ const titles = {
         </div>
         <button v-else-if="error" class="button" type="button" @click="reload">Tentar novamente</button>
       </template>
-      <div v-else class="rtc-conference" :class="{ 'rtc-with-detail': selected }"
+      <div v-else class="rtc-conference"
         @keydown.esc="selected && closeDetail(true)">
         <AssistedConference ref="conference" :data="data" :loading="loading" :error="error" :selected="selected?.doc"
           v-model:query="query" v-model:status="status" v-model:direction="direction" v-model:page="page"
@@ -375,6 +389,11 @@ const titles = {
         <AssistedDocumentDetail v-if="selected" ref="detailPanel" :row="selected" :history="history"
           :error="detailError" :company-id="company.id" :export-allowed="can('fiscal.assessments', 'export')"
           @close="closeDetail(true)" />
+        <aside v-else class="panel rtc-detail-empty">
+          <Icon name="file" :size="24" />
+          <h2>Detalhe do documento</h2>
+          <p class="rtc-note">Selecione um documento na lista para conferir valores e histórico.</p>
+        </aside>
       </div>
     </template>
     <div v-else :id="(section === 'bookkeeping' ? 'rtc-books-panel-' : 'rtc-integrations-panel-') + tab"
@@ -382,132 +401,10 @@ const titles = {
     <IntakeParameters v-if="tab === 'models'"/>
     <IntegrationInbox v-if="tab === 'inbox'" :env="env" :period="period"/>
     <AssistedServiceBooks v-if="tab === 'service-books'" :period="period" :env="env" />
-    <section v-if="tab === 'books'" class="panel rtc-secondary">
-      <div class="panel-heading">
-        <h2>Memórias escrituradas da competência</h2>
-        <button class="button outline" @click="navigate('assessments')">Abrir apurações e ajustes</button>
-      </div>
-      <p v-if="book.error.value" class="message error">{{ book.error.value }}</p>
-      <div class="table-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>Memória</th>
-              <th>Tributo</th>
-              <th>Débitos</th>
-              <th>Créditos</th>
-              <th>A recolher</th>
-              <th>A transportar</th>
-              <th>Revisão</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="a in book.data.value" :key="a.id">
-              <td>#{{ a.id }}</td>
-              <td>{{ a.tax.toUpperCase() }}</td>
-              <td>{{ value(a.snapshot.debit_cents) }}</td>
-              <td>{{ value(a.snapshot.credit_cents) }}</td>
-              <td>{{ value(a.snapshot.payable_cents) }}</td>
-              <td>{{ value(a.snapshot.carry_credit_cents) }}</td>
-              <td>{{ a.stale ? 'Origem alterada' : 'Origem preservada' }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <p v-if="!book.data.value.length" class="rtc-empty">
-        {{ book.loading.value ? 'Consultando…' : 'Nenhuma memória de CBS, IBS ou ISS nesta competência.' }}
-      </p>
-    </section>
-    <section v-if="tab === 'sync'" class="rtc-sync">
-      <section v-if="data.ibs_pending?.length" class="panel panel-body">
-        <h2>Arquivos IBS pendentes</h2>
-        <p v-for="p in data.ibs_pending" :key="p.request_id">
-          {{ p.request_id }} · {{ p.received }} de {{ p.total }} partes recebidas · {{ p.detail }}
-        </p>
-      </section>
-      <section class="panel rtc-secondary">
-        <div class="panel-heading"><h2>Cobertura da CBS</h2></div>
-        <div class="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Consulta CBS</th>
-                <th>Último retorno</th>
-                <th>Cobertura</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="s in data.services" :key="s.kind">
-                <td>{{ s.kind }}</td>
-                <td>{{ time(s.last) }}</td>
-                <td>{{ s.coverage }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p v-if="!data.services?.length" class="rtc-empty">Nenhum retorno registrado neste ambiente.</p>
-      </section>
-      <section class="panel rtc-secondary">
-        <div class="panel-heading">
-          <h2>Consultas da empresa no ambiente</h2>
-          <div v-if="can('system.companies', 'edit')" class="actions rtc-header-actions">
-            <button class="button outline" @click="open('ibs')">Habilitar integração IBS</button>
-            <button class="button outline" @click="configure">Configurar integração CBS</button>
-          </div>
-        </div>
-        <p class="rtc-sync-note">
-          O serviço da Receita define a janela incremental. A competência selecionada filtra a conferência
-          local.
-        </p>
-        <div class="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Serviço</th>
-                <th>Solicitada em</th>
-                <th>Situação</th>
-                <th>Tíquete</th>
-                <th>Detalhe</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="j in data.jobs" :key="j.id">
-                <td>{{ j.kind }}</td>
-                <td>{{ time(j.created) }}</td>
-                <td>{{ j.state }}</td>
-                <td>{{ j.ticket || '—' }}</td>
-                <td>
-                  {{ j.detail }}
-                  <button
-                    v-if="editable && j.state === 'incerta'"
-                    class="button small"
-                    @click="
-                      job = j.id;
-                      ticket = '';
-                      open('recover');
-                    "
-                  >
-                    Informar tíquete
-                  </button>
-                  <button
-                    v-if="editable && j.state === 'incerta'"
-                    class="button small"
-                    @click="
-                      job = j.id;
-                      ticket = '';
-                      open('release');
-                    "
-                  >
-                    Encerrar tentativa
-                  </button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p v-if="!data.jobs.length" class="rtc-empty">Nenhuma consulta solicitada neste ambiente.</p>
-      </section>
-    </section>
+    <AssistedBooks v-if="tab === 'books'" :period="period" :rows="book.data.value"
+      :loading="book.loading.value" :error="book.error.value" @open-assessments="navigate('assessments')" />
+    <AssistedSync v-if="tab === 'sync'" :data="data" :editable="editable" :configurable="can('system.companies', 'edit')"
+      @request-action="openJobAction" @enable-ibs="open('ibs')" @configure="configure" />
     </div>
     </div>
     <BaseModal
@@ -627,9 +524,6 @@ const titles = {
 }
 .rtc-last-return small, .rtc-last-return strong { display: block; }
 .rtc-last-return strong { color: var(--primary); font-size: 12px; }
-.rtc-sync { display: grid; gap: 12px; }
-.rtc-secondary .panel-heading { flex-wrap: wrap; padding: 12px 14px; }
-.rtc-sync-note { padding: 0 14px 10px; color: var(--muted); font-size: 12px; }
 @media (max-width: 980px) {
   .rtc-controls label { flex: 1 1 160px; }
   .rtc-controls label:first-child { flex: 1 1 150px; }

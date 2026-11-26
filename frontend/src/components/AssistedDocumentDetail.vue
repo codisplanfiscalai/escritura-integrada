@@ -16,6 +16,12 @@ const delta = computed(() => {
   const number = comparison.value?.delta;
   return number > 0 ? '+' + value(number) : value(number);
 });
+function historyLabel(item) {
+  if (item.kind === 'xml') return (item.role === 'cancelamento' ? 'Cancelamento' : 'XML original') + ' · ' + item.origin;
+  if (item.origin === 'API RFB') return 'Retorno oficial · CBS';
+  if (item.origin === 'API CGIBS') return 'Retorno oficial · IBS';
+  return item.role + ' · ' + item.origin;
+}
 function focus() {
   title.value?.focus();
 }
@@ -24,6 +30,7 @@ defineExpose({ focus });
 
 <template>
   <aside class="panel rtc-document-detail" aria-labelledby="rtc-document-detail-title">
+    <button class="button small rtc-return-to-list" type="button" @click="emit('close')"><Icon name="left" :size="15"/> Voltar à lista</button>
     <div class="rtc-panel-heading">
       <h2 id="rtc-document-detail-title" ref="title" tabindex="-1">Documento {{ documentLabel(row) }}</h2>
       <button class="icon-button" type="button" aria-label="Fechar detalhe" @click="emit('close')"><Icon name="close" /></button>
@@ -58,7 +65,7 @@ defineExpose({ focus });
         <li v-for="(item, index) in history" :key="index">
           <div class="rtc-panel-heading">
             <div>
-              <strong>{{ item.role }} · {{ item.origin }} · {{ item.period }}</strong>
+              <strong>{{ historyLabel(item) }} · {{ item.period }}</strong>
               <small>{{ dateTime(item.acquired) }} · {{ item.ticket || 'XML documental' }}</small>
             </div>
             <a v-if="exportAllowed" class="text-button"
