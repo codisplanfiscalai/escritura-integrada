@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import BasePage from "../../../components/base/BasePage.vue";
 import SystemPage from "../../../pages/SystemPage.vue";
 import DatabasePage from "../../../pages/optional/DatabasePage.vue";
@@ -18,6 +18,7 @@ import { getCompany } from "../../../services/crud";
 
 const props = defineProps<{ companyId: number; section: string }>();
 const router = useRouter();
+const route = useRoute();
 type Context = { name: string; establishment: string; bound: boolean; occupied: boolean; config: Config | null; recursive: boolean };
 const context = ref<Context | null>(null);
 const error = ref("");
@@ -57,7 +58,7 @@ const selected = computed(() =>
   available.value.find(item => item.key === props.section && (context.value?.bound || item.key === "integracoes")) || available.value[0]
 );
 function navigate(section: CompanySection) {
-  return router.replace({ path: "/empresas", query: { empresa: String(props.companyId), configurar: section } });
+  return router.replace({ path: route.path, query: { ...route.query, ...(route.path === "/empresas" ? {empresa:String(props.companyId)} : {}), configurar: section } });
 }
 async function paired() {
   await refresh();

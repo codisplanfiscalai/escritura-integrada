@@ -64,6 +64,12 @@ const routes: RouteRecordRaw[] = [
       { path: "documentacao/guia", component: UserGuidePage, meta: { feature: "userGuide" } },
       { path: "ficha-tecnica", component: TechnicalSheetPage, meta: { permission: "config:view", feature: "technicalSheet" } },
       { path: "sincronizacao", component: SyncPage, meta: { permission: "sync:view", feature: "sync" } },
+      { path: "documentos", component: SyncPage, props: { initialTab: "arquivos", title: "Documentos" },
+        meta: { permission: "sync:view", feature: "sync", desktopOnly: true } },
+      { path: "configuracoes", component: () => import("../modules/sincronizador/pages/SettingsHomePage.vue"),
+        meta: { permission: "config:manage", feature: "sync", desktopOnly: true } },
+      { path: "servico-windows", component: () => import("../modules/sincronizador/pages/WindowsServicePage.vue"),
+        meta: { permission: "config:view", feature: "windowsService", desktopOnly: true } },
       { path: "documentacao/scalar", component: ScalarDocsPage, meta: { permission: "config:view", feature: "scalarDocs", desktopOnly: true } },
     ]
   }

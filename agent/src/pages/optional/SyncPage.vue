@@ -8,6 +8,7 @@ import FileInspection from "../../modules/sincronizador/components/FileInspectio
 import FiscalOverview from "../../modules/sincronizador/components/FiscalOverview.vue";
 import { date, failure, refresh, snapshot, workerLabel } from "../../modules/sincronizador/agent";
 import { desktopAgent, syncLocation } from "../../modules/sincronizador/navigation";
+const props = defineProps<{initialTab?: string; title?: string}>();
 const route = useRoute(), router = useRouter();
 const tabs = computed(() => [
   { key: "visao", label: "Visão fiscal" },
@@ -16,12 +17,12 @@ const tabs = computed(() => [
   { key: "relatorios", label: "Relatórios" },
   ...(snapshot.value?.local_analytics ? [{ key: "apuracao", label: "Apuração documental" }] : []),
 ]);
-const current = computed(() => tabs.value.find(item => item.key === route.query.aba)?.key || "visao");
+const current = computed(() => tabs.value.find(item => item.key === route.query.aba)?.key || props.initialTab || "visao");
 onMounted(() => { if (desktopAgent()) void refresh(); });
 </script>
 
 <template>
-  <BasePage title="Sincronização" icon="sync">
+  <BasePage :title="title || 'Sincronização'" icon="sync">
     <template v-if="desktopAgent()">
       <div v-if="snapshot" class="dashboard-metrics-grid">
         <div class="kpi"><strong>Pendências</strong><span>{{ snapshot.counts.pending }}</span></div>
@@ -30,7 +31,7 @@ onMounted(() => { if (desktopAgent()) void refresh(); });
         <div class="kpi"><strong>Monitor</strong><span>{{ workerLabel }}</span></div>
       </div>
       <p v-if="failure" role="alert" class="alert error">{{ failure }}</p>
-      <nav class="sync-tabs" aria-label="Consultas de sincronização">
+      <nav v-if="!initialTab" class="sync-tabs" aria-label="Consultas de sincronização">
         <button v-for="tab in tabs" :key="tab.key" type="button" class="secondary"
           :aria-current="tab.key === current ? 'page' : undefined" @click="router.replace(syncLocation(tab.key))">{{ tab.label }}</button>
       </nav>

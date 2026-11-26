@@ -113,6 +113,28 @@ pub fn running() -> Result<bool> {
                 .any(|line| line.trim() == "state = running"))
     }
 }
+pub fn account() -> Result<Option<String>> {
+    #[cfg(windows)]
+    {
+        let out = Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                r#"$s=Get-CimInstance Win32_Service -Filter "Name='EscrituraSync'" -ErrorAction Stop; if ($s) { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $s.StartName }"#,
+            ])
+            .output()?;
+        ensure!(
+            out.status.success(),
+            "Não foi possível ler a conta do serviço EscrituraSync."
+        );
+        let name = std::str::from_utf8(&out.stdout)?.trim();
+        Ok((!name.is_empty()).then(|| name.to_owned()))
+    }
+    #[cfg(not(windows))]
+    Ok(None)
+}
+
 pub fn control(action: &str) -> Result<()> {
     ensure!(
         matches!(action, "start" | "stop" | "restart"),

@@ -36,6 +36,7 @@ let generation = 0,
 const columns = [
   { key: 'name', label: 'Arquivo' },
   { key: 'kind', label: 'Conteúdo' },
+  { key: 'origin', label: 'Origens' },
   { key: 'competence', label: 'Competência' },
   { key: 'state', label: 'Situação' },
   { key: 'when', label: 'Última entrega' },
@@ -45,6 +46,7 @@ const rows = computed(() =>
     id: f.id,
     name: f.name,
     kind: f.kind || 'Sem identificação',
+    origin: origins(f).map(pathLabel).join(' · '),
     competence: formatCompetence(f.competence),
     state: stateLabel(f),
     when: date(f.delivered),
@@ -75,11 +77,14 @@ function schedule() {
   window.clearTimeout(delay)
   delay = window.setTimeout(load, 180)
 }
+function origins(entry: Entry) {
+  return entry.origins?.length ? entry.origins : entry.path ? [entry.path] : [];
+}
 const route = useRoute()
 watch(
   () => [route.path, route.query.situacao, route.query.competencia],
   () => {
-    if (route.path !== '/sincronizacao') return
+    if (!['/sincronizacao','/documentos'].includes(route.path)) return
     const value = route.query.situacao
     filter.value =
       typeof value === 'string' &&
@@ -182,14 +187,11 @@ async function act() {
           <dd>{{ stateLabel(selected) }}</dd>
           <dt>Competência fiscal</dt>
           <dd>{{ formatCompetence(selected.competence) }}</dd>
-          <dt>Origem</dt>
-          <dd>
-            {{
-              selected.path
-                ? pathLabel(selected.path)
-                : 'Origem anterior à versão 0.2'
-            }}
+          <dt>Origens</dt>
+          <dd v-if="origins(selected).length">
+            <ul><li v-for="source in origins(selected)" :key="source">{{ pathLabel(source) }}</li></ul>
           </dd>
+          <dd v-else>Origem legada</dd>
           <dt>Identificação local</dt>
           <dd>
             {{ selected.kind || '—' }} ·
