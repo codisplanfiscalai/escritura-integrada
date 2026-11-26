@@ -8,6 +8,7 @@ fn main() {
             Some(
                 "--panel"
                     | "--pair"
+                    | "--installer-bind"
                     | "--create-admin"
                     | "--worker"
                     | "--service"

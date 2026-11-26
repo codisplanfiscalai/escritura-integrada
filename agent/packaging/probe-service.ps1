@@ -17,7 +17,14 @@ try {
         if (-not $worker){Start-Sleep -Seconds 1}
     }
     if (-not $worker){throw 'O SCM não iniciou o processo de sincronização.'}
-    Write-Output 'O SCM iniciou o serviço, o supervisor e o worker.'
+    Stop-Service $name
+    if ((Get-Service $name).Status -ne 'Stopped') { throw 'O serviço não parou.' }
+    Start-Service $name
+    $restarted = Get-CimInstance Win32_Service -Filter "Name='EscrituraSync'"
+    if ($restarted.State -ne 'Running' -or $restarted.ProcessId -eq $scm) {
+        throw 'O serviço não retomou pelo SCM.'
+    }
+    Write-Output 'O SCM iniciou supervisor e worker e retomou o serviço após parada.'
 } finally {
     if (Get-Service $name -ErrorAction SilentlyContinue) {Stop-Service $name; sc.exe delete $name}
 }

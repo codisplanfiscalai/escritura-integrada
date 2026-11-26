@@ -42,7 +42,24 @@ pub fn set(enabled: bool) -> Result<()> {
             .collect::<Vec<_>>()
             .join("\n");
         let script = if enabled {
-            format!("& {{\n{install}\n}} -Executable '{path}'")
+            let sid = Command::new("powershell.exe")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+                ])
+                .output()?;
+            let account = std::str::from_utf8(&sid.stdout)?.trim();
+            ensure!(
+                sid.status.success()
+                    && account.starts_with("S-1-")
+                    && account[2..]
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || b == b'-'),
+                "Conta Windows deste perfil indisponível."
+            );
+            format!("& {{\n{install}\n}} -Executable '{path}' -ExpectedSid '{account}'")
         } else {
             format!("$ErrorActionPreference='Stop'; $s=Get-CimInstance Win32_Service -Filter \"Name='EscrituraSync'\"; if ($s.PathName -ne ('\"'+'{path}'+'\" --windows-service')) {{throw 'Serviço de outra instalação'}}; Stop-Service EscrituraSync; sc.exe delete EscrituraSync; exit $LASTEXITCODE")
         };
