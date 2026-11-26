@@ -54,7 +54,9 @@ pub fn set(enabled: bool) -> Result<()> {
             ensure!(
                 sid.status.success()
                     && account.starts_with("S-1-")
-                    && account[2..].bytes().all(|b| b.is_ascii_digit() || b == b'-'),
+                    && account[2..]
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || b == b'-'),
                 "Conta Windows deste perfil indisponível."
             );
             format!("& {{\n{install}\n}} -Executable '{path}' -ExpectedSid '{account}'")

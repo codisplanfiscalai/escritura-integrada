@@ -14,7 +14,7 @@ from threading import Thread
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.x509.oid import NameOID
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 TOKEN = 'synthetic-installer-binding-token'
 CNPJ = '11222333000181'
@@ -38,21 +38,31 @@ class BindingAPI(BaseHTTPRequestHandler):
 
 
 def certificate(root):
+    ca_key = ec.generate_private_key(ec.SECP256R1())
     key = ec.generate_private_key(ec.SECP256R1())
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,'localhost')])
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'Escritura Sync test CA')])
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'localhost')])
     now = datetime.now(timezone.utc)
-    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
-            .serial_number(x509.random_serial_number()).not_valid_before(now-timedelta(minutes=1))
-            .not_valid_after(now+timedelta(hours=1)).add_extension(
-                x509.SubjectAlternativeName([x509.DNSName('localhost')]),critical=False)
-            .add_extension(x509.BasicConstraints(ca=True,path_length=0),critical=True)
-            .sign(key,hashes.SHA256()))
-    key_path, cert_path = root/'key.pem', root/'cert.pem'
-    key_path.write_bytes(key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))
+
+    def issue(subject, issuer, public_key, is_ca):
+        return (x509.CertificateBuilder().subject_name(subject).issuer_name(issuer).public_key(public_key)
+                .serial_number(x509.random_serial_number()).not_valid_before(now - timedelta(minutes=1))
+                .not_valid_after(now + timedelta(hours=1))
+                .add_extension(x509.BasicConstraints(ca=is_ca, path_length=0 if is_ca else None), critical=True))
+
+    ca = issue(ca_name, ca_name, ca_key.public_key(), True).sign(ca_key, hashes.SHA256())
+    cert = (issue(name, ca_name, key.public_key(), False)
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName('localhost')]), critical=False)
+            .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+            .sign(ca_key, hashes.SHA256()))
+    key_path, cert_path, ca_path = root / 'key.pem', root / 'cert.pem', root / 'ca.pem'
+    key_path.write_bytes(key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
     cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    ca_path.write_bytes(ca.public_bytes(serialization.Encoding.PEM))
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    ctx.load_cert_chain(cert_path,key_path)
-    return ctx,cert_path
+    ctx.load_cert_chain(cert_path, key_path)
+    return ctx, ca_path
 
 
 def run(executable):
@@ -72,6 +82,10 @@ def run(executable):
                 input=json.dumps({'action':action,'config':config|overrides}),capture_output=True,timeout=70)
 
         try:
+            expected_version = (Path(__file__).resolve().parents[1] / 'VERSION').read_text().strip()
+            status = subprocess.run([str(executable), '--status'], env=environment, check=True,
+                                    capture_output=True, encoding='utf-8', timeout=70)
+            assert json.loads(status.stdout)['version'] == expected_version
             assert invoke('verify',est='11222333000262').returncode != 0
             assert invoke('verify',token='invalid-token').returncode != 0
             preview=invoke('verify')

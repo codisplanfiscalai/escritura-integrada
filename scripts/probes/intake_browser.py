@@ -1,5 +1,6 @@
 """Navega na aplicação real usando a mesma empresa sintética do aceite de recepção."""
 import os
+import re
 import socket
 import threading
 import time
@@ -42,8 +43,8 @@ def capture(app, cookies, output, company_name):
                 expect(page.get_by_role('heading', name='Destaque nos XMLs')).to_be_visible()
                 page.get_by_role('button', name='Recepção de integrações', exact=True).click()
                 page.get_by_role('button', name='misto.zip', exact=True).click()
-                expect(page.get_by_text('ilegivel.xml', exact=True)).to_be_visible()
-                expect(page.get_by_text('livro.bin', exact=True)).to_be_visible()
+                expect(page.get_by_role('cell',name=re.compile(r'^ilegivel\.xml(?:\s|$)'))).to_be_visible()
+                expect(page.get_by_role('cell',name=re.compile(r'^livro\.bin(?:\s|$)'))).to_be_visible()
                 page.screenshot(path=output/'Recepcao_do_lote.png', animations='disabled')
                 page.get_by_role('button', name='Modelos e leiautes', exact=True).click()
                 expect(page.get_by_role('heading', name='Modelos e leiautes de recepção')).to_be_visible()

@@ -20,7 +20,8 @@ fn installer_bind() -> Result<()> {
         identity::installer_setup_available()?,
         "Esta instalação já está configurada. Acesse Configurações no aplicativo."
     );
-    let input: serde_json::Value = serde_json::from_reader(std::io::stdin().lock().take(64 * 1024))?;
+    let input: serde_json::Value =
+        serde_json::from_reader(std::io::stdin().lock().take(64 * 1024))?;
     let mut db = queue::open()?;
     anyhow::ensure!(
         queue::load(&db)?.is_none(),

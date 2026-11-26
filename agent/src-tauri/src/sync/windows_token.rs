@@ -87,12 +87,18 @@ fn transform(bytes: &[u8], protect: bool) -> Result<Vec<u8>> {
 }
 
 pub fn seal(token: &str) -> Result<String> {
-    Ok(format!("{PREFIX}{}", STANDARD.encode(transform(token.as_bytes(), true)?)))
+    Ok(format!(
+        "{PREFIX}{}",
+        STANDARD.encode(transform(token.as_bytes(), true)?)
+    ))
 }
 
 pub fn open(token: String) -> Result<String> {
     if let Some(encoded) = token.strip_prefix(PREFIX) {
-        return Ok(String::from_utf8(transform(&STANDARD.decode(encoded)?, false)?)?);
+        return Ok(String::from_utf8(transform(
+            &STANDARD.decode(encoded)?,
+            false,
+        )?)?);
     }
     Ok(token)
 }
