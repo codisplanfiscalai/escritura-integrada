@@ -11,6 +11,10 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+#[cfg(windows)]
+#[path = "windows_token.rs"]
+mod windows_token;
+
 pub const LIMIT: u64 = 8 * 1024 * 1024;
 pub fn directory() -> Result<PathBuf> {
     let root = crate::storage_contract::sync_data_dir()?;
@@ -33,7 +37,29 @@ pub(crate) fn initialize(db: Connection) -> Result<Connection> {
       CREATE TABLE IF NOT EXISTS health(id INTEGER PRIMARY KEY CHECK(id=1),message TEXT NOT NULL);")?;
     db.execute_batch(crate::monitor::SCHEMA)?;
     db.execute_batch(crate::access::SCHEMA)?;
+    #[cfg(windows)]
+    protect_legacy_token(&db)?;
     Ok(db)
+}
+#[cfg(windows)]
+fn protect_legacy_token(db: &Connection) -> Result<()> {
+    let legacy: Option<String> = db
+        .query_row(
+            "SELECT token FROM binding WHERE id=1 AND token<>''",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(legacy) = legacy.filter(|value| !value.starts_with(windows_token::PREFIX)) {
+        let protected = windows_token::seal(&legacy)?;
+        db.pragma_update(None, "secure_delete", true)?;
+        db.execute(
+            "UPDATE binding SET token=? WHERE id=1 AND token=?",
+            params![protected, legacy],
+        )?;
+        db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+    }
+    Ok(())
 }
 pub fn client() -> Result<Client> {
     let mut builder = Client::builder()
@@ -163,11 +189,29 @@ fn policy(db: &Connection, b: &Binding) -> Result<()> {
 pub fn configure(db: &mut Connection, c: Config) -> Result<()> {
     configure_for(db, c, None)
 }
-pub fn configure_for(db: &mut Connection, mut c: Config, local_company: Option<i64>) -> Result<()> {
+pub fn configure_for(db: &mut Connection, c: Config, local_company: Option<i64>) -> Result<()> {
+    configure_binding(db, c, local_company, false)
+}
+
+#[cfg(windows)]
+pub fn configure_installation(db: &mut Connection, c: Config) -> Result<()> {
+    configure_binding(db, c, None, true)
+}
+
+fn configure_binding(
+    db: &mut Connection,
+    mut c: Config,
+    local_company: Option<i64>,
+    fresh_only: bool,
+) -> Result<()> {
     c.dirs = validate_dirs(&c.dirs)?;
     let b = verify(db, &mut c)?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     if let Some(old) = load(&tx)? {
+        ensure!(
+            !fresh_only,
+            "A instalação já possui um vínculo. Use Configurações."
+        );
         ensure!(
             old.company == b.company_id
                 && old.est == b.establishment
@@ -175,8 +219,12 @@ pub fn configure_for(db: &mut Connection, mut c: Config, local_company: Option<i
             "A fila pertence a outra instalação"
         );
     }
+    #[cfg(windows)]
+    let stored_token = windows_token::seal(&c.token)?;
+    #[cfg(not(windows))]
+    let stored_token = c.token;
     tx.execute("INSERT INTO binding VALUES(1,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET url=excluded.url,token=excluded.token,dirs=excluded.dirs,env=excluded.env",
-        params![c.url,b.company_id,b.establishment,c.token,serde_json::to_string(&c.dirs)?,"documental"])?;
+        params![c.url,b.company_id,b.establishment,stored_token,serde_json::to_string(&c.dirs)?,"documental"])?;
     policy(&tx, &b)?;
     tx.execute(
         "UPDATE runtime SET net='',net_until=0,contact=? WHERE net!='limite'",
@@ -268,6 +316,8 @@ pub fn load(db: &Connection) -> Result<Option<Config>> {
         )
         .optional()?;
     r.map(|(url, company, est, token, s, env)| {
+        #[cfg(windows)]
+        let token = windows_token::open(token)?;
         Ok(Config {
             url,
             company,

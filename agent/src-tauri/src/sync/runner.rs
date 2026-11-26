@@ -13,6 +13,35 @@ fn cli_authorize() -> Result<()> {
     let input = serde_json::from_reader(std::io::stdin().lock())?;
     cli_admin(&mut queue::open()?, &input)
 }
+#[cfg(windows)]
+fn installer_bind() -> Result<()> {
+    use std::io::Read;
+    anyhow::ensure!(
+        identity::installer_setup_available()?,
+        "Esta instalação já está configurada. Acesse Configurações no aplicativo."
+    );
+    let input: serde_json::Value = serde_json::from_reader(std::io::stdin().lock().take(64 * 1024))?;
+    let mut db = queue::open()?;
+    anyhow::ensure!(
+        queue::load(&db)?.is_none(),
+        "Esta instalação já possui um estabelecimento vinculado."
+    );
+    let mut config: queue::Config = serde_json::from_value(input["config"].clone())?;
+    anyhow::ensure!(
+        config.est.len() == 14 && config.est.bytes().all(|digit| digit.is_ascii_digit()),
+        "Informe o CNPJ do estabelecimento com 14 dígitos."
+    );
+    match input["action"].as_str() {
+        Some("verify") => println!(
+            "{}",
+            serde_json::to_string(&queue::verify(&db, &mut config)?)?
+        ),
+        Some("commit") => queue::configure_installation(&mut db, config)?,
+        _ => anyhow::bail!("Ação do instalador inválida."),
+    }
+    Ok(())
+}
+
 pub fn run() -> Result<()> {
     let args: Vec<String> = env::args().collect();
     match args.get(1).map(String::as_str) {
@@ -41,6 +70,8 @@ pub fn run() -> Result<()> {
             }
             Ok(())
         }
+        #[cfg(windows)]
+        Some("--installer-bind") => installer_bind(),
         Some("--pair") => {
             let input: serde_json::Value = serde_json::from_reader(std::io::stdin().lock())?;
             let mut db = queue::open()?;

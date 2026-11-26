@@ -145,6 +145,20 @@ pub fn connect_company(est: &str, name: &str) -> Result<i64> {
     tx.commit()?;
     Ok(id)
 }
+#[cfg(windows)]
+pub fn installer_setup_available() -> Result<bool> {
+    let state = SharedState::new();
+    state.init().map_err(anyhow::Error::msg)?;
+    let database = state.db_path().map_err(anyhow::Error::msg)?;
+    let conn = db::open_connection(&database).map_err(anyhow::Error::msg)?;
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM usuarios WHERE master_user=1 AND senha_provisoria=1)
+         AND NOT EXISTS(SELECT 1 FROM usuarios WHERE senha_provisoria=0)",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
 pub fn cli(input: &serde_json::Value, first: bool) -> Result<()> {
     let state = SharedState::new();
     state.init().map_err(anyhow::Error::msg)?;

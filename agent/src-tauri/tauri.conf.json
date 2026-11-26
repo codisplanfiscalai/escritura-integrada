@@ -48,7 +48,8 @@
     },
     "windows": {
       "nsis": {
-        "minimumWebview2Version": "110.0.1531.0"
+        "minimumWebview2Version": "110.0.1531.0",
+        "installerHooks": "packaging/windows-installer.nsh"
       }
     },
     "resources": [
