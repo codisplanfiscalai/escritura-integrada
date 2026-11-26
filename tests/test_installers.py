@@ -45,15 +45,18 @@ class InstallerTests(unittest.TestCase):
         }))
 
     def test_packaged_catalog_and_authenticated_download(self):
-        prepare(self.source, self.bundle, '0.9.1-dev.12', '0.5.0')
+        prepare(self.source, self.bundle, '0.5.0')
         with TestClient(create_app(str(self.root / 'data'))) as client:
-            row = installers.catalog()[0]
+            row, = installers.catalog()
+            self.assertEqual((row['product'], row['platform'], row['name']),
+                             ('sync', 'windows-x64', 'EscrituraSync-0.5.0-windows-x64.exe'))
+            self.assertEqual({file.name for file in self.bundle.iterdir()}, {'index.json', row['name']})
             self.assertEqual(client.get('/api/downloads').status_code, 401)
             url = '/api/downloads/' + row['name']
             self.assertEqual(client.get(url).status_code, 401)
             login = client.post('/api/setup', json={'username': 'operador', 'password': 'Acesso-Teste-123!'})
             self.assertEqual(login.status_code, 200, login.text)
-            self.assertEqual(len(client.get('/api/downloads').json()['files']), 8)
+            self.assertEqual(client.get('/api/downloads').json()['files'], [row])
             response = client.get(url)
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(sha256(response.content).hexdigest(), row['sha256'])
@@ -64,7 +67,7 @@ class InstallerTests(unittest.TestCase):
         installer = next((self.source / 'Escritura-Sync-Windows-x64').glob('*.exe'))
         installer.write_bytes(b'arquivo alterado')
         with self.assertRaisesRegex(ValueError, 'Checksum'):
-            prepare(self.source, self.bundle, '0.9.1-dev.12', '0.5.0', full=False)
+            prepare(self.source, self.bundle, '0.5.0')
         self.assertEqual(installers.catalog(), [])
 
     @unittest.skipUnless(os.getenv('ESCRITURA_MINIO_TEST_ENDPOINT'), 'Requer MinIO de teste')
@@ -81,13 +84,13 @@ class InstallerTests(unittest.TestCase):
         store = MinioManager.from_env(operational=True)
         store.bucket_action(BucketAction(bucket=bucket, action='create'))
         self.addCleanup(store.bucket_action, BucketAction(bucket=bucket, action='delete'))
-        prepare(self.source, self.bundle, '0.9.1-dev.12', '0.5.0', full=False)
+        prepare(self.source, self.bundle, '0.5.0')
         rows = installers.catalog()
         for row in rows:
             self.addCleanup(store.delete, installers.target_for(store, row))
         installers.mirror()
         installers.mirror()
-        self.assertEqual(len(rows), 4)
+        self.assertEqual(len(rows), 1)
         for row in rows:
             target = installers.target_for(store, row)
             self.assertTrue(installers.verified(store, target, row))

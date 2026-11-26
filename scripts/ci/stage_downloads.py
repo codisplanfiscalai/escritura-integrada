@@ -1,4 +1,4 @@
-"""Prepare the authenticated download catalog from this release's tested artifacts."""
+"""Prepare the authenticated Windows Sync download from the tested artifact."""
 import argparse
 from hashlib import file_digest
 import json
@@ -10,12 +10,13 @@ SYNC = {'Windows-x64': ('windows-x64', '.exe'), 'macOS-arm64': ('macos-arm64', '
         'macOS-x64': ('macos-x64', '.dmg'), 'Linux-amd64': ('linux-amd64', '.deb')}
 
 
-def sync_packages(source, sync_version):
+def sync_packages(source, sync_version, labels=SYNC):
     packages = []
-    for label, (platform, extension) in SYNC.items():
+    for label in labels:
+        platform, extension = SYNC[label]
         folder = source / ('Escritura-Sync-' + label)
         files = sorted(folder.glob('*' + extension))
-        if len(files) != 1:
+        if len(files) != 1 or files[0].is_symlink() or not files[0].is_file():
             raise ValueError(f'Release Sync precisa de um instalador para {label}.')
         path = files[0]
         build_hash = file_digest_for(path)
@@ -26,25 +27,13 @@ def sync_packages(source, sync_version):
     return packages
 
 
-def prepare(source, output, version, sync_version, full=True):
-    packages = sync_packages(source, sync_version)
-    if full:
-        prefix = 'EscrituraIntegrada-' + version
-        windows = source / 'windows-dist'
-        packages.extend(('escritura', version, 'windows-x64', windows / (prefix + suffix), prefix + suffix)
-                        for suffix in ('-windows-x64-setup.exe', '-windows-x64.zip'))
-        for arch in ('arm64', 'x64'):
-            name = prefix + '-macos-' + arch + '.pkg'
-            packages.append(('escritura', version, 'macos-' + arch, source / ('macos-' + arch + '-dist') / name, name))
+def prepare(source, output, sync_version):
+    (product, version, platform, path, name), = sync_packages(source, sync_version, ('Windows-x64',))
     output.mkdir(parents=True, exist_ok=True)
-    records = []
-    for product, release, platform, path, name in packages:
-        if path.is_symlink() or not path.is_file():
-            raise ValueError(f'Instalador ausente para {product} em {platform}.')
-        shutil.copyfile(path, output / name)
-        records.append(dict(product=product, version=release, platform=platform, name=name,
-                            size=path.stat().st_size, sha256=file_digest_for(path)))
-    (output / 'index.json').write_text(json.dumps(records, ensure_ascii=False, indent=2), encoding='utf-8')
+    shutil.copyfile(path, output / name)
+    record = dict(product=product, version=version, platform=platform, name=name,
+                  size=path.stat().st_size, sha256=file_digest_for(path))
+    (output / 'index.json').write_text(json.dumps([record], ensure_ascii=False, indent=2), encoding='utf-8')
 
 
 def file_digest_for(path):
@@ -54,10 +43,8 @@ def file_digest_for(path):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('version')
     parser.add_argument('--source', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--sync-version', default=Path('agent/VERSION').read_text().strip())
-    parser.add_argument('--sync-only', action='store_true')
     args = parser.parse_args()
-    prepare(args.source, args.output, args.version, args.sync_version, not args.sync_only)
+    prepare(args.source, args.output, args.sync_version)
