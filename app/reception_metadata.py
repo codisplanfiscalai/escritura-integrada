@@ -22,7 +22,9 @@ def identity(root,namespace):
     return value if re.fullmatch(r'(?:[0-9A-Z]{12}[0-9]{2}|[0-9]{11})',value) else ''
 
 def classify(raw,provider,target):
-    root=_xml_tree(raw)
+    return classify_tree(_xml_tree(raw),provider,target)
+
+def classify_tree(root,provider,target):
     result={'direction':'unknown','company_roles':[]}
     if provider=='nfe_distribution':
         infos=path(root,'NFe/infNFe',NFE) if root.tag=='{'+NFE+'}nfeProc' else []

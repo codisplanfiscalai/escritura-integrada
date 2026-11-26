@@ -312,6 +312,9 @@ def process(db):
                 "INSERT INTO intake_files VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 (batch["protocol"], pos, name, digest(content), content, *info),
             )
+            if info[0] == "nfeProc" and info[2] == "disponivel":
+                from .reception_posting import enqueue_client
+                enqueue_client(conn, batch, pos, content)
         summarize(conn, batch["protocol"])
         return True
 
@@ -336,6 +339,9 @@ def status(conn, cid, key, credential=None):
             (cid, row["env"], row["env"], f["sha"]),
         ).fetchone()
         f["calculated"] = json.loads(e[0]) if e else None
+        if credential is None and f["layout"] == "nfeProc":
+            from .reception_posting import client_reference, job_status
+            f["automatic_posting"] = job_status(conn, cid, client_reference(key, f["position"]))
     return dict(row) | {"files": items}
 
 

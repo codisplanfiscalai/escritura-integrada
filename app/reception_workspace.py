@@ -110,17 +110,17 @@ class ReceptionWorkspace:
             result=json.loads(row['result_json'])
             if result.get('provider')==provider and result.get('environment')==environment and (year is None or str(result.get('period',''))[:4]==str(year)):
                 yield row,result
-    def occurrences(self,conn,cid,provider,environment,target):
+    def occurrences(self,conn,cid,provider,environment,target,*,stored_metadata=False):
         cache={}
         for row,result in self.rows(conn,cid,provider,environment):
             if (result.get('target_tax_id') or company_row(conn,cid)['tax_id'])!=target: continue
-            for entry in self.local_entries(conn,cid,result,target,cache):
+            for entry in self.local_entries(conn,cid,result,target,cache,stored_metadata=stored_metadata):
                 safe={k:entry[k] for k in ('nsu','schema','kind','document_type','access_key','generation_time','bytes','direction','company_roles','issuer_name','issuer_tax_id','issue_date','declared_competence','number','xml_access_key','sha256','content_verified') if k in entry}
                 yield safe|{'receipt_key':row['key'],'received_at':row['created_at'],'reference_period':result['period'],
                     'target_tax_id':result.get('target_tax_id'),'state':result['state'],
                     'available':bool(entry.get('file_id') or provider=='nfe_distribution' and result.get('file_id'))}
-    def archive(self,conn,cid,provider,environment,target):
-        return project(cid,provider,environment,self.occurrences(conn,cid,provider,environment,target))
+    def archive(self,conn,cid,provider,environment,target,*,stored_metadata=False):
+        return project(cid,provider,environment,self.occurrences(conn,cid,provider,environment,target,stored_metadata=stored_metadata))
     def versions(self,cid,uid,provider,environment,year,rid,offset=0,target=None):
         self.validate_filters(provider,environment,year,'',offset,'','')
         if not re.fullmatch('[a-f0-9]{64}',rid):raise DomainError('Documento local inválido.')
@@ -138,7 +138,7 @@ class ReceptionWorkspace:
             environment=selected['environment'] if environment is None else environment
             self.validate_filters(provider,environment,year,query,offset,direction,competence)
             state=self.reception._state(conn,cid,provider+':'+environment+':'+company['tax_id'])
-            groups=self.archive(conn,cid,provider,environment,company['tax_id'])
+            groups=self.archive(conn,cid,provider,environment,company['tax_id'],stored_metadata=True)
             documents=[item for group in groups if (item:=select(group,year,query,direction,competence)) is not None]
             receipts=[]
             for row,result in self.rows(conn,cid,provider,environment,year):
@@ -146,8 +146,24 @@ class ReceptionWorkspace:
                 receipts.append({k:result[k] for k in ('state','period','cursor_before','cursor_after','error_codes','code') if k in result}|{'receipt_key':row['key'],'created_at':row['created_at'],'count':len(result.get('entries',[])),'has_original':bool(result.get('file_id'))})
                 if len(receipts)==20:break
             from .service_register import establishments
-            for item in documents[offset:offset+20]:
+            page = documents[offset:offset+20]
+            posting = {}
+            if provider == 'nfe_distribution':
+                from .reception_posting import existing_document, job_status, public, settings
+                posting = public(settings(conn, cid))
+            for item in page:
                 key=item.get('xml_access_key') or item.get('access_key')
+                if provider == 'nfe_distribution':
+                    if environment != 'production' or item.get('kind') != 'full_xml':
+                        continue
+                    reference = item['receipt_key'] + ':' + item['nsu']
+                    item['automatic_posting'] = job_status(conn, cid, reference)
+                    direction = {'issued': 'outgoing', 'received': 'incoming'}.get(item.get('direction'))
+                    if key and direction:
+                        d = existing_document(conn, cid, key, direction, company['tax_id'])
+                        if d:
+                            item.update(document_id=d['id'],booking=d['status'],booking_period=d['period'],booking_direction=direction)
+                    continue
                 if not key or item.get('kind') in ('summary','event') or item.get('document_type')=='EVENTO': continue
                 for d in conn.execute('SELECT id,model,status,extra_json,period,direction FROM documents WHERE company_id=? AND key=?',(cid,key)):
                     extra=json.loads(d['extra_json'])
@@ -157,7 +173,7 @@ class ReceptionWorkspace:
                     item.update(document_id=d['id'],booking=d['status'],booking_period=d['period'],booking_direction=d['direction'])
             return {'target':company['tax_id'],'targets':list(establishments(conn,cid)),'preferences':prefs,'configuration':selected,'provider':provider,'environment':environment,
                 'state':{'cursor':state['cursor'],'last_receipt':state.get('last_receipt'),'active_receipt':state.get('active_receipt'),'next_allowed_at':state['next_allowed_at'],'busy':state['lease_until']>self.reception.clock()},
-                'documents':documents[offset:offset+20],'offset':offset,'has_more':len(documents)>offset+20,'receipts':receipts,
+                'bookkeeping':posting,'documents':page,'offset':offset,'has_more':len(documents)>offset+20,'receipts':receipts,
                 'capabilities':CAPABILITIES[provider]|{'automation_available':True,'a1_cnpj_only':True}}
     def receipt_history(self,cid,uid,provider,environment,year,offset=0,target=None):
         """Page the audit history without opening or decompressing original XMLs."""
@@ -174,12 +190,18 @@ class ReceptionWorkspace:
             return {'provider':provider,'environment':environment,'receipts':items[:20],
                     'offset':offset,'has_more':len(items)>20}
 
-    def local_entries(self,conn,cid,result,target,cache=None):
+    def local_entries(self,conn,cid,result,target,cache=None,*,stored_metadata=False):
         cache={} if cache is None else cache
         files=cache.setdefault('files',{});metadata_cache=cache.setdefault('metadata',{})
         entries=result.get('entries',[])
         packets={}
         if result.get('provider')=='nfe_distribution' and entries and result.get('file_id'):
+            if stored_metadata and result.get('target_tax_id') == target and all('catalog' in entry for entry in entries):
+                # New receipts were classified during validated acquisition. Read
+                # originals on download, audit export and explicit version review.
+                for entry in entries:
+                    yield entry | entry['catalog'] | {'content_verified': True}
+                return
             original=read_file(conn,cid,result['file_id'])
             if original['sha256']!=result['sha256']:raise DomainError('Original divergente. Confira a integridade do acervo.',409,'file_integrity')
             packets={p['nsu']:p for p in read_nfe_distribution(original['content'])['entries']}

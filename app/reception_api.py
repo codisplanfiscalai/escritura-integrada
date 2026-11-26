@@ -1,4 +1,4 @@
-"""Manual one-page reception; no automatic booking or fiscal event routes."""
+"""Recepção fiscal, acesso aos originais e preparação da escrituração."""
 import json
 from fastapi import Body, Request
 from starlette.concurrency import run_in_threadpool
@@ -45,6 +45,11 @@ def register(app,core,actor,check_period):
             values=[str(row.get(k) if row.get(k) is not None else '') for k in columns]
             writer.writerow(["'"+v if v.lstrip().startswith(('=','+','-','@')) else v for v in values])
         return Response(out.getvalue().encode('utf-8-sig'),media_type='text/csv; charset=utf-8',headers={'Content-Disposition':'attachment; filename="servicos-'+period+'.csv"','Cache-Control':'no-store'})
+
+    @app.put('/api/companies/{cid}/reception/nfe_distribution/bookkeeping-settings')
+    def dfe_bookkeeping_settings(cid:int,request:Request,payload:dict=Body(...)):
+        from .reception_posting import save
+        return save(core.db,cid,request.state.session['user']['id'],actor(request),payload)
 
     @app.post('/api/companies/{cid}/reception/{provider}/bookkeeping-preview')
     def bookkeeping_preview(cid:int,provider:str,request:Request,payload:dict=Body(...)):
