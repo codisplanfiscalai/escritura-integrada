@@ -108,10 +108,12 @@ def register(app, core, actor, check_period):
         status: str = "",
         source: str = "api",
         channel: str = "all",
+        direction: str = "",
+        overview: bool = False,
     ):
         check_period(request, period)
         with db.read(snapshot=True) as conn:
-            return panel(conn, cid, env, period, page, query, status, source, channel)
+            return panel(conn, cid, env, period, page, query, status, source, channel, direction, overview)
 
     @app.get(route + "/service-books")
     def service_books(cid:int, request:Request, env:str, period:str):

@@ -279,6 +279,11 @@ jobs:
       - name: Validar guias fixas, navegação e fechamento confirmado
         if: success() || failure()
         run: python scripts/browser_workspace_tabs.py
+      - name: Validar Apuração assistida em desktop e celular
+        if: success() || failure()
+        env:
+          PYTHONPATH: .
+        run: python scripts/browser_assisted_v2.py
       - name: Validar revisão e documentos auxiliares da importação
         if: success() || failure()
         run: python scripts/browser_import_review.py
@@ -353,6 +358,7 @@ jobs:
             artifacts/browser-bulk-operations/
             artifacts/browser-master-evidence/
             artifacts/browser-workspace-tabs/
+            artifacts/browser-assisted-v2/
             artifacts/browser-reports/
             artifacts/browser-import-review/
             artifacts/browser-fiscal-library/

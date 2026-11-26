@@ -49,6 +49,10 @@ POSITIONS = """
  sum(CASE WHEN role='ibs' THEN {DEBITO_EM_ABERTO} END) ibs_change,
  sum(CASE WHEN role='pagamento' THEN {principal} END) payments,
  sum(CASE WHEN role='recolhimento' THEN {principal} END) collections,
+ {any_flag}(role='debito') has_debit,
+ {any_flag}(role='credito') has_credit,
+ {any_flag}(role='pagamento') has_payment,
+ {any_flag}(role='recolhimento') has_collection,
  {any_flag}(role='ibs') has_ibs,({any_flag}(conflict) OR count(DISTINCT CASE WHEN role IN ('emitido','recebido') THEN role END)>1) conflict,
  {any_flag}(cancels.doc IS NOT NULL) cancelled,
  {any_flag}(service_alerts.doc IS NOT NULL) service_event,
@@ -89,13 +93,15 @@ def positions_sql(conn):
         book_env=dialect(conn,"json_extract(d.extra_json,'$.environment')","d.extra_json::jsonb ->> 'environment'"))
 
 
-def panel(conn, cid, env, pa, page=1, query="", status="", source="api", channel="all"):
+def panel(conn, cid, env, pa, page=1, query="", status="", source="api", channel="all", direction="", overview=False):
     if source not in ("api", "all") or channel not in ("all", "dfe", "adn", "client"):
         raise DomainError("Fonte de posição inválida.")
     params = (cid, environment(env), period(pa), source, cid, env, cid, "1" if env == "beta-producao" else "2", cid, env)
     channel_filter = {"all": "1=1", "dfe": "from_dfe", "adn": "from_adn", "client": "from_client"}[channel]
     if page < 1 or page > 1000000 or len(query) > 120 or len(status) > 40:
         raise DomainError("Filtro inválido.")
+    if direction not in ("", "recebido", "emitido", "indefinido"):
+        raise DomainError("Direção inválida.")
     positions=positions_sql(conn)
     totals = dict(
         conn.execute(
@@ -111,7 +117,12 @@ def panel(conn, cid, env, pa, page=1, query="", status="", source="api", channel
       SUM(CASE WHEN NOT conflict THEN due END) due,
       SUM(CASE WHEN NOT conflict THEN appropriated END) appropriated,
       SUM(CASE WHEN NOT conflict THEN ibs_change END) ibs_change,
-      COUNT(CASE WHEN status='Diferença de valor' THEN 1 END) differences FROM compared WHERE """ + channel_filter,
+      COUNT(CASE WHEN status='Diferença de valor' THEN 1 END) differences,
+      COUNT(CASE WHEN has_debit THEN 1 END) debit_returns,
+      COUNT(CASE WHEN has_credit THEN 1 END) credit_returns,
+      COUNT(CASE WHEN has_payment THEN 1 END) payment_returns,
+      COUNT(CASE WHEN has_collection THEN 1 END) collection_returns,
+      COUNT(CASE WHEN has_ibs THEN 1 END) ibs_returns FROM compared WHERE """ + channel_filter,
             params,
         ).fetchone()
     )
@@ -119,17 +130,42 @@ def panel(conn, cid, env, pa, page=1, query="", status="", source="api", channel
     if getattr(conn,"backend","")=="postgresql": where=where.replace("instr(","strpos(")
     where += " AND " + channel_filter
     args = params + (query, query, status, status)
-    count = conn.execute(positions + "SELECT count(*)" + where, args).fetchone()[0]
-    rows = [
-        dict(r)
-        for r in conn.execute(
-            positions
-            + "SELECT *"
-            + where
-            + " ORDER BY acquired DESC,doc LIMIT 50 OFFSET ?",
-            args + ((page - 1) * 50,),
-        )
-    ]
+    if direction == "indefinido":
+        where += " AND direction IS NULL"
+    elif direction:
+        where += " AND direction=?"
+        args += (direction,)
+    summary = {}
+    rows = []
+    if overview:
+        # Both summaries read the same recorte, without querying or enriching a document page.
+        recorte = positions + ", recorte AS (SELECT * FROM compared WHERE " + channel_filter + ")"
+        summary["distribution"] = [
+            dict(r) for r in conn.execute(
+                recorte + " SELECT direction,status,count(*) count FROM recorte GROUP BY direction,status",
+                params,
+            )
+        ]
+        summary["priorities"] = [
+            dict(r) for r in conn.execute(
+                recorte + """
+                SELECT doc,number,direction,status,from_dfe,from_adn,from_client FROM recorte
+                WHERE status IN ('Diferença de valor','Aguardando CBS')
+                ORDER BY CASE WHEN status='Diferença de valor' THEN 0 ELSE 1 END,acquired DESC,doc
+                LIMIT 3""",
+                params,
+            )
+        ]
+        count = totals["documents"]
+    else:
+        count = conn.execute(positions + "SELECT count(*)" + where, args).fetchone()[0]
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                positions + "SELECT *" + where + " ORDER BY acquired DESC,doc LIMIT 50 OFFSET ?",
+                args + ((page - 1) * 50,),
+            )
+        ]
     # Escrituração pode ocorrer em mês diverso da emissão. Exibir o período efetivo.
     if rows:
         keys = [r["doc"] for r in rows]
@@ -218,6 +254,7 @@ def panel(conn, cid, env, pa, page=1, query="", status="", source="api", channel
         jobs=jobs,
         last=last,
         read_at=now(),
+        **summary,
     )
 
 
