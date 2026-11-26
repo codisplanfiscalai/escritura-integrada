@@ -5,12 +5,12 @@ import re
 
 MODULES = {'fiscal': 'Fiscal', 'accounting': 'Contábil', 'financial': 'Financeiro', 'social': 'Social', 'auditor': 'Auditor Fiscal', 'system': 'Sistema'}
 ACTIONS = {'read': 'Consultar', 'create': 'Incluir', 'edit': 'Editar', 'delete': 'Excluir/desativar',
-           'import': 'Importar', 'export': 'Exportar', 'print': 'Imprimir', 'book': 'Escriturar',
+           'import': 'Importar', 'manifest': 'Manifestar NF-e', 'export': 'Exportar', 'print': 'Imprimir', 'book': 'Escriturar',
            'settle': 'Realizar baixas', 'reverse': 'Estornar', 'close': 'Fechar', 'reopen': 'Reabrir'}
 ROUTINES = {
     'system.integrations': ('Integrações por empresa', 'read create delete'),
     'fiscal.documents': ('Escrituração e documentos', 'read create edit delete book reverse export print'),
-    'fiscal.imports': ('Importações fiscais', 'read import export delete'),
+    'fiscal.imports': ('Importações fiscais', 'read import export delete manifest'),
     'fiscal.shared_parties': ('Catálogo global de terceiros', 'read create edit delete'),
     'fiscal.masters': ('Cadastros fiscais', 'read create edit delete export'),
     'fiscal.parameters': ('Parametrizações fiscais', 'read create edit delete export'),
@@ -184,6 +184,8 @@ def route_policy(path, method, query, payload, session):
     if root == 'assisted':
         return 'fiscal.assessments', ('export' if tail.endswith('/original') else 'create' if write else 'read'), False
     if root == 'reception':
+        if tail.startswith('/reception/nfe_distribution/manifestation/'):
+            return 'fiscal.imports', 'manifest', False
         return 'fiscal.imports', 'export' if tail.endswith('/report') else 'import' if write else 'read', False
     if root == 'service-books':
         if '/manual' in tail: return 'fiscal.documents',action,False

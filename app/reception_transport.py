@@ -20,8 +20,9 @@ class RemoteReply:
 
 class MtlsTransport:
     def send(self, plan, identity):
+        from .nfe_manifestation import ENDPOINTS as MANIFESTATION_ENDPOINTS, EVENTS, NFE, SOAP, WSDL
         url = urlsplit(plan['url'])
-        allowed = {urlsplit(value).hostname for value in [*NFE_ENDPOINTS.values(), *ADN_ENDPOINTS.values()]}
+        allowed = {urlsplit(value).hostname for value in [*NFE_ENDPOINTS.values(), *ADN_ENDPOINTS.values(), *MANIFESTATION_ENDPOINTS.values()]}
         if url.scheme != 'https' or url.hostname not in allowed or url.port not in (None, 443) or url.username or url.password or url.fragment:
             raise DomainError('Destino da consulta não autorizado.', 400, 'reception_endpoint')
         # Plans are constructed by the service, never supplied by HTTP clients.
@@ -35,6 +36,18 @@ class MtlsTransport:
             selectors = list(root.iter(f'{{{NFE_NS}}}distDFeInt'))
             if len(selectors) != 1 or [n.tag.rsplit('}',1)[-1] for n in selectors[0]] not in (['tpAmb','cUFAutor','CNPJ','distNSU'], ['tpAmb','cUFAutor','CPF','distNSU']):
                 raise DomainError('Somente distribuição por NSU é permitida.', 400, 'reception_operation')
+        elif provider == 'nfe_manifestation':
+            from .importers import _xml_tree
+            from .reception_metadata import text
+            root = _xml_tree(plan.get('body', b''))
+            batch = root.find('{'+SOAP+'}Body/{'+WSDL+'}nfeDadosMsg/{'+NFE+'}envEvento')
+            event = batch.findall('{'+NFE+'}evento/{'+NFE+'}infEvento') if batch is not None else []
+            if (plan['method'] != 'POST' or plan['url'] not in MANIFESTATION_ENDPOINTS.values()
+                    or root.tag != '{'+SOAP+'}Envelope' or len(event) != 1
+                    or text(event[0],'tpEvento',NFE) not in EVENTS
+                    or plan['url'] != MANIFESTATION_ENDPOINTS.get(
+                        {'1':'production','2':'homologation'}.get(text(event[0],'tpAmb',NFE)))):
+                raise DomainError('Operação de manifestação não autorizada.',400,'reception_operation')
         elif provider == 'nfse_adn':
             import re
             if plan['method'] != 'GET' or plan.get('body') or not re.fullmatch(r'/contribuintes/DFe/[0-9]{15,19}', url.path):
@@ -43,6 +56,8 @@ class MtlsTransport:
             raise DomainError('Provedor não autorizado.', 400, 'reception_operation')
         from .reception_native import NativeIdentity
         if isinstance(identity, NativeIdentity):
+            if provider == 'nfe_manifestation':
+                raise DomainError('Assinatura de eventos indisponível neste runtime A1.',409,'manifestation_signing_unavailable')
             return identity.bridge.send(plan,identity)
         if identity.context.verify_mode != ssl.CERT_REQUIRED or not identity.context.check_hostname:
             raise DomainError('Validação TLS obrigatória.', 503, 'reception_tls')

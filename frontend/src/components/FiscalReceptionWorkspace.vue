@@ -4,6 +4,7 @@ import BaseModal from './BaseModal.vue';
 import Icon from './Icon.vue';
 import ReceptionBookkeeping from './ReceptionBookkeeping.vue';
 import DocumentPreview from './DocumentPreview.vue';
+import NfeManifestation from './NfeManifestation.vue';
 import CompanyCertificate from './CompanyCertificate.vue';
 import { state, api, can, company, navigate, scope } from '../lib/workspace';
 import { date, dateTime } from '../lib/format';
@@ -25,6 +26,7 @@ const saving = ref(false), message = ref(''), observed = ref(false);
 const rules = ref([]), rulesOpen = ref(false), clientEnabled = ref(false);
 const serviceOptions = ref(null);
 const canQuery = computed(() => can('fiscal.imports','import'));
+const canManifest = computed(() => can('fiscal.imports','manifest'));
 const canExport = computed(() => can('fiscal.imports','export'));
 const canBook = computed(() => canQuery.value && canExport.value && can('fiscal.documents','book'));
 const canConfigure = computed(() => canBook.value && can('fiscal.documents','create') && can('system.companies','edit'));
@@ -100,6 +102,7 @@ async function configureCompany() {
   if (state.tab === 'companies') state.receptionCompany = {companyId:state.companyId,uid:state.session?.user?.id};
 }
 function changeTarget() {
+  modal.value = null;
   selection.value = []; m.intent = null; m.receipt = null; m.document = null;
   c.load();
 }
@@ -274,6 +277,8 @@ onMounted(start); onActivated(start); onDeactivated(stop); onUnmounted(stop);
                   <button v-if="bookable(d) && canBook && !d.document_id" class="button small" @click="modal={kind:'review',row:d}">Conferir</button>
                   <button v-if="full(d) && d.available && canExport" class="button small" @click="openDANFE(d)">{{ documentType }}</button>
                   <a v-if="d.available && canExport" :href="c.download(d)" class="button small" title="Baixar XML original">XML</a>
+                  <button v-if="!service && canManifest && d.available && (d.kind==='summary' || d.direction==='received')"
+                    class="button small" @click="modal={kind:'manifestation',row:d}">Manifestação</button>
                   <button class="button small" @click="openVersions(d)">Versões<span v-if="d.version_count>1"> ({{ d.version_count }})</span></button>
                   <button class="button small" :disabled="m.busy" @click="openReceipt(d.receipt_key)">Recibo</button>
                 </div></td>
@@ -388,6 +393,7 @@ onMounted(start); onActivated(start); onDeactivated(stop); onUnmounted(stop);
     <DocumentPreview v-if="modal?.kind==='danfe'" :url="modal.url" :title="documentType+' · '+label(modal.row)"
       :model="service ? 'NFSE' : '55'" :subtitle="modal.subtitle"
       @close="modal=null"/>
+    <NfeManifestation v-if="modal?.kind==='manifestation'" :row="modal.row" :company-id="state.companyId" @close="modal=null"/>
     <BaseModal v-if="modal?.kind==='review'" :title="'Conferir · '+label(modal.row)" wide @close="modal=null">
       <p v-if="modal.row.automatic_posting?.reason" class="message warning">{{ modal.row.automatic_posting.reason }}</p>
       <p v-if="modal.row.versions_pending_review" class="message warning">Compare os originais na guia Versões antes de confirmar a escrituração.</p>
