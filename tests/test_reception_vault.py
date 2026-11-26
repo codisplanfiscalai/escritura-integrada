@@ -26,6 +26,37 @@ class VaultTests(unittest.TestCase):
     def tearDown(self):self.env.stop();self.temp.cleanup();self.tearDownBase()
     def save(self,**kwargs):
         args=dict(cid=self.a['id'],uid=self.uid,actor='synthetic',raw=self.raw,password=PASSWORD.decode(),options=self.options);args.update(kwargs);return self.vault.save(**args)
+    def test_inventory_and_original_password_download_across_companies(self):
+        self.save()
+        self.activate(self.b['id'])
+        listing=self.client.get('/api/certificates')
+        self.assertEqual(200,listing.status_code,listing.text)
+        row=next(r for r in listing.json()['items'] if r['id']==self.a['id'])
+        self.assertEqual('expiring',row['status'])
+        self.assertTrue(row['certificate']['valid_until'])
+        self.assertNotIn(PASSWORD.decode(),listing.text)
+        self.assertNotIn('ciphertext',listing.text)
+        path='/api/certificates/'+str(self.a['id'])+'/download'
+        self.assertIn(self.client.get(path).status_code,(404,405))
+        self.assertEqual(403,self.client.post(path,json={'version':1,'password':'wrong'}).status_code)
+        result=self.client.post(path,json={'version':1,'password':PASSWORD.decode()})
+        self.assertEqual(200,result.status_code,result.text if not result.is_success else '')
+        self.assertEqual(self.raw,result.content)
+        self.assertEqual('no-store',result.headers['cache-control'])
+        self.assertIn('.pfx',result.headers['content-disposition'])
+        self.assertEqual(409,self.client.post(path,json={'version':0,'password':PASSWORD.decode()}).status_code)
+        key,certificate=make_certificate()
+        replacement=serialize_key_and_certificates(b'SYNTHETIC',key,certificate,None,serialization.BestAvailableEncryption(PASSWORD))
+        self.save(raw=replacement,options=self.options|{'version':1})
+        updated=self.client.get(self.scope('/certificate')).json()
+        self.assertNotEqual(row['certificate']['fingerprint'],updated['certificate']['fingerprint'])
+        self.assertTrue(updated['replaced_at'])
+        self.assertEqual(self.b['id'],self.client.get('/api/session').json()['active_company_id'])
+        with self.core.db.transaction() as conn:
+            conn.execute("UPDATE users SET role='operator' WHERE id=?", (self.uid,))
+        self.assertEqual(403,self.client.get('/api/certificates').status_code)
+        self.assertEqual(403,self.client.post(path,json={'version':2,'password':PASSWORD.decode()}).status_code)
+
     def test_ciphertext_only_public_metadata_identity_reload_and_versioned_update(self):
         result=self.save();self.assertTrue(result['configured']);self.assertEqual(MATRIX,result['holder_cnpj'])
         self.assertEqual(MATRIX,self.vault.load(self.a['id'],MATRIX,'nfe_distribution','homologation').tax_id)

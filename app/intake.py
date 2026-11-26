@@ -315,6 +315,14 @@ def process(db):
             if info[0] == "nfeProc" and info[2] == "disponivel":
                 from .reception_posting import enqueue_client
                 enqueue_client(conn, batch, pos, content)
+            if info[0] == 'NFSe' and info[2] == 'disponivel':
+                from .service_register import capture_source
+                capture_source(db, conn, batch['company_id'], content, name, info[4], batch['credential'],
+                               'client', f"{batch['protocol']}:{pos}", selected=batch['establishment'])
+                if xml_environment(_xml_tree(content)) == BETA:
+                    from .adn_posting import enqueue as enqueue_service
+                    enqueue_service(conn, batch['company_id'], batch['protocol'], pos, batch['establishment'], client=True)
+
         summarize(conn, batch["protocol"])
         return True
 
@@ -339,7 +347,7 @@ def status(conn, cid, key, credential=None):
             (cid, row["env"], row["env"], f["sha"]),
         ).fetchone()
         f["calculated"] = json.loads(e[0]) if e else None
-        if credential is None and f["layout"] == "nfeProc":
+        if credential is None and f["layout"] in ('nfeProc', 'NFSe'):
             from .reception_posting import client_reference, job_status
             f["automatic_posting"] = job_status(conn, cid, client_reference(key, f["position"]))
     return dict(row) | {"files": items}

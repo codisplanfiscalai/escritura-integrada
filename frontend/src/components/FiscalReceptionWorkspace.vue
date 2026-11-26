@@ -4,12 +4,18 @@ import BaseModal from './BaseModal.vue';
 import Icon from './Icon.vue';
 import ReceptionBookkeeping from './ReceptionBookkeeping.vue';
 import ReportPdfPreview from './ReportPdfPreview.vue';
+import CompanyCertificate from './CompanyCertificate.vue';
 import { state, api, can, company, navigate, scope } from '../lib/workspace';
 import { dateTime } from '../lib/format';
 import { directions, receiptStates, receiptDiagnostic, services } from '../lib/reception.js';
 
 const props = defineProps({ controller: { type: Object, required: true } });
 const c = props.controller, m = c.m;
+const service = m.provider === 'nfse_adn';
+const title = services[m.provider].label;
+const prefix = service ? 'adn' : 'dfe';
+const documentType = service ? 'DANFSe' : 'DANFE';
+const directionLabels = service ? {issued:'Prestadas',received:'Tomadas',both:'Prestadas e tomadas',unknown:'A conferir'} : directions;
 const tabs = [
   ['documents','Documentos'], ['bookkeeping','Escrituração'],
   ['query','Consulta e certificado'], ['history','Histórico'],
@@ -17,6 +23,7 @@ const tabs = [
 const tab = ref('documents'), selection = ref([]), modal = ref(null);
 const saving = ref(false), message = ref(''), observed = ref(false);
 const rules = ref([]), rulesOpen = ref(false), clientEnabled = ref(false);
+const serviceOptions = ref(null);
 const canQuery = computed(() => can('fiscal.imports','import'));
 const canExport = computed(() => can('fiscal.imports','export'));
 const canBook = computed(() => canQuery.value && canExport.value && can('fiscal.documents','book'));
@@ -26,19 +33,21 @@ const filter = computed(() => {
   const applied = new URLSearchParams(m.applied);
   return Object.fromEntries(['query','direction','competence'].map(key => [key, applied.get(key) || '']));
 });
-const environment = computed(() => services.nfe_distribution.environments[m.environment]);
+const environment = computed(() => services[m.provider].environments[m.environment]);
+const automated = computed(() => m.data?.bookkeeping && (service ? m.data.bookkeeping.outgoing || m.data.bookkeeping.incoming : m.data.bookkeeping.enabled));
 const refreshNeeded = computed(() => page.value.some(d => d.automatic_posting?.status === 'pending'));
 const status = r => receiptStates[r?.state] || 'Aguardando retorno';
-const label = d => d.number ? 'NF-e ' + d.number : ({summary:'Resumo NF-e',event:'Evento'})[d.kind] || d.schema || 'Documento';
-const bookable = d => d.kind === 'full_xml' && d.available && m.environment === 'production' && d.booking !== 'booked';
+const label = d => d.number ? (service ? 'NFS-e ' : 'NF-e ') + d.number : ({summary:'Resumo NF-e',event:'Evento'})[d.kind] || (d.document_type === 'EVENTO' ? 'Evento' : '') || d.schema || 'Documento';
+const full = d => service ? d.document_type === 'NFSE' : d.kind === 'full_xml';
+const bookable = d => full(d) && d.available && m.environment === 'production' && d.booking !== 'booked';
 const stateOf = d => {
   if (d.versions_pending_review) return ['warning','Conferir versões'];
   if (d.booking === 'booked') return ['success','Escriturado'];
-  if (d.kind === 'event') return ['neutral','Evento'];
+  if (d.kind === 'event' || d.document_type === 'EVENTO') return ['neutral','Evento'];
   if (d.kind === 'summary') return ['neutral','Aguarda XML'];
   if (d.automatic_posting?.status === 'pending') return ['info','Na fila'];
   if (d.booking || d.automatic_posting?.status === 'review') return ['warning','Conferir'];
-  return ['neutral',d.kind === 'full_xml' ? 'A escriturar' : 'Original arquivado'];
+  return ['neutral',full(d) ? 'A escriturar' : 'Original arquivado'];
 };
 
 function select(d, checked) {
@@ -62,7 +71,11 @@ function openReceipt(key) {
 }
 async function openRegistered(d) {
   state.serviceDocument = {companyId:state.companyId,id:d.document_id,period:d.booking_period,direction:d.booking_direction};
-  await navigate('documents');
+  await navigate(service ? 'service-books' : 'documents');
+}
+async function openAssisted() {
+  if (service) state.assistedServices = state.companyId;
+  await navigate('assisted');
 }
 async function configureCompany() {
   await navigate('companies');
@@ -95,6 +108,28 @@ function configureRules() {
   rulesOpen.value = true;
   message.value = '';
 }
+function configureServices() {
+  serviceOptions.value = {...m.data.bookkeeping};
+  message.value = '';
+}
+async function saveServices() {
+  if (!serviceOptions.value || !canConfigure.value || saving.value) return;
+  const token = context;
+  saving.value = true; message.value = '';
+  try {
+    const result = await api(scope('/reception/nfse_adn/bookkeeping-settings'), {
+      method:'PUT', body:{...serviceOptions.value},
+    });
+    if (token !== context) return;
+    m.data.bookkeeping = result;
+    serviceOptions.value = null;
+    message.value = 'Automação salva para as próximas recepções.';
+  } catch (error) {
+    if (token === context) message.value = error.message;
+  } finally {
+    if (token === context) saving.value = false;
+  }
+}
 function addRule() {
   rules.value.push({direction:'incoming',cfop:'',classification:'',treatment:{code:'',book_mode:'other_excluding_ipi',
     source:'',responsible:'',valid_from:state.period+'-01',valid_to:''}});
@@ -118,8 +153,9 @@ async function saveAutomation(enabled, selectedRules, client = m.data.bookkeepin
   }
 }
 watch(() => [state.companyId,state.period,state.session?.user?.id,m.environment], () => {
-  context++; rulesOpen.value = false; selection.value = []; modal.value = null; message.value = ''; saving.value = false;
+  context++; serviceOptions.value = null; rulesOpen.value = false; selection.value = []; modal.value = null; message.value = ''; saving.value = false;
 }, {flush:'sync'});
+watch(() => state.companyId, () => { tab.value = 'documents'; });
 watch(page, rows => {
   const booked = new Set(rows.filter(d => d.booking === 'booked').map(d => d.record_id));
   selection.value = selection.value.filter(d => !booked.has(d.record_id));
@@ -133,7 +169,7 @@ function start() {
   },8000);
 }
 function stop() {
-  observed.value = false; rulesOpen.value = false; clearInterval(timer); context++; modal.value = null; saving.value = false;
+  observed.value = false; serviceOptions.value = null; rulesOpen.value = false; clearInterval(timer); context++; modal.value = null; saving.value = false;
 }
 onMounted(start); onActivated(start); onDeactivated(stop); onUnmounted(stop);
 </script>
@@ -141,11 +177,11 @@ onMounted(start); onActivated(start); onDeactivated(stop); onUnmounted(stop);
 <template>
   <div class="view dfe-workspace">
     <header class="dfe-header">
-      <div><h1>DF-e</h1><p>{{ company?.trade_name || company?.name }} · NF-e modelo 55 · Recibos de {{ state.period.slice(0,4) }}</p></div>
+      <div><h1>{{ title }}</h1><p>{{ company?.trade_name || company?.name }} · {{ service ? 'ADN · Serviços prestados e tomados' : 'NF-e modelo 55' }} · Recibos de {{ state.period.slice(0,4) }}</p></div>
       <div class="dfe-actions">
         <button class="button" :disabled="m.loading || m.busy || !c.readable()" @click="refresh"><Icon name="refresh"/> Atualizar</button>
         <button v-if="m.collecting" class="button" @click="c.stop()">Parar após o lote</button>
-        <button v-else class="button primary" :disabled="m.busy || !canQuery || !m.data?.capabilities.remote_available" @click="c.collect()"><Icon name="download"/> Consultar lote DF-e</button>
+        <button v-else class="button primary" :disabled="m.busy || !canQuery || !m.data?.capabilities.remote_available" @click="c.collect()"><Icon name="download"/> {{ service ? 'Consultar lote NFS-e/ADN' : 'Consultar lote DF-e' }}</button>
       </div>
     </header>
 
@@ -157,7 +193,7 @@ onMounted(start); onActivated(start); onDeactivated(stop); onUnmounted(stop);
         <span v-if="m.collecting || m.pages" role="status">{{ m.pages }} lote(s) · {{ m.downloaded }} recebido(s)</span>
         <span v-else-if="m.data?.state.next_allowed_at > Date.now()/1000">Próxima consulta {{ dateTime(m.data.state.next_allowed_at * 1000) }}</span>
         <button v-if="m.receipt && m.receipt.receipt_key" class="text-button" @click="openReceipt(m.receipt.receipt_key)">{{ status(m.receipt) }}</button>
-        <span v-if="m.data?.bookkeeping?.enabled" class="dfe-badge success">Automação ativa</span>
+        <span v-if="automated" class="dfe-badge success">Automação ativa</span>
       </div>
       <p v-if="m.error" class="message error" role="alert">{{ m.error }}</p>
       <div v-if="m.intent" class="message warning dfe-actions">
@@ -165,26 +201,27 @@ onMounted(start); onActivated(start); onDeactivated(stop); onUnmounted(stop);
         <button class="button small" :disabled="m.busy" @click="c.receipt(m.intent.body.idempotency_key, true)">Conferir tentativa</button>
         <button class="button small" :disabled="m.busy" @click="c.capture(true)">Repetir mesma tentativa</button>
       </div>
-      <div class="dfe-tabs" role="tablist" aria-label="Ferramentas DF-e">
-        <button v-for="([id,name],i) in tabs" :key="id" :id="'dfe-tab-'+id" type="button" role="tab"
-                :aria-selected="tab===id" :tabindex="tab===id ? 0 : -1" :aria-controls="'dfe-'+id"
+      <div class="dfe-tabs" role="tablist" :aria-label="'Ferramentas '+title">
+        <button v-for="([id,name],i) in tabs" :key="id" :id="prefix+'-tab-'+id" type="button" role="tab"
+                :aria-selected="tab===id" :tabindex="tab===id ? 0 : -1" :aria-controls="prefix+'-'+id"
                 @click="activateTab(id)" @keydown="keyTab($event,i)">{{ name }}</button>
       </div>
 
-      <section v-show="tab==='documents'" class="panel dfe-browser" id="dfe-documents" role="tabpanel" aria-labelledby="dfe-tab-documents">
+      <section v-show="tab==='documents'" class="panel dfe-browser" :id="prefix+'-documents'" role="tabpanel" :aria-labelledby="prefix+'-tab-documents'">
         <form class="dfe-filters" @submit.prevent="c.load()">
           <label>Pesquisar<input type="search" v-model="m.query" maxlength="120" placeholder="Chave, número, NSU ou emitente"></label>
-          <label>Direção<select v-model="m.direction" @change="c.load()"><option value="">Todas</option><option v-for="(name,id) in directions" :key="id" :value="id">{{ name }}</option></select></label>
+          <label>Direção<select v-model="m.direction" aria-label="Direção" @change="c.load()"><option value="">Todas</option><option v-for="(name,id) in directionLabels" :key="id" :value="id">{{ name }}</option></select></label>
           <label v-if="m.data?.targets?.length>1">Estabelecimento<select v-model="m.target" :disabled="m.busy || m.collecting" @change="changeTarget"><option value="">CNPJ principal</option><option v-for="t in m.data.targets" :key="t">{{ t }}</option></select></label>
+          <label v-if="service">Competência do XML<input type="month" v-model="m.competence" @change="c.load()"></label>
           <button class="button" :disabled="m.loading">Buscar</button>
           <button v-if="selection.length" type="button" class="button primary" @click="activateTab('bookkeeping')">Conferir seleção ({{ selection.length }})</button>
         </form>
-        <div class="table-scroll dfe-grid" tabindex="0" aria-label="Documentos DF-e" :aria-busy="m.loading">
+        <div class="table-scroll dfe-grid" tabindex="0" :aria-label="'Documentos '+title" :aria-busy="m.loading">
           <table>
             <thead><tr>
               <th v-if="canBook"><input type="checkbox" aria-label="Selecionar XMLs da página" :disabled="!page.some(bookable)" :checked="page.some(bookable) && page.filter(bookable).every(d=>selection.some(x=>x.record_id===d.record_id))" @change="selectPage($event.target.checked)"></th>
               <th scope="col">Documento</th><th scope="col">Emitente</th><th scope="col">Emissão</th><th scope="col">Direção</th>
-              <th scope="col">Escrituração</th><th scope="col">Ações</th>
+              <th v-if="service" scope="col">Competência</th><th scope="col">Escrituração</th><th scope="col">Ações</th>
             </tr></thead>
             <tbody>
               <tr v-for="d in page" :key="d.record_id">
@@ -192,18 +229,19 @@ onMounted(start); onActivated(start); onDeactivated(stop); onUnmounted(stop);
                 <td><strong>{{ label(d) }}</strong><small class="mono" :title="d.xml_access_key || d.access_key">{{ d.nsu }}</small></td>
                 <td class="dfe-issuer" :title="d.issuer_name">{{ d.issuer_name || '—' }}<small v-if="d.issuer_tax_id">{{ d.issuer_tax_id }}</small></td>
                 <td>{{ d.issue_date ? d.issue_date.slice(0,10).split('-').reverse().join('/') : '—' }}</td>
-                <td>{{ directions[d.direction] }}</td>
+                <td>{{ directionLabels[d.direction] }}</td>
+                <td v-if="service">{{ d.declared_competence?.slice(0,7) || '—' }}</td>
                 <td><span class="dfe-badge" :class="stateOf(d)[0]" :title="d.automatic_posting?.reason">{{ stateOf(d)[1] }}</span><small v-if="d.booking_period">{{ d.booking_period }}</small></td>
                 <td><div class="dfe-row-actions">
                   <button v-if="d.document_id" class="button small" @click="openRegistered(d)">Registro</button>
                   <button v-if="bookable(d) && canBook && !d.document_id" class="button small" @click="modal={kind:'review',row:d}">Conferir</button>
-                  <button v-if="d.kind==='full_xml' && d.available && canExport" class="button small" @click="openDANFE(d)">DANFE</button>
+                  <button v-if="full(d) && d.available && canExport" class="button small" @click="openDANFE(d)">{{ documentType }}</button>
                   <a v-if="d.available && canExport" :href="c.download(d)" class="button small" title="Baixar XML original">XML</a>
                   <button class="button small" @click="openVersions(d)">Versões<span v-if="d.version_count>1"> ({{ d.version_count }})</span></button>
                   <button class="button small" :disabled="m.busy" @click="openReceipt(d.receipt_key)">Recibo</button>
                 </div></td>
               </tr>
-              <tr v-if="!page.length"><td :colspan="canBook ? 7 : 6">{{ m.loading ? 'Carregando acervo…' : 'Nenhum documento para estes filtros.' }}</td></tr>
+              <tr v-if="!page.length"><td :colspan="(canBook ? 7 : 6)+(service ? 1 : 0)">{{ m.loading ? 'Carregando acervo…' : 'Nenhum documento para estes filtros.' }}</td></tr>
             </tbody>
           </table>
         </div>
@@ -217,31 +255,34 @@ onMounted(start); onActivated(start); onDeactivated(stop); onUnmounted(stop);
         </footer>
       </section>
 
-      <section v-show="tab==='bookkeeping'" id="dfe-bookkeeping" role="tabpanel" aria-labelledby="dfe-tab-bookkeeping">
+      <section v-show="tab==='bookkeeping'" :id="prefix+'-bookkeeping'" role="tabpanel" :aria-labelledby="prefix+'-tab-bookkeeping'">
         <div class="panel dfe-pane">
           <div class="dfe-section-title">
-            <div><h2>Escrituração automática</h2><p>{{ m.data?.bookkeeping?.enabled ? 'Ativa nesta empresa' : 'Desativada nesta empresa' }}</p></div>
-            <div v-if="canConfigure && m.data?.bookkeeping" class="dfe-actions">
+            <div><h2>Escrituração automática</h2><p>{{ automated ? 'Ativa nesta empresa' : 'Desativada nesta empresa' }}</p></div>
+            <button v-if="service && canConfigure && m.data?.bookkeeping" class="button primary" @click="configureServices">Configurar automação</button>
+            <div v-if="!service && canConfigure && m.data?.bookkeeping" class="dfe-actions">
               <button class="button" @click="configureRules">Regras fiscais ({{ m.data.bookkeeping.rules.length }})</button>
               <button class="button" :class="{primary:!m.data.bookkeeping.enabled}" :disabled="saving"
                 @click="m.data.bookkeeping.rules.length ? saveAutomation(!m.data.bookkeeping.enabled,m.data.bookkeeping.rules) : configureRules()"
                 >{{ m.data.bookkeeping.enabled ? 'Desativar automação' : 'Ativar para novos XMLs' }}</button>
             </div>
           </div>
-          <p>Aplica as regras fiscais da empresa às NF-e em produção. A entrada usa a data de movimentação declarada. Data ausente, CFOP ou tributos pendentes, cancelamentos e versões divergentes ficam para conferência.</p>
+          <p v-if="service">Usa a competência declarada no XML e o perfil vigente de serviços. Notas com retenções sem valores exigidos, eventos ou versões divergentes ficam para conferência.</p>
+          <p v-else>Aplica as regras fiscais da empresa às NF-e em produção. A entrada usa a data de movimentação declarada. Data ausente, CFOP ou tributos pendentes, cancelamentos e versões divergentes ficam para conferência.</p>
           <p v-if="message" role="status">{{ message }}</p>
           <div class="dfe-actions">
             <span v-if="m.data?.bookkeeping?.client_enabled" class="dfe-badge success">Integração do cliente ativa</span>
-            <button v-if="can('fiscal.masters','read')" class="button" @click="navigate('cfop')">CFOP e associações</button>
-            <button v-if="can('fiscal.assessments','read')" class="button" @click="navigate('assisted')">Abrir apuração assistida</button>
+            <button v-if="service && can('fiscal.documents','read')" class="button" @click="navigate('service-books')">Livros de serviços</button>
+            <button v-else-if="!service && can('fiscal.masters','read')" class="button" @click="navigate('cfop')">CFOP e associações</button>
+            <button v-if="can('fiscal.assessments','read')" class="button" @click="openAssisted">Abrir apuração assistida</button>
             <button v-if="selection.length" class="button" @click="selection=[]">Limpar seleção</button>
           </div>
         </div>
         <ReceptionBookkeeping v-if="m.configuration" :target="m.target" :provider="m.provider" :environment="m.environment" :filters="filter" :selected="selection"/>
       </section>
 
-      <section v-show="tab==='query'" class="panel dfe-pane" id="dfe-query" role="tabpanel" aria-labelledby="dfe-tab-query">
-        <h2>Conexão com a SEFAZ</h2>
+      <section v-show="tab==='query'" class="panel dfe-pane" :id="prefix+'-query'" role="tabpanel" :aria-labelledby="prefix+'-tab-query'">
+        <h2>{{ service ? 'Conexão com o ADN' : 'Conexão com a SEFAZ' }}</h2>
         <p>Consulta por NSU em {{ environment }}, com o certificado A1 do cadastro. As datas da consulta identificam o recibo.</p>
         <div class="dfe-actions">
           <button class="button" :disabled="m.busy || !m.configuration || !canQuery" @click="c.check">Conferir A1 local</button>
@@ -249,14 +290,15 @@ onMounted(start); onActivated(start); onDeactivated(stop); onUnmounted(stop);
         </div>
         <p v-if="m.check" class="message" :class="m.check.ready ? 'success' : 'warning'" role="status">{{ m.check.message }}</p>
         <p v-if="m.data && !m.data.capabilities.remote_available" class="message warning">{{ m.data.capabilities.coverage }}</p>
-        <p>Coordene os intervalos e o NSU com outros sistemas que consultam o mesmo CNPJ. Para NF-e emitidas pela própria empresa, use os XMLs do emissor em Importações fiscais.</p>
+        <CompanyCertificate v-if="tab==='query' && can('system.companies','read')" :company-id="state.companyId"/>
+        <p v-if="!service">Coordene os intervalos e o NSU com outros sistemas que consultam o mesmo CNPJ. Para NF-e emitidas pela própria empresa, use os XMLs do emissor em Importações fiscais.</p>
       </section>
 
-      <section v-show="tab==='history'" class="panel dfe-browser" id="dfe-history" role="tabpanel" aria-labelledby="dfe-tab-history">
+      <section v-show="tab==='history'" class="panel dfe-browser" :id="prefix+'-history'" role="tabpanel" :aria-labelledby="prefix+'-tab-history'">
         <div class="dfe-section-title dfe-pane">
           <h2>Histórico de consultas</h2><a v-if="canExport && m.data" class="button small" :href="c.report('occurrences')">Exportar recepções CSV</a>
         </div>
-        <div class="table-scroll dfe-grid" tabindex="0" aria-label="Histórico DF-e">
+        <div class="table-scroll dfe-grid" tabindex="0" :aria-label="'Histórico '+title">
           <table><thead><tr><th>Recebido em</th><th>Referência</th><th>Situação</th><th>Documentos</th><th>Ações</th></tr></thead>
             <tbody><tr v-for="r in (m.history?.receipts || m.data?.receipts || [])" :key="r.receipt_key">
               <td>{{ dateTime(r.created_at) }}</td><td>{{ r.period }}</td><td>{{ status(r) }}</td><td>{{ r.count }}</td><td><button class="button small" :disabled="m.busy" @click="openReceipt(r.receipt_key)">Abrir recibo</button></td>
@@ -271,6 +313,19 @@ onMounted(start); onActivated(start); onDeactivated(stop); onUnmounted(stop);
       </section>
     </template>
 
+    <BaseModal v-if="serviceOptions" title="Automação da escrituração de serviços" @close="serviceOptions=null">
+      <form id="adn-posting-settings" @submit.prevent="saveServices">
+        <div class="service-options">
+          <label><input type="checkbox" v-model="serviceOptions.outgoing"> Escriturar serviços prestados</label>
+          <label><input type="checkbox" v-model="serviceOptions.incoming"> Escriturar serviços tomados</label>
+          <label><input type="checkbox" v-model="serviceOptions.client_enabled"> Incluir XMLs nacionais da integração do cliente</label>
+        </div>
+        <p>As opções se aplicam a novos recebimentos em produção. O perfil fiscal vigente determina a base, o ISS declarado e o ISS retido escriturados em cada livro.</p>
+        <p v-if="message" class="message warning" role="alert">{{ message }}</p>
+      </form>
+      <template #footer><button class="button" @click="serviceOptions=null">Cancelar</button>
+        <button form="adn-posting-settings" type="submit" class="button primary" :disabled="saving">Salvar automação</button></template>
+    </BaseModal>
     <BaseModal v-if="rulesOpen" title="Regras fiscais da escrituração DF-e" wide @close="rulesOpen=false">
       <form id="dfe-rules" @submit.prevent="saveAutomation(m.data.bookkeeping.enabled,rules,clientEnabled)">
         <label class="inline-check"><input type="checkbox" v-model="clientEnabled"> Escriturar também as NF-e recebidas pela integração do cliente</label>
@@ -293,8 +348,8 @@ onMounted(start); onActivated(start); onDeactivated(stop); onUnmounted(stop);
       <template #footer><button class="button" @click="rulesOpen=false">Cancelar</button>
         <button form="dfe-rules" type="submit" class="button primary" :disabled="saving">Salvar regras</button></template>
     </BaseModal>
-    <BaseModal v-if="modal?.kind==='danfe'" :title="'DANFE · '+label(modal.row)" wide @close="modal=null">
-      <ReportPdfPreview :url="modal.url" :title="'DANFE · '+label(modal.row)" @close="modal=null"/>
+    <BaseModal v-if="modal?.kind==='danfe'" :title="documentType+' · '+label(modal.row)" wide @close="modal=null">
+      <ReportPdfPreview :url="modal.url" :title="documentType+' · '+label(modal.row)" @close="modal=null"/>
     </BaseModal>
     <BaseModal v-if="modal?.kind==='review'" :title="'Conferir · '+label(modal.row)" wide @close="modal=null">
       <p v-if="modal.row.automatic_posting?.reason" class="message warning">{{ modal.row.automatic_posting.reason }}</p>
@@ -359,6 +414,7 @@ onMounted(start); onActivated(start); onDeactivated(stop); onUnmounted(stop);
 .dfe-footer{padding:8px 14px;font-size:12px}
 .dfe-pane{padding:14px}
 .dfe-pane .dfe-actions{margin-top:10px}
+.service-options{display:grid;gap:9px}.service-options label{display:flex;align-items:center;gap:8px}.service-options input{width:auto}
 .dfe-rule{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));align-items:end;gap:8px;border:1px solid var(--line);margin:8px 0;padding:10px}
 @media (max-height:690px){.dfe-workspace{min-height:390px}}
 @media (max-width:760px){.dfe-header,.dfe-filters{gap:6px}.dfe-grid td,.dfe-grid th{padding:6px 8px}.dfe-filters label:first-child{max-width:none}}

@@ -261,6 +261,9 @@ class ReceptionService:
                         capture_source(self.db,conn,cid,xml,'adn-'+entry['nsu']+'.xml',competence,actor,
                                        'adn',key+':'+entry['nsu'],file_id=entry['file_id'],
                                        transport_environment=environment,transport_key=entry.get('access_key'),selected=target)
+                        if entry['document_type'] == 'NFSE' and environment == 'production':
+                            from .adn_posting import enqueue as enqueue_service
+                            enqueue_service(conn, cid, key, entry['nsu'], target)
                 if provider == 'nfse_adn' and proposed != state['cursor'] and not entry.get('file_id'):
                     raise DomainError('XML íntegro obrigatório antes de avançar NSU ADN.',409,'reception_original_required')
             state.update(cursor=proposed,active_receipt=None,lease_id=None,lease_until=0,next_allowed_at=self.clock()+max(0,cooldown),last_receipt=key)

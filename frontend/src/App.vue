@@ -1,5 +1,5 @@
 <script setup>
-import {ref,computed,onMounted,watch,defineAsyncComponent} from 'vue';
+import {ref,computed,onMounted,onUnmounted,watch,defineAsyncComponent} from 'vue';
 import {version as applicationVersion} from '../package.json';
 import WorkspaceTabs from './components/WorkspaceTabs.vue';
 import WorkspaceContext from './components/WorkspaceContext.vue';
@@ -10,6 +10,7 @@ import AssistedView from './views/AssistedView.vue';
 import StorageView from './views/StorageView.vue';
 import BackupsView from './views/BackupsView.vue';
 import DownloadsView from './views/DownloadsView.vue';
+import {needsCertificateAttention} from './lib/certificates';
 import DockerUpdatesView from './views/DockerUpdatesView.vue';
 import GlobalPlansView from './views/GlobalPlansView.vue';
 import AccountingOfficesView from './views/AccountingOfficesView.vue';
@@ -31,6 +32,7 @@ const PostgresManagerView = defineAsyncComponent(() => import('./views/PostgresM
 const MinioAdministrationView = defineAsyncComponent(() => import('./views/MinioAdministrationView.vue'));
 const SqliteManagerView = defineAsyncComponent(() => import('./views/SqliteManagerView.vue'));
 const LocalStorageManagerView = defineAsyncComponent(() => import('./views/LocalStorageManagerView.vue'));
+const CertificatesView = defineAsyncComponent(() => import('./views/CertificatesView.vue'));
 const menus=[
 {id:'dashboard',label:'Visão geral',icon:'dashboard',component:DashboardView,module:null},
 {id:'documents',label:'Escrituração e documentos',icon:'documents',component:DocumentsView,module:'fiscal',routine:'fiscal.documents'},
@@ -83,6 +85,7 @@ const menus=[
 {id:'sqlite-manager',label:'Banco SQLite',icon:'layers',component:SqliteManagerView,module:'tools',tool:'sqlite',admin:true},
 {id:'minio-manager',label:'MinIO',icon:'folder',component:MinioAdministrationView,module:'tools',tool:'minio'},
 {id:'local-storage-manager',label:'Armazenamento local',icon:'folder',component:LocalStorageManagerView,module:'tools',tool:'local-files',admin:true},
+{id:'certificates',label:'Certificados digitais',icon:'shield',component:CertificatesView,module:'tools',admin:true},
 {id:'downloads',label:'Downloads',icon:'download',component:DownloadsView,module:'tools'},
 {id:'backups',label:'Backups remotos',icon:'folder',component:BackupsView,module:'system',admin:true},
 {id:'docker-updates',label:'Atualização da aplicação',icon:'refresh',component:DockerUpdatesView,module:'system',admin:true},
@@ -95,6 +98,48 @@ const permittedMenus=computed(()=>menus
 const navGroups=computed(()=>Object.entries({registrations:'Cadastros',...moduleNames,tools:'Ferramentas'}).map(([id,name])=>({id,name,items:permittedMenus.value.filter(m=>m.module===id)})).filter(g=>g.items.length));
 
 const workspaceKey=ref(0);let navigationId=0;
+const certificateAlerts = ref(0);
+let certificateWatch = 0, certificateTimer, certificateRefreshRunning = false;
+let priorCertificates = new Map();
+async function checkCertificates() {
+  const token = certificateWatch;
+  if (certificateRefreshRunning) return;
+  certificateRefreshRunning = true;
+  try {
+    const {items} = await api('/certificates');
+    if (token !== certificateWatch) return;
+    const alerts = items.filter(needsCertificateAttention);
+    certificateAlerts.value = alerts.length;
+    const urgency = row => row.status === 'expiring'
+      ? (row.days_left <= 7 ? 'week' : row.days_left <= 15 ? 'fortnight' : 'month') : row.status;
+    const changedAlerts = alerts.filter(row => priorCertificates.get(row.id)?.urgency !== urgency(row));
+    const replacements = items.filter(row => row.replaced_at && priorCertificates.has(row.id) &&
+      priorCertificates.get(row.id)?.fingerprint !== row.certificate?.fingerprint);
+    if (changedAlerts.length) {
+      notify(changedAlerts.length+' certificado(s) A1 requer(em) atenção em Ferramentas → Certificados digitais.','warning');
+    }
+    if (replacements.length) {
+      notify(replacements.length+' certificado(s) A1 substituído(s). Confira o registro em Certificados digitais.','info');
+    }
+    priorCertificates = new Map(items.map(row => [row.id,{urgency:urgency(row),fingerprint:row.certificate?.fingerprint}]));
+  } catch { /* The inventory view offers its own retry. */ }
+  finally { if (token===certificateWatch) certificateRefreshRunning=false; }
+}
+const certificateAdministrator = computed(() => state.session?.authenticated &&
+  state.session.user?.role==='admin' && !state.session.demo ? state.session.user.id : null);
+watch(certificateAdministrator, uid => {
+  clearInterval(certificateTimer);
+  certificateWatch++;
+  certificateAlerts.value = 0;
+  certificateRefreshRunning = false;
+  priorCertificates.clear();
+  if (uid) {
+    checkCertificates();
+    certificateTimer = setInterval(checkCertificates,300000);
+  }
+});
+watch(() => state.certificateRefresh, () => { if (certificateAdministrator.value) checkCertificates(); });
+onUnmounted(() => { clearInterval(certificateTimer); certificateWatch++; });
 const openTabs=ref([OVERVIEW_TAB_ID]),mobileMenu=ref(false),search=ref(''),searchOpen=ref(false),confirmInput=ref('');
 const visibleTabs=computed(()=>openTabs.value.map(id=>menus.find(m=>m.id===id)).filter(Boolean));
 const current=computed(()=>permittedMenus.value.find(x=>x.id===state.tab)||menus[0]);
@@ -142,12 +187,16 @@ function confirmAction(){if(state.confirm.required&&!confirmInput.value.trim())r
 </script>
 <template><div v-if="state.loading" class="boot-screen"><img src="/brand.svg" alt=""/><h1>Escritura Integrada</h1><p><Icon name="loading"/>Preparando seu espaço de trabalho...</p></div>
 <div v-else-if="!state.session?.authenticated" class="login-page"><section class="login-intro"><div class="brand"><img src="/brand.svg" alt=""/><div><strong>Escritura</strong><span>INTEGRADA</span></div></div><span class="eyebrow">CODISPLAN · ESCRITÓRIO CONECTADO</span><h1>Uma empresa.<br>Todo o contexto.</h1><p>Documentos, escrituração e financeiro no mesmo espaço de trabalho. Cada registro com origem, conferência e rastreabilidade.</p><div class="login-points"><span><Icon name="building"/>Empresa sempre identificada</span><span><Icon name="layers"/>Fiscal, contábil e financeiro</span><span><Icon name="shield"/>Histórico e competências protegidos</span></div><small>Escritura Integrada · {{applicationVersion}}</small></section><section class="login-card"><h2>{{state.session?.setup_required?'Prepare seu escritório':'Acesse seu escritório'}}</h2><p>{{state.session?.setup_required?'Crie o responsável pelo ambiente. Seus dados serão armazenados nesta instalação.':'Informe suas credenciais para continuar.'}}</p><div v-if="loginError" class="message error" role="alert">{{loginError}}</div><form @submit.prevent="signIn(false)"><label>Usuário<input v-model="login.username" autocomplete="username" required autofocus placeholder="Seu usuário"/></label><label>Senha<input v-model="login.password" type="password" :autocomplete="state.session?.setup_required?'new-password':'current-password'" required :minlength="state.session?.setup_required?12:1" placeholder="Sua senha"/><small v-if="state.session?.setup_required">Use pelo menos 12 caracteres.</small></label><button class="button primary full" :disabled="loginBusy"><Icon v-if="loginBusy" name="loading"/>{{state.session?.setup_required?'Criar acesso e continuar':'Entrar'}}<Icon name="arrow"/></button></form><div v-if="state.session?.demo" class="demo-login"><span>Conheça os fluxos com dados fictícios</span><button class="button outline full" @click="signIn(true)" :disabled="loginBusy">Entrar na demonstração<Icon name="arrow"/></button></div></section></div>
-<div v-else class="app-shell"><aside class="sidebar" :class="{visible:mobileMenu}"><div class="brand"><img src="/brand.svg" alt=""/><div><strong>Escritura</strong><span>INTEGRADA</span></div><button class="icon-button mobile-only" @click="mobileMenu=false" aria-label="Fechar navegação"><Icon name="close"/></button></div><div class="nav-label">ESPAÇO DE TRABALHO</div><nav aria-label="Navegação principal" tabindex="0"><button :class="{selected:state.tab==='dashboard'}" @click="navigate('dashboard')"><Icon name="dashboard"/><span>Visão geral</span></button><details v-for="group in navGroups" :key="group.id" :open="group.id===current.module||group.id===state.module"><summary>{{group.name}}</summary><button v-for="m in group.items" :key="m.id" :class="{selected:state.tab===m.id}" @click="navigate(m.id)"><Icon :name="m.icon"/><span>{{m.label}}</span></button></details></nav><div class="sidebar-bottom"><div class="office-sign"><span class="office-monogram">C</span><div><strong>Codisplan</strong><small>Gestão do escritório</small></div></div><div class="connection"><span class="dot green"></span><span>Conectado</span><small>{{applicationVersion}}</small></div></div></aside><div v-if="mobileMenu" class="sidebar-scrim" @click="mobileMenu=false"></div>
+<div v-else class="app-shell"><aside class="sidebar" :class="{visible:mobileMenu}"><div class="brand"><img src="/brand.svg" alt=""/><div><strong>Escritura</strong><span>INTEGRADA</span></div><button class="icon-button mobile-only" @click="mobileMenu=false" aria-label="Fechar navegação"><Icon name="close"/></button></div><div class="nav-label">ESPAÇO DE TRABALHO</div><nav aria-label="Navegação principal" tabindex="0"><button :class="{selected:state.tab==='dashboard'}" @click="navigate('dashboard')"><Icon name="dashboard"/><span>Visão geral</span></button><details v-for="group in navGroups" :key="group.id" :open="group.id===current.module||group.id===state.module"><summary>{{group.name}}</summary><button v-for="m in group.items" :key="m.id" :class="{selected:state.tab===m.id}" @click="navigate(m.id)"><Icon :name="m.icon"/><span>{{m.label}}</span><small v-if="m.id==='certificates' && certificateAlerts" class="certificate-alert-count" :aria-label="certificateAlerts+' alertas'">{{ certificateAlerts }}</small></button></details></nav><div class="sidebar-bottom"><div class="office-sign"><span class="office-monogram">C</span><div><strong>Codisplan</strong><small>Gestão do escritório</small></div></div><div class="connection"><span class="dot green"></span><span>Conectado</span><small>{{applicationVersion}}</small></div></div></aside><div v-if="mobileMenu" class="sidebar-scrim" @click="mobileMenu=false"></div>
 <div class="workspace"><header class="topbar"><button class="icon-button mobile-only" @click="mobileMenu=true" aria-label="Abrir navegação"><Icon name="menu"/></button><WorkspaceContext/><button class="global-search" @click="search='';searchOpen=true" aria-label="Buscar módulo ou empresa"><Icon name="search"/><span>Buscar no escritório</span><kbd>⌕</kbd></button><div class="user-menu"><span class="user-avatar">{{(state.session.user?.username||state.session.user?.name||'C').slice(0,1).toUpperCase()}}</span><span>{{state.session.user?.username||state.session.user?.name||'Operador'}}</span><button class="icon-button" @click="signOut" aria-label="Sair da aplicação" title="Sair"><Icon name="logout" :size="17"/></button></div></header>
 <div v-if="state.session.demo" class="demo-banner"><Icon name="info" :size="14"/><span>Ambiente de demonstração · dados fictícios</span><span>Faça os testes sem usar documentos reais.</span></div>
 <WorkspaceTabs :tabs="visibleTabs" :active-id="state.tab" :locked="!!state.editor||!!state.confirm||state.contextBusy" @navigate="navigate" @close="closeTab" @close-others="closeOtherTabs"><div v-if="state.companyId" class="context-locks"><span>{{moduleNames[state.module]}} · {{state.period.slice(0,4)}}</span><span>{{state.contextPreferences.month?`Competência sugerida: ${state.contextPreferences.month}/${state.period.slice(0,4)}`:'Competência livre'}}{{state.contextPreferences.year?' · Ano fixado':''}}</span></div></WorkspaceTabs>
-<main id="workspace-panel" class="main-content" role="tabpanel" :aria-labelledby="`workspace-tab-${state.tab}`" tabindex="0"><EmptyState v-if="!state.companyId&&!current.tool&&!['companies','users','groups','docker-updates','backups','accounting-offices','downloads'].includes(state.tab)" title="Escolha a empresa de trabalho" text="Ative uma empresa para acessar seus documentos, lançamentos e relatórios." icon="building"><button class="button primary" @click="navigate('companies')">Abrir empresas<Icon name="arrow"/></button></EmptyState><KeepAlive v-else :key="workspaceKey"><component :is="current.component" :key="state.tab" v-bind="current.props||{}"/></KeepAlive></main></div></div>
+<main id="workspace-panel" class="main-content" role="tabpanel" :aria-labelledby="`workspace-tab-${state.tab}`" tabindex="0"><EmptyState v-if="!state.companyId&&!current.tool&&!['companies','users','groups','docker-updates','backups','accounting-offices','downloads','certificates'].includes(state.tab)" title="Escolha a empresa de trabalho" text="Ative uma empresa para acessar seus documentos, lançamentos e relatórios." icon="building"><button class="button primary" @click="navigate('companies')">Abrir empresas<Icon name="arrow"/></button></EmptyState><KeepAlive v-else :key="workspaceKey"><component :is="current.component" :key="state.tab" v-bind="current.props||{}"/></KeepAlive></main></div></div>
 <BaseModal v-if="state.confirm" :title="state.confirm.title" narrow @close="answer(false)"><p class="confirm-message">{{state.confirm.message}}</p><label v-if="state.confirm.inputLabel">{{state.confirm.inputLabel}}<textarea v-model="confirmInput" rows="3" :required="state.confirm.required" autofocus/></label><template #footer><button class="button" @click="answer(false)">Voltar</button><button class="button" :class="state.confirm.danger?'danger':'primary'" :disabled="state.confirm.required&&!confirmInput.trim()" @click="confirmAction">{{state.confirm.confirmLabel}}</button></template></BaseModal>
 <BaseModal v-if="searchOpen" title="Buscar no escritório" narrow @close="searchOpen=false"><div class="search-field"><Icon name="search"/><input v-model="search" placeholder="Módulo, empresa ou CNPJ" autofocus/></div><div class="search-results"><small>MÓDULOS</small><button v-for="m in filteredMenu" :key="m.id" @click="navigate(m.id)"><Icon :name="m.icon"/><span>{{m.label}}</span><Icon name="arrow" :size="15"/></button><small v-if="filteredCompanies.length">EMPRESAS</small><button v-for="c in filteredCompanies.slice(0,6)" :key="c.id" @click="chooseSearchCompany(c)"><Icon name="building"/><span>{{c.code}} · {{c.trade_name||c.name}}</span><span v-if="c.id===state.companyId" class="badge success">Ativa</span></button></div></BaseModal>
 <div class="toast-stack" aria-live="polite"><div v-for="t in state.toasts" :key="t.id" class="toast" :class="t.type" role="status"><Icon :name="t.type==='success'?'check':'alert'"/><span>{{t.message}}</span><button class="icon-button" @click="state.toasts=state.toasts.filter(x=>x.id!==t.id)" aria-label="Fechar aviso"><Icon name="close" :size="14"/></button></div></div>
 </template>
+
+<style scoped>
+.certificate-alert-count{margin-left:auto;color:#774d0c;background:#fff0ca;border-radius:8px;padding:1px 5px;font-weight:700}
+</style>

@@ -200,14 +200,14 @@ def existing_document(conn, cid, key, direction, target):
     return None
 
 
-def original(core, reception, cid, uid, job):
+def original(core, reception, cid, uid, job, *, layout='nfeProc'):
     if not job.get('client'):
         return reception.document(cid, job['receipt_key'], job['nsu'], uid)
     with core.db.read(snapshot=True) as conn:
         stored = conn.execute('''SELECT f.raw,f.sha FROM intake_files f JOIN intake_batches b ON b.protocol=f.protocol
           WHERE b.company_id=? AND b.establishment=? AND b.env IN ('beta-producao','documental')
-          AND b.protocol=? AND f.position=? AND f.state='disponivel' AND f.layout='nfeProc' ''',
-          (cid, job['target'], job['receipt_key'], job['nsu'])).fetchone()
+          AND b.protocol=? AND f.position=? AND f.state='disponivel' AND f.layout=? ''',
+          (cid, job['target'], job['receipt_key'], job['nsu'], layout)).fetchone()
         if not stored or digest(bytes(stored['raw'])) != stored['sha']:
             raise DomainError('Original da integração indisponível. Confira o protocolo.', 409)
         return {'kind': 'full_xml', 'sha256': stored['sha']}, bytes(stored['raw'])
@@ -298,7 +298,11 @@ def run_one(core, reception):
     cid, key, raw = (pending[name] for name in ("company_id", "key", "result_json"))
     job = json.loads(raw)
     try:
-        result = post(core, reception, cid, job)
+        if job.get('provider') == 'nfse_adn':
+            from .adn_posting import post as post_service
+            result = post_service(core, reception, cid, job)
+        else:
+            result = post(core, reception, cid, job)
     except DomainError as exc:
         result = {'status': 'review', 'reason': exc.detail} if exc.status < 500 else None
     except Exception:

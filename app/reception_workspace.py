@@ -147,30 +147,28 @@ class ReceptionWorkspace:
                 if len(receipts)==20:break
             from .service_register import establishments
             page = documents[offset:offset+20]
-            posting = {}
-            if provider == 'nfe_distribution':
-                from .reception_posting import existing_document, job_status, public, settings
-                posting = public(settings(conn, cid))
+            from . import adn_posting, reception_posting
+            service = provider == 'nfse_adn'
+            policy = adn_posting if service else reception_posting
+            posting = policy.public(policy.settings(conn, cid))
             for item in page:
                 key=item.get('xml_access_key') or item.get('access_key')
-                if provider == 'nfe_distribution':
-                    if environment != 'production' or item.get('kind') != 'full_xml':
-                        continue
-                    reference = item['receipt_key'] + ':' + item['nsu']
-                    item['automatic_posting'] = job_status(conn, cid, reference)
-                    direction = {'issued': 'outgoing', 'received': 'incoming'}.get(item.get('direction'))
-                    if key and direction:
-                        d = existing_document(conn, cid, key, direction, company['tax_id'])
-                        if d:
-                            item.update(document_id=d['id'],booking=d['status'],booking_period=d['period'],booking_direction=direction)
+                eligible = item.get('document_type') == 'NFSE' if service else item.get('kind') == 'full_xml'
+                if not eligible:
                     continue
-                if not key or item.get('kind') in ('summary','event') or item.get('document_type')=='EVENTO': continue
-                for d in conn.execute('SELECT id,model,status,extra_json,period,direction FROM documents WHERE company_id=? AND key=?',(cid,key)):
-                    extra=json.loads(d['extra_json'])
-                    env='1' if environment=='production' else '2'
-                    if extra.get('environment') not in (None,env): continue
-                    if d['model']=='NFSE' and company['tax_id'] not in (extra.get('issuer',{}).get('tax_id'),extra.get('recipient',{}).get('tax_id')): continue
-                    item.update(document_id=d['id'],booking=d['status'],booking_period=d['period'],booking_direction=d['direction'])
+                if environment == 'production':
+                    reference = item['receipt_key'] + ':' + item['nsu']
+                    item['automatic_posting'] = reception_posting.job_status(conn, cid, reference)
+                direction = {'issued': 'outgoing', 'received': 'incoming'}.get(item.get('direction'))
+                if not key or not direction:
+                    continue
+                if service:
+                    d = adn_posting.existing_document(conn, cid, key, direction, company['tax_id'],
+                                                      '1' if environment == 'production' else '2')
+                else:
+                    d = reception_posting.existing_document(conn, cid, key, direction, company['tax_id']) if environment == 'production' else None
+                if d:
+                    item.update(document_id=d['id'],booking=d['status'],booking_period=d['period'],booking_direction=direction)
             return {'target':company['tax_id'],'targets':list(establishments(conn,cid)),'preferences':prefs,'configuration':selected,'provider':provider,'environment':environment,
                 'state':{'cursor':state['cursor'],'last_receipt':state.get('last_receipt'),'active_receipt':state.get('active_receipt'),'next_allowed_at':state['next_allowed_at'],'busy':state['lease_until']>self.reception.clock()},
                 'bookkeeping':posting,'documents':page,'offset':offset,'has_more':len(documents)>offset+20,'receipts':receipts,

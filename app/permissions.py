@@ -140,7 +140,7 @@ def route_policy(path, method, query, payload, session):
         return None, None, False
     if re.match(r'^/api/(minio-admin|sqlite-manager|local-storage-manager)(/|$)', path):
         return None, None, True
-    if re.match(r'^/api/(users|groups|access-audit|storage|docker-updates|backups|accounting-offices)(/|$)', path):
+    if re.match(r'^/api/(certificates|users|groups|access-audit|storage|docker-updates|backups|accounting-offices)(/|$)', path):
         return None, None, True
     if path == '/api/companies':
         return None, None, write
@@ -173,7 +173,7 @@ def route_policy(path, method, query, payload, session):
         if tail.endswith('/confirm'): return 'accounting.accounts', 'create', False
         if tail.endswith('/detach'): return 'accounting.accounts', 'edit', False
         return 'accounting.accounts', 'edit' if method == 'PUT' else 'read', False
-    if root in {'reception-settings','reception-credential','reception-automation'}:
+    if root in {'certificate','reception-settings','reception-credential','reception-automation'}:
         return 'system.companies', 'edit' if write else 'read', False
     if root == 'assisted' and tail.endswith(('/settings','/ibs/enable')):
         return 'system.companies', 'edit' if write else 'read', False

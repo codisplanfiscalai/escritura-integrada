@@ -1,6 +1,6 @@
 <script setup>
 import {watch,onMounted,onActivated,onDeactivated,onUnmounted} from 'vue';
-import ReceptionPanel from '../components/ReceptionPanel.vue';
+import FiscalReceptionWorkspace from '../components/FiscalReceptionWorkspace.vue';
 import {state,api,can,scope} from '../lib/workspace';
 import {createReception} from '../lib/reception.js';
 const controller=createReception({state,api,can,scope,provider:'nfse_adn'});
@@ -8,4 +8,4 @@ watch(()=>[state.companyId,state.period,state.module,state.session?.user?.id,JSO
 watch(()=>state.refresh,()=>controller.load());
 onMounted(controller.activate);onActivated(controller.activate);onDeactivated(controller.deactivate);onUnmounted(controller.deactivate);
 </script>
-<template><ReceptionPanel :controller="controller" title="NFS-e Nacional"/></template>
+<template><FiscalReceptionWorkspace :controller="controller"/></template>
