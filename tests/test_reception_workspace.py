@@ -104,8 +104,8 @@ class WorkspaceTests(unittest.TestCase):
         packets += [note(21,remote.BRANCH,remote.MATRIX),
                     note(22,remote.BRANCH,remote.THIRD,remote.MATRIX)]
         for nsu, key in [(23,1),(24,99)]:
-            raw = (f'<evento xmlns="{adn.NFSE_NS}"><infEvento><chNFSe>{key:050d}</chNFSe>'
-                   '<tpEvento>101101</tpEvento></infEvento></evento>').encode()
+            raw = (f'<evento xmlns="{adn.NFSE_NS}"><infEvento><pedRegEvento><infPedReg>'
+                   f'<chNFSe>{key:050d}</chNFSe><e101101/></infPedReg></pedRegEvento></infEvento></evento>').encode()
             packets.append(adn.packet(nsu,kind='EVENTO',xml=raw))
         self.transport.reply = RemoteReply(200,json.dumps(adn.page(packets)).encode())
         r = self.query(provider='nfse_adn',environment='restricted_production')
@@ -123,6 +123,7 @@ class WorkspaceTests(unittest.TestCase):
         events = read(category='events')['documents']
         linked = next(e for e in events if e['event_document_key']==f'{1:050d}')
         self.assertIsNotNone(linked['linked_record_id'])
+        self.assertEqual('101101',linked['event_code'])
         self.assertIsNone(next(e for e in events if e['event_document_key']==f'{99:050d}')['linked_record_id'])
         self.activate(self.b['id'])
         self.assertEqual([],read(category='events',cid=self.b['id'])['documents'])

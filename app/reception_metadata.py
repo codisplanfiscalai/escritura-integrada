@@ -43,6 +43,9 @@ def event_metadata(root, namespace):
                 keys.add(key)
             if code := text(element, code_tag, namespace):
                 codes.add(code)
+            if namespace == NFSE:
+                codes.update(child.tag.rsplit('}',1)[-1][1:] for child in element
+                             if re.fullmatch(r'\{'+re.escape(NFSE)+r'\}e[0-9]{6}',child.tag))
     return {'event_document_key': next(iter(keys)) if len(keys)==1 else '',
             'event_code': next(iter(codes)) if len(codes)==1 else ''}
 
