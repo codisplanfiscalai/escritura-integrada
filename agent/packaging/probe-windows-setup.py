@@ -122,7 +122,11 @@ def run(executable, visual_directory=None):
                 with closing(sqlite3.connect(root/'perfil-assistente'/'fila.db')) as connection:
                     saved = connection.execute('SELECT est,token,dirs FROM binding').fetchone()
                     assert saved and saved[0] == CNPJ and saved[1].startswith('dpapi:v1:')
-                    assert Path(json.loads(saved[2])[0]).resolve() == folder.resolve()
+                    configured_folders = json.loads(saved[2])
+                    assert len(configured_folders) == 1
+                    # Rust canonicalizes to the extended Windows path form. Compare
+                    # filesystem identity so equivalent aliases name the same folder.
+                    assert folder.samefile(configured_folders[0])
                 print('Assistente visual configurou o vínculo com confirmação real da janela.')
         finally:
             server.shutdown()
