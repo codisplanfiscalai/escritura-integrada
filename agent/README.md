@@ -10,7 +10,7 @@ Na atualização da 0.3.0, o agente importa os usuários legados e reaproveita a
 
 ## Primeira instalação
 
-No Escritura, **Ferramentas → Downloads** oferece o instalador Windows x64 do Escritura Sync. A sessão do Escritura dá acesso ao download. A imagem inclui o `.exe` conferido, e a aplicação o replica no MinIO configurado. Os instaladores por plataforma ficam nos artefatos da execução de entrega.
+No Escritura, **Ferramentas → Downloads** oferece os instaladores do Escritura Sync para Windows x64, macOS Apple Silicon, macOS Intel e Linux amd64. A sessão do Escritura dá acesso ao download. A imagem inclui os instaladores conferidos do Sync, e a aplicação os replica no MinIO configurado.
 
 1. No Escritura, abra **Cadastros → Empresas → editar empresa → Sincronizador**. Identifique a instalação, selecione matriz ou estabelecimento e escolha se o cliente pode consultar a apuração documental. Clique em **Emitir token**. Copie o token e a URL indicada nessa aba.
 2. Instale o EXE no Windows, copie o aplicativo do DMG para Aplicativos no macOS ou instale o DEB no Linux. Abra **Escritura Sync**, abra Primeiro acesso e defina a senha do usuário master que aparece na tela (por padrão, admin). Nas próximas aberturas, a tela inicial exige usuário e senha. Fechar para a bandeja bloqueia a sessão.

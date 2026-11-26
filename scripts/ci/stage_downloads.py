@@ -1,4 +1,4 @@
-"""Prepare the authenticated Windows Sync download from the tested artifact."""
+"""Prepare the authenticated Sync downloads from the tested artifacts."""
 import argparse
 from hashlib import file_digest
 import json
@@ -10,10 +10,9 @@ SYNC = {'Windows-x64': ('windows-x64', '.exe'), 'macOS-arm64': ('macos-arm64', '
         'macOS-x64': ('macos-x64', '.dmg'), 'Linux-amd64': ('linux-amd64', '.deb')}
 
 
-def sync_packages(source, sync_version, labels=SYNC):
+def sync_packages(source, sync_version):
     packages = []
-    for label in labels:
-        platform, extension = SYNC[label]
+    for label, (platform, extension) in SYNC.items():
         folder = source / ('Escritura-Sync-' + label)
         files = sorted(folder.glob('*' + extension))
         if len(files) != 1 or files[0].is_symlink() or not files[0].is_file():
@@ -28,12 +27,14 @@ def sync_packages(source, sync_version, labels=SYNC):
 
 
 def prepare(source, output, sync_version):
-    (product, version, platform, path, name), = sync_packages(source, sync_version, ('Windows-x64',))
+    packages = sync_packages(source, sync_version)
     output.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(path, output / name)
-    record = dict(product=product, version=version, platform=platform, name=name,
-                  size=path.stat().st_size, sha256=file_digest_for(path))
-    (output / 'index.json').write_text(json.dumps([record], ensure_ascii=False, indent=2), encoding='utf-8')
+    records = []
+    for product, version, platform, path, name in packages:
+        shutil.copyfile(path, output / name)
+        records.append(dict(product=product, version=version, platform=platform, name=name,
+                            size=path.stat().st_size, sha256=file_digest_for(path)))
+    (output / 'index.json').write_text(json.dumps(records, ensure_ascii=False, indent=2), encoding='utf-8')
 
 
 def file_digest_for(path):

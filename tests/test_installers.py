@@ -47,21 +47,23 @@ class InstallerTests(unittest.TestCase):
     def test_packaged_catalog_and_authenticated_download(self):
         prepare(self.source, self.bundle, '0.5.0')
         with TestClient(create_app(str(self.root / 'data'))) as client:
-            row, = installers.catalog()
-            self.assertEqual((row['product'], row['platform'], row['name']),
-                             ('sync', 'windows-x64', 'EscrituraSync-0.5.0-windows-x64.exe'))
-            self.assertEqual({file.name for file in self.bundle.iterdir()}, {'index.json', row['name']})
+            rows = installers.catalog()
+            expected = {f'EscrituraSync-0.5.0-{platform}{extension}' for platform, extension in SYNC.values()}
+            self.assertEqual({row['product'] for row in rows}, {'sync'})
+            self.assertEqual({row['name'] for row in rows}, expected)
+            self.assertEqual({file.name for file in self.bundle.iterdir()}, expected | {'index.json'})
+            row = next(row for row in rows if row['platform'] == 'windows-x64')
             self.assertEqual(client.get('/api/downloads').status_code, 401)
             url = '/api/downloads/' + row['name']
             self.assertEqual(client.get(url).status_code, 401)
             login = client.post('/api/setup', json={'username': 'operador', 'password': 'Acesso-Teste-123!'})
             self.assertEqual(login.status_code, 200, login.text)
-            self.assertEqual(client.get('/api/downloads').json()['files'], [row])
+            self.assertEqual(client.get('/api/downloads').json()['files'], rows)
             response = client.get(url)
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(sha256(response.content).hexdigest(), row['sha256'])
             self.assertIn('attachment;', response.headers['content-disposition'])
-            self.assertEqual(client.get('/api/downloads/arquivo.zip').status_code, 404)
+            self.assertEqual(client.get('/api/downloads/EscrituraIntegrada-0.9.1-dev.12-windows-x64.zip').status_code, 404)
 
     def test_sync_artifact_with_wrong_hash_aborts_staging(self):
         installer = next((self.source / 'Escritura-Sync-Windows-x64').glob('*.exe'))
@@ -90,7 +92,7 @@ class InstallerTests(unittest.TestCase):
             self.addCleanup(store.delete, installers.target_for(store, row))
         installers.mirror()
         installers.mirror()
-        self.assertEqual(len(rows), 1)
+        self.assertEqual(len(rows), 4)
         for row in rows:
             target = installers.target_for(store, row)
             self.assertTrue(installers.verified(store, target, row))
