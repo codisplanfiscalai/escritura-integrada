@@ -4,14 +4,21 @@ from .core import DomainError
 RENDERER='BrazilFiscalReport 1.3.1'
 
 
-def render_danfe(raw, *, document_preview=False):
+def render_danfe(raw, *, document_preview=False, data_dir=None):
     from lxml import etree
     from .importers import _xml_tree
     try: checked = _xml_tree(raw)
     except ValueError: raise DomainError('XML inválido para visualização.',422,'renderer_input') from None
     if checked.tag == '{http://www.sped.fazenda.gov.br/nfse}NFSe':
-        try: return render_service_xml(checked), 'Escritura/DANFSe-conferencia-v1'
-        except ValueError: raise DomainError('NFS-e sem estrutura única para visualização; confira o XML.',422,'renderer_input') from None
+        from .danfse_fonts import registered_fonts
+        fonts = registered_fonts(data_dir)
+        try:
+            if fonts:
+                from .danfse import render
+                return render(checked, fonts), 'Escritura/DANFSe-v2'
+            return render_service_xml(checked), 'Escritura/DANFSe-conferencia-v1'
+        except ValueError:
+            raise DomainError('NFS-e sem estrutura única para visualização; confira o XML.', 422, 'renderer_input') from None
     if b'<!DOCTYPE' in raw.upper() or b'<!ENTITY' in raw.upper():raise DomainError('DTD não permitido.')
     root=etree.fromstring(raw,etree.XMLParser(resolve_entities=False,no_network=True))
     ns={'n':'http://www.portalfiscal.inf.br/nfe'}

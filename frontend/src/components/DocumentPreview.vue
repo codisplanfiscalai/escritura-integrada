@@ -1,5 +1,6 @@
 <script setup>
 import {ref,watch,onBeforeUnmount,onMounted,nextTick} from 'vue';
+import {api,state} from '../lib/workspace.js';
 import BaseModal from './BaseModal.vue';
 import {createPdfRequest} from '../lib/document-preview.js';
 import {createPdfOutput} from '../lib/document-pdf-output.js';
@@ -11,6 +12,18 @@ const requests=createPdfRequest();
 const expanded=ref(false),source=ref(''),printError=ref(''),printing=ref(false);
 const output=createPdfOutput();
 async function printPdf(){const current=sequence;printError.value='';printing.value=true;try{await output.print();}catch(e){if(current===sequence)printError.value=e.message;}finally{if(current===sequence)printing.value=false;}}
+const missingDanfseFonts=ref(false),installingFonts=ref(false),fontError=ref('');
+async function installFonts(event){
+ const file=event.target.files[0];event.target.value='';
+ if(!file)return;
+ fontError.value='';installingFonts.value=true;
+ const current=sequence;
+ try{
+  await api('/danfse-fonts',{method:'POST',body:file});
+  if(current===sequence)await load();
+ }catch(e){if(current===sequence)fontError.value=e.message;}
+ finally{installingFonts.value=false;}
+}
 let sequence=0,documentTask=null,pdf=null,renderTask=null,renderSequence=0;
 function dispose(){
  sequence++;renderSequence++;requests.cancel();output.dispose();source.value='';printError.value='';printing.value=false;renderTask?.cancel();renderTask=null;
@@ -40,10 +53,12 @@ async function draw(){
  finally{if(current===renderSequence)rendering.value=false;}
 }
 async function load(){
- dispose();const current=sequence;error.value='';loading.value=true;page.value=1;zoom.value=1;
+ dispose();const current=sequence;error.value='';fontError.value='';missingDanfseFonts.value=false;loading.value=true;page.value=1;zoom.value=1;
  canvas.value?.replaceChildren();
  try{
-  const data=await requests.load(props.url);
+  const data=await requests.load(props.url,renderer=>{
+   missingDanfseFonts.value=renderer==='Escritura/DANFSe-conferencia-v1';
+  });
   if(!data||current!==sequence)return;
   source.value=output.set(data);
   const [engine,worker]=await Promise.all([import('pdfjs-dist/legacy/build/pdf.mjs'),import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')]);
@@ -80,6 +95,17 @@ onBeforeUnmount(()=>{resizeObserver?.disconnect();dispose();});
    </div>
   </div>
   <p class="original-preview-note">XML original preservado · A visualização não altera a escrituração nem valida assinatura, autorização ou tratamento fiscal.</p>
+  <div v-if="missingDanfseFonts" class="original-preview-fonts message warning">
+   <span>Espelho de conferência. O leiaute DANFSe v2.0 requer as fontes originais.</span>
+   <template v-if="state.session?.user?.role==='admin' && !state.session?.demo">
+    <label class="button small original-preview-font-upload" :class="{'is-installing':installingFonts}">
+     {{installingFonts?'Instalando fontes…':'Instalar fontes DANFSe'}}
+     <input aria-label="Selecionar ZIP original do módulo NFS-e Nacional Perfex" type="file" accept=".zip" :disabled="installingFonts" @change="installFonts"/>
+    </label>
+    <span>ZIP original do módulo NFS-e Nacional Perfex 1.1.3.</span>
+   </template>
+   <span v-if="fontError" role="alert">{{fontError}}</span>
+  </div>
   <p v-if="model==='57'" class="message warning">Prévia disponível para CT-e normal rodoviário em retrato, com emissão e serviço normais. Outros perfis exigem validação específica. A representação não comprova autorização fiscal.</p>
   <div v-if="error" class="message warning" role="alert">{{error}} <button class="button small" @click="load">Tentar novamente</button></div>
   <p v-if="printError" class="message warning" role="alert">{{printError}}</p>
@@ -102,6 +128,11 @@ onBeforeUnmount(()=>{resizeObserver?.disconnect();dispose();});
 .original-preview-pages>span{min-width:102px;text-align:center;font-size:12px;font-variant-numeric:tabular-nums}
 .original-preview-tools{margin-left:auto}.original-preview-zoom{display:flex;align-items:center;gap:8px;margin:0;font-size:12px}.original-preview-zoom select{width:auto;min-height:34px}
 .original-preview-note{font-size:12px;color:var(--muted);margin:0;line-height:1.5}.original-preview-footer{font-size:12px;color:var(--muted);margin-right:auto}
+.original-preview-fonts{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+.original-preview-font-upload{position:relative;margin:0;cursor:pointer}
+.original-preview-font-upload input{position:absolute;width:1px;height:1px;opacity:0}
+.original-preview-font-upload:focus-within{outline:2px solid currentColor;outline-offset:2px}
+.original-preview-font-upload.is-installing{cursor:wait}
 .original-preview-loading{padding:24px;text-align:center}.original-preview-shell>.message{margin:0;flex-shrink:0;max-height:24vh;overflow:auto}
 .original-preview-shell .document-pdf-pages{flex:1;min-height:0;overflow:auto;background:#e7edf1;border:1px solid #d5dfe6;border-radius:8px;text-align:center;overscroll-behavior:contain}
 .original-preview-shell .document-pdf-pages:empty{display:none}.original-preview-shell .document-pdf-pages canvas{display:block;margin:16px auto;background:white;box-shadow:0 2px 12px #142c4226;max-width:none}

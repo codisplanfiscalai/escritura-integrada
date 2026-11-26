@@ -1,6 +1,8 @@
 """Local batch posting and service policies, synthetic XMLs and no fiscal network."""
+from io import BytesIO
 import json
 import unittest
+from unittest.mock import patch
 from copy import deepcopy
 import test_reception_adn as adn
 import test_reception_remote as remote
@@ -45,6 +47,28 @@ class ReaderTests(unittest.TestCase):
         from app.auxiliary import render_danfe
         raw,renderer=render_danfe(xml())
         self.assertTrue(raw.startswith(b'%PDF-'));self.assertIn('DANFSe-conferencia',renderer)
+
+    def test_danfse_v2_uses_original_xml_for_both_movements(self):
+        from pypdf import PdfReader
+        from app.auxiliary import render_danfe
+        # Test layout logic independently of locally installed licensed fonts.
+        fonts = ('Helvetica', 'Helvetica-Bold', 'Helvetica')
+        for incoming in (False, True):
+            with self.subTest(incoming=incoming):
+                source = (xml(27, incoming)
+                          .replace(b'<tpAmb>1</tpAmb>', b'<tpAmb>2</tpAmb>')
+                          .replace(b'<nNFSe>27</nNFSe>', b'<cStat>100</cStat><nNFSe>27</nNFSe>')
+                          .replace(b'<serv><cServ>', b'<serv><locPrest><cLocPrestacao>2928703</cLocPrestacao></locPrest><cServ>'))
+                with patch('app.danfse_fonts.registered_fonts', return_value=fonts):
+                    pdf, renderer = render_danfe(source)
+                pages = PdfReader(BytesIO(pdf)).pages
+                self.assertEqual('Escritura/DANFSe-v2', renderer)
+                self.assertEqual(1, len(pages))
+                content = pages[0].extract_text()
+                for expected in ('DANFSe v2.0', 'NFS-e SEM VALIDADE JURÍDICA', f'{27:050d}',
+                                 'PRESTADOR SINTETICO', 'TOMADOR SINTETICO', 'Santo Antônio de Jesus / BA',
+                                 'TRIBUTAÇÃO MUNICIPAL (ISSQN)', 'TRIBUTAÇÃO IBS / CBS', 'R$ 98,00'):
+                    self.assertIn(expected, content)
 
     def test_cancelled_service_does_not_reintroduce_historical_values(self):
         document=parse_file('nota.xml',xml(),{'tax_id':MATRIX})['documents'][0]

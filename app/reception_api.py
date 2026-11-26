@@ -68,7 +68,7 @@ def register(app,core,actor,check_period):
     def reception_auxiliary(cid:int,key:str,nsu:str,request:Request):
         from .auxiliary import render_danfe
         metadata,raw=app.state.reception.document(cid,key,nsu,request.state.session['user']['id'])
-        pdf,renderer=render_danfe(raw,document_preview=True)
+        pdf,renderer=render_danfe(raw, document_preview=True, data_dir=core.db.data_dir)
         return Response(pdf,media_type='application/pdf',headers={'Content-Disposition':'inline; filename="documento-auxiliar.pdf"',
             'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Document-Renderer':renderer})
 

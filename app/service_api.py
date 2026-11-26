@@ -98,7 +98,7 @@ def register(app,core,actor,check_period):
         if kind=='xml': return Response(raw,media_type='application/xml',headers={'Content-Disposition':'attachment; filename="origem.xml"'})
         if kind!='pdf' or s['kind']!='note': raise DomainError('DANFSe indisponível para este tipo de documento. O XML está disponível.',422)
         from .auxiliary import render_danfe
-        pdf,renderer=render_danfe(raw,document_preview=True)
+        pdf,renderer=render_danfe(raw, document_preview=True, data_dir=core.db.data_dir)
         return Response(pdf,media_type='application/pdf',headers={'X-Document-Renderer':renderer,'Cache-Control':'no-store'})
 
     @app.get(base+'/reports/{kind}')
