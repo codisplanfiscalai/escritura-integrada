@@ -19,8 +19,8 @@ const companies = [
 const user = {id:1,login:'operador',nome:'Operador de teste',ativo:true,master_user:true,
   senha_provisoria:false,permission_keys:[],company_ids:[1,2],company_names:companies.map(c => c.nome)};
 const config = {company:45,est:companies[0].documento,url:'https://fixture.invalid/integrations/v1/sync',dirs:[],token:''};
-const file = {id:'1'.repeat(64),name:'servico.xml',kind:'NFS-e',path:'api:1',size:225,tries:0,processing:'disponivel',competence:'2026-11',receipt:'protocolo-local',next:0};
-let bound = false;
+const file = {id:'1'.repeat(64),name:'servico.xml',kind:'NFS-e',path:'api:1',origins:['api:1','webhook:2'],size:225,tries:0,processing:'disponivel',competence:'2026-11',receipt:'protocolo-local',next:0};
+let bound = false, running = true;
 window.fiscalPeriods = [];
 window.receivedCommands = [];
 window.__TAURI_INTERNALS__ = {
@@ -37,7 +37,11 @@ window.__TAURI_INTERNALS__ = {
        const c=companies.find(c=>c.id===args.companyId);
        return {name:c.nome,establishment:c.documento,bound:bound && c.id===1,occupied:bound && c.id!==1,config:bound && c.id===1 ? config : null,recursive:false};
      }
-     case 'status': return {version:'0.5.0',company_name:companies[0].nome, config:bound ? config : null,
+     case 'app_service_stop': running = false; return {installed:true,running,status:'Parado',account:'TESTE\\sync'};
+     case 'app_service_start': running = true; return {installed:true,running,status:'Em execução',account:'TESTE\\sync'};
+     case 'app_service_status': return {installed:true,running,status:running?'Em execução':'Parado',account:'TESTE\\sync'};
+     case 'status': return {heartbeat:1800000000,origins:[{origin:'API local',captured:1,delivered:1,pending:0,errors:0}],
+       version:'0.5.0',company_name:companies[0].nome, config:bound ? config : null,
        local_analytics:bound, counts:{pending:0,total:1,delivered:1,error:0},files:[file],folders:[],daily:[]};
      case 'verify_binding':
        if(args.companyId!==1 || args.config.token!=='token-fixture') throw 'O CNPJ autorizado pelo token difere do estabelecimento selecionado.';
@@ -70,7 +74,8 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         browser = pw.chromium.launch(executable_path=os.getenv("ESCRITURA_TEST_BROWSER"), args=["--no-proxy-server"])
         try:
-            page = browser.new_page(viewport={"width":1450,"height":950}, locale="pt-BR")
+            page = browser.new_page(viewport={"width":1450,"height":950}, locale="pt-BR",
+                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/145.0 Safari/537.36")
             page.set_default_timeout(10000)
             page.add_init_script(IPC)
             page.route("https://cdn.jsdelivr.net/**", lambda route: route.fulfill(
@@ -116,6 +121,23 @@ def main():
             expect(page.locator(".sync-print-doc pre")).to_contain_text("nNFSe")
             page.screenshot(path=str(OUT / "previa-xml.png"))
             assert page.evaluate("receivedCommands.includes('inspect_file') && !receivedCommands.includes('control')")
+            page.goto(base + "/documentos")
+            expect(page.get_by_role("heading",name="Documentos",exact=True)).to_be_visible()
+            expect(page.get_by_role("row").filter(has_text="servico.xml")).to_contain_text("api:1 · webhook:2")
+            page.screenshot(path=str(OUT / "documentos-origens.png"))
+            page.goto(base + "/configuracoes?configurar=origens")
+            expect(page.get_by_label("Configuração",exact=True)).to_have_value("origens")
+            page.goto(base + "/servico-windows")
+            expect(page.get_by_role("heading",name="Serviço Windows",exact=True)).to_be_visible()
+            expect(page.get_by_text("Em execução",exact=True)).to_be_visible()
+            page.get_by_role("button",name="Parar",exact=True).click()
+            expect(page.get_by_text("Parado",exact=True)).to_be_visible()
+            page.get_by_role("button",name="Iniciar",exact=True).click()
+            expect(page.get_by_text("Em execução",exact=True)).to_be_visible()
+            page.screenshot(path=str(OUT / "servico-windows-simulado.png"))
+            page.goto(base + "/")
+            expect(page.get_by_role("heading",name="Capturas por origem",exact=True)).to_be_visible()
+            expect(page.get_by_text("API local",exact=True)).to_be_visible()
             for path in ("produtos","fornecedores","clientes","centros-custo","departamentos"):
                 page.goto(base + "/" + path)
                 expect(page).to_have_url(base + "/")

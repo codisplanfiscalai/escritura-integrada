@@ -18,6 +18,7 @@ export interface Entry {
   delivered: number | null
   kind: string | null
   doc: string | null
+  origins?: string[]
   path: string | null
   size: number | null
   noticed: number | null
@@ -58,6 +59,7 @@ export interface State {
   last: { name: string; receipt: string } | null
   files: Entry[]
   folders: Folder[]
+  origins?: { origin: string; captured: number; delivered: number; pending: number; errors: number; last_capture: number | null }[]
   daily: { day: string; count: number }[]
 }
 export const snapshot = ref<State | null>(null)

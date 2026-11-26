@@ -281,8 +281,13 @@ fn service_action(action: &str) -> Result<Value, String> {
     result.map_err(|err| err.to_string())?;
     let installed = crate::native_service::installed().map_err(|err| err.to_string())?;
     let active = installed && crate::native_service::running().map_err(|err| err.to_string())?;
+    let account = if installed {
+        crate::native_service::account().map_err(|err| err.to_string())?
+    } else {
+        None
+    };
     Ok(
-        json!({"action":action,"implemented":true,"installed":installed,"running":active,
+        json!({"action":action,"implemented":true,"installed":installed,"running":active,"account":account,
         "status":if active {"Em execução"} else if installed {"Parado"} else {"Não instalado"}}),
     )
 }

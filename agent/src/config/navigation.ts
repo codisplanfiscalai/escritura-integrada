@@ -37,6 +37,9 @@ export const menuItems: MenuItemConfig[] = [
 
   { title: "Documentação da API", desktopOnly: true, route: "/documentacao/scalar", permission: "config:view", feature: "scalarDocs", section: "documentacao" },
   { title: "Sincronização", route: "/sincronizacao", permission: "sync:view", feature: "sync", section: "ferramentas" },
+  { title: "Documentos", route: "/documentos", permission: "sync:view", feature: "sync", section: "ferramentas", desktopOnly: true },
+  { title: "Configurações", route: "/configuracoes", permission: "config:manage", feature: "sync", section: "sistema", desktopOnly: true },
+  { title: "Serviço Windows", route: "/servico-windows", permission: "config:view", feature: "windowsService", section: "sistema", desktopOnly: true },
   { title: "Ficha técnica", route: "/ficha-tecnica", permission: "config:view", feature: "technicalSheet", section: "ferramentas" },
 
   { title: "Sobre", route: "/sobre", feature: "about", section: "documentacao" },

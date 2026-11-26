@@ -130,9 +130,9 @@ fn file_rows(
     period: &str,
     limit: u32,
 ) -> Result<Vec<Value>> {
-    let sql=format!("SELECT q.sha,q.name,q.receipt,q.error,q.tries,q.next,q.delivered,m.kind,m.doc,m.path,m.size,m.noticed,h.reason,p.state,p.detail,COALESCE((SELECT group_concat(period, ', ' ORDER BY period) FROM file_competence WHERE sha=q.sha),(SELECT n.period FROM local_numbers n WHERE n.sha=q.sha AND n.period<>'')) {where_sql} ORDER BY q.rowid DESC LIMIT ?4 OFFSET ?2");
+    let sql=format!("SELECT q.sha,q.name,q.receipt,q.error,q.tries,q.next,q.delivered,m.kind,m.doc,m.path,m.size,m.noticed,h.reason,p.state,p.detail,COALESCE((SELECT group_concat(period, ', ' ORDER BY period) FROM file_competence WHERE sha=q.sha),(SELECT n.period FROM local_numbers n WHERE n.sha=q.sha AND n.period<>'')),(SELECT json_group_array(source) FROM (SELECT source FROM captures WHERE sha=q.sha ORDER BY source LIMIT 20)) {where_sql} ORDER BY q.rowid DESC LIMIT ?4 OFFSET ?2");
     let mut stmt = db.prepare(&sql)?;
-    let records=stmt.query_map(params![term,offset,period,limit],|r|Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"receipt":r.get::<_,Option<String>>(2)?,"error":r.get::<_,Option<String>>(3)?,"tries":r.get::<_,i64>(4)?,"next":r.get::<_,i64>(5)?,"delivered":r.get::<_,Option<i64>>(6)?,"kind":r.get::<_,Option<String>>(7)?,"doc":r.get::<_,Option<String>>(8)?,"path":r.get::<_,Option<String>>(9)?,"size":r.get::<_,Option<i64>>(10)?,"noticed":r.get::<_,Option<i64>>(11)?,"hold":r.get::<_,Option<String>>(12)?,"processing":r.get::<_,Option<String>>(13)?,"detail":r.get::<_,Option<String>>(14)?,"competence":r.get::<_,Option<String>>(15)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let records=stmt.query_map(params![term,offset,period,limit],|r|Ok(json!({"id":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"receipt":r.get::<_,Option<String>>(2)?,"error":r.get::<_,Option<String>>(3)?,"tries":r.get::<_,i64>(4)?,"next":r.get::<_,i64>(5)?,"delivered":r.get::<_,Option<i64>>(6)?,"kind":r.get::<_,Option<String>>(7)?,"doc":r.get::<_,Option<String>>(8)?,"path":r.get::<_,Option<String>>(9)?,"size":r.get::<_,Option<i64>>(10)?,"noticed":r.get::<_,Option<i64>>(11)?,"hold":r.get::<_,Option<String>>(12)?,"processing":r.get::<_,Option<String>>(13)?,"detail":r.get::<_,Option<String>>(14)?,"competence":r.get::<_,Option<String>>(15)?,"origins":serde_json::from_str::<Vec<String>>(&r.get::<_,String>(16)?).unwrap_or_default()})))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(records)
 }
 pub fn status(db: &Connection) -> Result<Value> {
@@ -167,6 +167,33 @@ pub fn status(db: &Connection) -> Result<Value> {
             json!({"day":r.get::<_,String>(0)?,"count":r.get::<_,i64>(1)?})
         ))?
         .collect::<rusqlite::Result<Vec<_>>>()?);
+    let mut sources = db.prepare(
+        "WITH observed_sources AS (
+            SELECT DISTINCT sha, CASE
+                WHEN source LIKE 'api:%' THEN 'API local'
+                WHEN source LIKE 'webhook:%' THEN 'Webhook local'
+                ELSE 'Pastas monitoradas' END AS channel, received
+            FROM captures
+        ), files_by_channel AS (
+            SELECT sha, channel, max(received) AS received FROM observed_sources GROUP BY sha,channel
+        )
+        SELECT channel,count(*),count(receipt),
+               count(*) FILTER(WHERE receipt IS NULL AND error IS NULL),
+               count(*) FILTER(WHERE receipt IS NULL AND error IS NOT NULL),max(received)
+        FROM files_by_channel JOIN queue USING(sha) GROUP BY channel ORDER BY channel",
+    )?;
+    out["origins"] = json!(sources
+        .query_map([], |r| {
+            Ok(json!({
+                "origin": r.get::<_, String>(0)?,
+                "captured": r.get::<_, i64>(1)?,
+                "delivered": r.get::<_, i64>(2)?,
+                "pending": r.get::<_, i64>(3)?,
+                "errors": r.get::<_, i64>(4)?,
+                "last_capture": r.get::<_, Option<i64>>(5)?
+            }))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?);
     out["last"] = json!(last);
     out["panel"] = json!(panel);
     out["folders"] = json!(folders);
@@ -199,6 +226,29 @@ pub fn status(db: &Connection) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn origin_summary_counts_a_file_once_per_channel() -> Result<()> {
+        let db = queue::initialize(Connection::open_in_memory()?)?;
+        db.execute_batch(
+            "INSERT INTO queue(sha,name,receipt,error) VALUES
+             ('a','A.xml','protocol-a',NULL),('b','B.xml',NULL,'timeout');
+             INSERT INTO captures(sha,source,received) VALUES
+             ('a','api:1',10),('a','api:2',20),('a','webhook:3',15),('b','api:1',30);",
+        )?;
+        let summary = status(&db)?;
+        assert_eq!(
+            summary["origins"][0],
+            json!({"origin":"API local","captured":2,"delivered":1,
+                   "pending":0,"errors":1,"last_capture":30})
+        );
+        let files = files(&db, "delivered", "", 0, "")?;
+        assert_eq!(
+            files["files"][0]["origins"],
+            json!(["api:1", "api:2", "webhook:3"])
+        );
+        Ok(())
+    }
 
     #[test]
     fn fiscal_dashboard_matches_queue_filters_for_each_competence() -> Result<()> {

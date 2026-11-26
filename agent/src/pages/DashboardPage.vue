@@ -3,6 +3,7 @@ import {
   snapshot,
   refresh,
   workerLabel,
+  cnpj,
   networkLabel,
   date,
 } from "../modules/sincronizador/agent";
@@ -113,7 +114,7 @@ const modules = computed(() => [
 
 const quickActions = computed(() => {
   const icons: Record<string, string> = {
-    "/sincronizacao": "sync", "/empresas": "building", "/usuarios": "users",
+    "/sincronizacao": "sync", "/documentos": "file", "/configuracoes": "settings", "/servico-windows": "activity", "/empresas": "building", "/usuarios": "users",
     "/perfis": "shield", "/runtime": "activity", "/documentacao/scalar": "docs",
   };
   return visibleMenuItems()
@@ -398,6 +399,19 @@ onMounted(load);
         </div>
         <span v-else class="muted">Aguardando dados da fila.</span>
       </DashboardChartCard>
+    </section>
+    <section v-if="dashboardWidgets.fiscal && snapshot?.config && snapshot.origins?.length" class="card">
+      <h2>Capturas por origem</h2>
+      <p>{{ snapshot.company_name }} · {{ cnpj(snapshot.config.est) }}</p>
+      <p>Última varredura {{ date(snapshot.scanned) }} · Último sinal do monitor {{ date(snapshot.heartbeat) }}</p>
+      <table>
+        <thead><tr><th>Origem</th><th>Última captura</th><th>Capturados</th><th>Enviados</th><th>Pendências</th><th>Erros</th></tr></thead>
+        <tbody><tr v-for="item in snapshot.origins" :key="item.origin">
+          <td>{{ item.origin }}</td><td>{{ date(item.last_capture) }}</td><td>{{ item.captured }}</td>
+          <td>{{ item.delivered }}</td><td>{{ item.pending }}</td><td>{{ item.errors }}</td>
+        </tr></tbody>
+      </table>
+      <RouterLink :to="{path:'/documentos',query:{situacao:'error'}}">Consultar arquivos para reenvio</RouterLink>
     </section>
   </div>
 </template>
