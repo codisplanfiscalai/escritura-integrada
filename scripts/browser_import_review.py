@@ -77,8 +77,9 @@ def check_book_cancellation(page, url, scope, report):
     expect(page.locator('tbody tr')).to_have_count(1)
     expect(row.get_by_text('R$ 0,00', exact=True)).to_be_visible()
     export_link = page.get_by_role('link', name='Exportar Excel (1)', exact=True)
-    export = page.request.get(url + export_link.get_attribute('href'))
-    assert export.ok and export.body().startswith(b'PK'), export.text()
+    with page.expect_download() as exported:
+        export_link.click()
+    assert Path(exported.value.path()).read_bytes().startswith(b'PK'), 'A exportação não produziu XLSX.'
     doc = next(d for d in read('/documents?year=2026') if d['number']=='90299')
     assert doc['issue_date']=='2026-11-06' and doc['posting_date']=='2026-11-06'
     assert doc['status']=='booked' and doc['document_state']=='cancelled' and doc['total_cents']==0
