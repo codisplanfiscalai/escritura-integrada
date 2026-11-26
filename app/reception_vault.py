@@ -1,6 +1,6 @@
 """Company A1 vault. Ciphertext in DB; master key outside data/backups.
 
-No secret read-back. POSIX uses private files; Windows uses CurrentUser DPAPI.
+Administrative PKCS#12 export requires proof of its original password. POSIX uses private files; Windows uses CurrentUser DPAPI.
 Certificate validation and TLS remain those of reception_credentials.load_a1.
 """
 import base64
@@ -14,7 +14,7 @@ import uuid
 from . import backup_platform
 from .core import DomainError,audit,company_row,digest,now,pack
 from .permissions import require
-from .reception_credentials import LocalA1Credentials,_private_file,load_a1,query_cnpj
+from .reception_credentials import LocalA1Credentials,_private_file,inspect_a1,load_a1,query_cnpj
 
 SCOPE='reception-company-a1-v1'
 ENVS={'nfe_distribution':{'homologation','production'},'nfse_adn':{'restricted_production','production'}}
@@ -42,7 +42,8 @@ class CompanyA1Vault:
     def public(self,row):
         if not row:return {'version':0,'configured':False,'environments':{},'allow_adn_procuration':False}
         data=json.loads(row['result_json'])
-        return {k:data[k] for k in ('version','configured','environments','allow_adn_procuration','holder_cnpj','updated_at')}
+        return {k:data[k] for k in ('version','configured','environments','allow_adn_procuration','holder_cnpj','updated_at')} | {
+            'certificate':data.get('certificate'), 'replaced_at':data.get('replaced_at')}
     def status(self,cid,uid):
         with self.db.read() as conn:
             self.access(conn,cid,uid)
@@ -92,7 +93,7 @@ class CompanyA1Vault:
             return secret
         except DomainError:raise
         except (KeyError,TypeError,ValueError):unavailable()
-    def save(self,cid,uid,actor,raw,password,options):
+    def save(self,cid,uid,actor,raw,password,options,*,changing_file=True):
         if not isinstance(raw,bytes) or not 0<len(raw)<=5000000:raise DomainError('Selecione PFX/P12 de até 5 MB.',413,'reception_certificate_size')
         if not isinstance(password,str) or len(password)>4096 or '\0' in password:raise DomainError('Senha de proteção do A1 inválida.')
         if not isinstance(options,dict) or set(options)!={'version','environments','allow_adn_procuration'} or type(options['version']) is not int or type(options['allow_adn_procuration']) is not bool:raise DomainError('Parâmetros A1 inválidos.')
@@ -110,10 +111,15 @@ class CompanyA1Vault:
                 identity=load_a1(raw,password,company['tax_id'],provider,environment,options['allow_adn_procuration'])
                 if holder and identity.tax_id!=holder:unavailable()
                 holder=identity.tax_id
+        metadata=inspect_a1(raw,password)
         with self.db.transaction() as conn:
             current=self.access(conn,cid,uid,True)
             if current['tax_id']!=company['tax_id']:raise DomainError('CNPJ alterado. Reabra a configuração.',409,'stale_company')
-            if self.public(self.row(conn,cid))['version']!=options['version']:raise DomainError('O A1 mudou. Recarregue o cadastro.',409,'stale_version')
+            previous=self.public(self.row(conn,cid))
+            if previous['version']!=options['version']:raise DomainError('O A1 mudou. Recarregue o cadastro.',409,'stale_version')
+            old_fingerprint=(previous.get('certificate') or {}).get('fingerprint')
+            replaced=changing_file and previous['configured'] and old_fingerprint!=metadata['fingerprint']
+            replaced_at=now() if replaced else previous.get('replaced_at')
             meta=conn.execute("SELECT value FROM meta WHERE key='reception_vault_id'").fetchone()
             installation=meta['value'] if meta else uuid.uuid4().hex
             key=self.key(installation,create=not bool(meta))
@@ -121,11 +127,11 @@ class CompanyA1Vault:
             version=options['version']+1;nonce=secrets.token_bytes(12)
             cipher=self.cipher(key,nonce,installation,cid,current['tax_id'],version)
             ciphertext,tag=cipher.encrypt_and_digest(pack({'pfx':base64.b64encode(raw).decode(),'password':password,'tax_id':current['tax_id'],'environments':envs,'allow_adn_procuration':options['allow_adn_procuration']}).encode())
-            result=dict(version=version,configured=True,holder_cnpj=holder,updated_at=now(),environments=envs,allow_adn_procuration=options['allow_adn_procuration'],nonce=base64.b64encode(nonce).decode(),tag=base64.b64encode(tag).decode(),ciphertext=base64.b64encode(ciphertext).decode())
+            result=dict(version=version,configured=True,holder_cnpj=holder,certificate=metadata,replaced_at=replaced_at,updated_at=now(),environments=envs,allow_adn_procuration=options['allow_adn_procuration'],nonce=base64.b64encode(nonce).decode(),tag=base64.b64encode(tag).decode(),ciphertext=base64.b64encode(ciphertext).decode())
             conn.execute('''INSERT INTO operations(company_id,scope,key,request_hash,result_json,created_at) VALUES(?,?,?,?,?,?)
                 ON CONFLICT(company_id,scope,key) DO UPDATE SET request_hash=excluded.request_hash,result_json=excluded.result_json''',(cid,SCOPE,'a1',digest({'version':version,'nonce':result['nonce']}),pack(result),now()))
             public=self.public({'result_json':pack(result)})
-            audit(conn,cid,actor,'configure','reception-a1',cid,public)
+            audit(conn,cid,actor,'replace' if replaced else 'configure','reception-a1',cid,public)
             return public
     def update(self,cid,uid,actor,options):
         with self.db.read() as conn:
@@ -133,7 +139,7 @@ class CompanyA1Vault:
             meta=conn.execute("SELECT value FROM meta WHERE key='reception_vault_id'").fetchone()
         if not row:raise DomainError('Cadastre o A1 primeiro.',409,'reception_not_configured')
         secret=self.decrypt(company,row,meta)
-        return self.save(cid,uid,actor,base64.b64decode(secret['pfx'],validate=True),secret['password'],options)
+        return self.save(cid,uid,actor,base64.b64decode(secret['pfx'],validate=True),secret['password'],options,changing_file=False)
     def load(self,cid,target,provider,environment):
         target=query_cnpj(target,provider)
         with self.db.read() as conn:

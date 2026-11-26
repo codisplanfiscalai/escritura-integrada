@@ -97,12 +97,12 @@ func dateProperty(_ key: CFString) -> Double {
 let notBefore = dateProperty(kSecOIDX509V1ValidityNotBefore)
 let notAfter = dateProperty(kSecOIDX509V1ValidityNotAfter)
 let stamp = Date().timeIntervalSince1970
-guard notBefore <= stamp && stamp < notAfter else { fail("reception_certificate_expired") }
 let der = SecCertificateCopyData(certificate) as Data
 let fingerprint = SHA256.hash(data: der).map { String(format:"%02x",$0) }.joined()
 let metadata: [String: Any] = ["ok":true,"holder_tax_id":holder,"certificate_sha256":fingerprint,
                                "not_before":notBefore,"not_after":notAfter]
 if action == "inspect" { output(metadata) }
+guard notBefore <= stamp && stamp < notAfter else { fail("reception_certificate_expired") }
 guard input["certificate_sha256"] as? String == fingerprint, input["expected_holder"] as? String == holder else { fail("reception_native_pin") }
 guard let target = input["target"] as? String, validCNPJ(target),
       let provider = input["provider"] as? String,

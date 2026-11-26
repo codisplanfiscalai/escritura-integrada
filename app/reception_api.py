@@ -11,6 +11,8 @@ from .reception_service import ReceptionService
 
 
 def register(app,core,actor,check_period):
+    from .certificate_manager import register as register_certificates
+    register_certificates(app,core,actor)
     app.state.reception = ReceptionService(core)
     from .reception_automation import ReceptionAutomation
     app.state.reception_automation = ReceptionAutomation(core, app.state.reception)
@@ -50,6 +52,11 @@ def register(app,core,actor,check_period):
     def dfe_bookkeeping_settings(cid:int,request:Request,payload:dict=Body(...)):
         from .reception_posting import save
         return save(core.db,cid,request.state.session['user']['id'],actor(request),payload)
+
+    @app.put('/api/companies/{cid}/reception/nfse_adn/bookkeeping-settings')
+    def adn_bookkeeping_settings(cid:int,request:Request,payload:dict=Body(...)):
+        from .adn_posting import save
+        return save(core,cid,request.state.session['user']['id'],actor(request),payload)
 
     @app.post('/api/companies/{cid}/reception/{provider}/bookkeeping-preview')
     def bookkeeping_preview(cid:int,provider:str,request:Request,payload:dict=Body(...)):

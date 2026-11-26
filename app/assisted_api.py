@@ -113,6 +113,12 @@ def register(app, core, actor, check_period):
         with db.read(snapshot=True) as conn:
             return panel(conn, cid, env, period, page, query, status, source, channel)
 
+    @app.get(route + "/service-books")
+    def service_books(cid:int, request:Request, env:str, period:str):
+        from .service_bookkeeping import assessment_basis
+        check_period(request,period)
+        return assessment_basis(core,cid,period,env)
+
     @app.get(route + "/settings")
     def settings(cid: int, env: str):
         from .assisted_credentials import public

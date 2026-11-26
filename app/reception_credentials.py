@@ -174,3 +174,29 @@ def load_a1(raw,password,target,provider,environment,allow=False):
         raise
     except (OSError, TypeError, ValueError, ssl.SSLError):
         raise DomainError('Não foi possível carregar o A1. Confira arquivo, senha e compatibilidade local.', 503, 'reception_credentials') from None
+
+
+def inspect_a1(raw, password):
+    """Public certificate metadata. Validity is evaluated by the caller."""
+    if sys.platform == 'darwin' and platform.machine() == 'x86_64':
+        import base64
+        from .reception_native import NativeA1Bridge, PROTOCOL
+        result = NativeA1Bridge()._invoke({'protocol': PROTOCOL, 'action': 'inspect',
+            'pfx_base64': base64.b64encode(raw).decode(), 'password': password})
+        return {'fingerprint': result['certificate_sha256'],
+                'valid_from': datetime.fromtimestamp(result['not_before'], timezone.utc).isoformat(),
+                'valid_until': datetime.fromtimestamp(result['not_after'], timezone.utc).isoformat()}
+    try:
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.serialization.pkcs12 import load_key_and_certificates
+    except ImportError:
+        raise DomainError('Runtime A1 incompleto. Confira a instalação.', 503, 'reception_dependency_missing') from None
+    try:
+        key, cert, _ = load_key_and_certificates(raw, password.encode())
+        if key is None or cert is None:
+            raise ValueError()
+        return {'fingerprint': cert.fingerprint(hashes.SHA256()).hex(),
+                'valid_from': cert.not_valid_before_utc.isoformat(),
+                'valid_until': cert.not_valid_after_utc.isoformat()}
+    except (TypeError, ValueError):
+        raise DomainError('Metadados do A1 indisponíveis.', 503, 'reception_credentials') from None

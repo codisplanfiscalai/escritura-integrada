@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref, watch, onMounted, onActivated, onDeactivated, onUnmounted } from 'vue';
+import AssistedServiceBooks from '../components/AssistedServiceBooks.vue';
 import IntakeParameters from '../components/IntakeParameters.vue';
 import IntegrationInbox from '../components/IntegrationInbox.vue';
 import BaseModal from '../components/BaseModal.vue';
@@ -46,6 +47,7 @@ const statuses = [
   'Sem destaque comparável',
   'Conflito de versões',
   'Cancelamento recebido',
+  'Evento de NFS-e em revisão',
   'Conferir natureza',
 ];
 const initial = { rows: [], totals: {}, count: 0, jobs: [], last: null };
@@ -65,7 +67,7 @@ const { data, loading, error, reload } = useResource(async () => {
 const book = useResource(async () => {
   if (tab.value !== 'books' || !state.companyId) return [];
   return (await api(scope('/assessments?period=' + period.value))).filter((row) =>
-    ['ibs', 'cbs'].includes(row.tax),
+    ['ibs', 'cbs', 'iss'].includes(row.tax),
   );
 }, []);
 const units = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'medium' });
@@ -112,8 +114,15 @@ watch(tab, () => {
   close();
   if (tab.value === 'books') book.reload();
 });
+watch(() => [state.tab,state.assistedServices], () => {
+  if (state.tab==='assisted' && state.assistedServices===state.companyId) {
+    state.assistedServices=null;
+    tab.value='service-books';
+    env.value='beta-producao';
+  }
+},{immediate:true});
 function tick() {
-  if (!document.hidden && !loading.value && !busy.value && !dialog.value && tab.value !== 'books') reload();
+  if (!document.hidden && !loading.value && !busy.value && !dialog.value && !['books','service-books'].includes(tab.value)) reload();
 }
 function startTimer() {
   clearInterval(timer);
@@ -261,6 +270,7 @@ const titles = {
         v-for="t in [
           ['documents', 'Documentos e Fisco'],
           ['books', 'Escriturado'],
+          ['service-books', 'Serviços e ISS'],
           ...(can('fiscal.imports','read') ? [['inbox','Recepção de integrações']] : []),
           ['sync', 'Sincronização'],
           ...(can('fiscal.parameters','read') ? [['models','Modelos e leiautes']] : []),
@@ -293,6 +303,7 @@ const titles = {
           <select v-model="channel">
             <option value="all">Todas as origens</option>
             <option value="dfe">Recebidos pelo DF-e</option>
+            <option value="adn">NFS-e Nacional · ADN</option>
             <option value="client">Integração do cliente</option>
           </select>
         </label>
@@ -375,8 +386,8 @@ const titles = {
               <tr v-for="r in data.rows" :key="r.doc">
                 <td>
                   <button class="text-button" @click="inspect(r)">{{ r.number || r.doc.slice(-14) }}</button>
-                  <small v-if="r.from_dfe || r.from_client" class="report-note dfe-origin"
-                    >{{ [r.from_dfe && 'DF-e', r.from_client && 'Integração do cliente'].filter(Boolean).join(' · ') }}</small>
+                  <small v-if="r.from_dfe || r.from_adn || r.from_client" class="report-note dfe-origin"
+                    >{{ [r.from_dfe && 'DF-e', r.from_adn && 'ADN', r.from_client && 'Integração do cliente'].filter(Boolean).join(' · ') }}</small>
                 </td>
                 <td>{{ r.direction || '—' }}</td>
                 <td>{{ value(r.xml_cbs) }}</td>
@@ -405,6 +416,7 @@ const titles = {
     </template>
     <IntakeParameters v-if="tab === 'models'"/>
     <IntegrationInbox v-if="tab === 'inbox'" :env="env" :period="period"/>
+    <AssistedServiceBooks v-if="tab === 'service-books'" :period="period" :env="env" />
     <section v-if="tab === 'books'" class="panel">
       <div class="panel-heading">
         <h2>Memórias escrituradas da competência</h2>
@@ -438,7 +450,7 @@ const titles = {
         </table>
       </div>
       <p v-if="!book.data.value.length">
-        {{ book.loading.value ? 'Consultando…' : 'Nenhuma memória de CBS ou IBS nesta competência.' }}
+        {{ book.loading.value ? 'Consultando…' : 'Nenhuma memória de CBS, IBS ou ISS nesta competência.' }}
       </p>
     </section>
     <section v-if="tab === 'sync'" class="panel">

@@ -100,13 +100,13 @@ def capture_source(db,conn,cid,raw,name,competence,actor,channel,reference,*,fil
     data=describe(conn,cid,raw,name,competence,**context)
     if file_id is None:
         file_id=store_file(db,conn,cid,int(competence[:4]),'originals',name.split('!/')[-1],raw,actor)
-    if data['kind']=='note' and not data['problem'] and data['environment'] in ('1','2'):
+    if channel != 'client' and data['kind']=='note' and not data['problem'] and data['environment'] in ('1','2'):
         from .assisted_store import BETA,PILOT,xml_file
         from .sql_support import has_table
         if has_table(conn,'rtc_files'):
             try:
                 xml_file(conn,cid,BETA if data['environment']=='1' else PILOT,raw,actor,
-                         'recepção' if channel=='adn' else 'arquivo',establishment=data['target'])
+                         'ADN' if channel=='adn' else 'arquivo',establishment=data['target'])
             except (ValueError,DomainError):
                 data['assisted_pending']='Revise identificação, ambiente e totais de IBS/CBS no XML antes de vincular à Apuração Assistida.'
     record(conn,cid,SOURCE,key,dict(data,channel=channel,reference=reference,sha256=sha,file_id=file_id))
