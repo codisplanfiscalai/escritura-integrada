@@ -31,11 +31,13 @@ const PostgresManagerView = defineAsyncComponent(() => import('./views/PostgresM
 const MinioAdministrationView = defineAsyncComponent(() => import('./views/MinioAdministrationView.vue'));
 const SqliteManagerView = defineAsyncComponent(() => import('./views/SqliteManagerView.vue'));
 const LocalStorageManagerView = defineAsyncComponent(() => import('./views/LocalStorageManagerView.vue'));
+const NFStockView = defineAsyncComponent(() => import('./views/NFStockView.vue'));
 const CertificatesView = defineAsyncComponent(() => import('./views/CertificatesView.vue'));
 const menus=[
 {id:'dashboard',label:'Visão geral',icon:'dashboard',component:DashboardView,module:null},
 {id:'documents',label:'Escrituração e documentos',icon:'documents',component:DocumentsView,module:'fiscal',routine:'fiscal.documents'},
 {id:'sales-accounting',label:'Integração Contábil',icon:'journal',component:FiscalSalesAccountingView,module:'fiscal',routine:'fiscal.documents'},
+{id:'nfstock',label:'NF-Stock',icon:'download',component:NFStockView,module:'integrations',routine:'system.integrations'},
 {id:'dfe',label:'DF-e',icon:'download',component:DfeView,module:'fiscal',routine:'fiscal.imports'},
 {id:'nfse-national',label:'NFS-e Nacional',icon:'download',component:NfseNationalView,module:'fiscal',routine:'fiscal.imports'},
 {id:'sped-generator',label:'SPED',icon:'book',component:SpedWorkspaceView,module:'fiscal',routine:'fiscal.documents',props:{area:'fiscal'}},
@@ -93,7 +95,7 @@ const menus=[
 const permittedMenus=computed(()=>menus
   .filter(m=>(!m.admin||state.session?.user?.role==='admin')&&(!m.routine||can(m.routine))&&(!m.tool||state.session?.tools?.includes(m.tool)))
   .map(m=>m.tool==='postgres'&&state.session?.vendor_tools?.postgres?{...m,label:'pgAdmin 4'}:m));
-const navGroups=computed(()=>Object.entries({registrations:'Cadastros',...moduleNames,tools:'Ferramentas'}).map(([id,name])=>({id,name,items:permittedMenus.value.filter(m=>m.module===id)})).filter(g=>g.items.length));
+const navGroups=computed(()=>Object.entries({registrations:'Cadastros',...moduleNames,integrations:'Integrações',tools:'Ferramentas'}).map(([id,name])=>({id,name,items:permittedMenus.value.filter(m=>m.module===id)})).filter(g=>g.items.length));
 
 const workspaceKey=ref(0);let navigationId=0;
 const certificateAlerts = ref(0);
@@ -167,7 +169,7 @@ async function navigate(id){if(state.confirm||state.contextBusy)return;if(state.
    window.location.assign(consolePath);
    return;
  }
- const request=++navigationId;try{if(target.module&&!['system','registrations','tools'].includes(target.module)&&target.module!==state.module&&state.companyId){const activated=await activate(state.companyId,undefined,target.module);if(activated===false)return;}if(request!==navigationId)return;state.tab=id;searchOpen.value=false;}catch(e){notify(e.message,'error');}}
+ const request=++navigationId;try{if(target.module&&!['system','registrations','tools','integrations'].includes(target.module)&&target.module!==state.module&&state.companyId){const activated=await activate(state.companyId,undefined,target.module);if(activated===false)return;}if(request!==navigationId)return;state.tab=id;searchOpen.value=false;}catch(e){notify(e.message,'error');}}
 state.navigate=navigate;
 async function closeTab(id){if(state.editor||state.confirm||state.contextBusy)return;const remaining=removeWorkspaceTab(openTabs.value,id);if(remaining===openTabs.value)return;const ix=openTabs.value.indexOf(id);if(state.tab===id){await navigate(remaining[Math.max(0,ix-1)]);if(state.tab===id)return;}openTabs.value=removeWorkspaceTab(openTabs.value,id);}
 async function closeOtherTabs(){

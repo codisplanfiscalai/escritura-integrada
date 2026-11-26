@@ -40,6 +40,7 @@ def create_app(data_dir=None, demo=False):
         from .import_package_cleanup import scheduler
         cleanup_task = asyncio.create_task(scheduler(database))
         integration_task = asyncio.create_task(application.state.integrations.run())
+        nfstock_task = None if demo else asyncio.create_task(application.state.nfstock.run())
         reception_task = None if demo else asyncio.create_task(application.state.reception_automation.run())
         from .assisted_sync import run as run_assisted
         from .intake import run as run_intake
@@ -54,6 +55,7 @@ def create_app(data_dir=None, demo=False):
             if assisted_task: assisted_task.cancel()
             cleanup_task.cancel()
             integration_task.cancel()
+            if nfstock_task: nfstock_task.cancel()
             import contextlib
             with contextlib.suppress(asyncio.CancelledError): await inbox_task
             if assisted_task:
@@ -62,6 +64,8 @@ def create_app(data_dir=None, demo=False):
                 with contextlib.suppress(asyncio.CancelledError): await reception_task
             with contextlib.suppress(asyncio.CancelledError): await cleanup_task
             with contextlib.suppress(asyncio.CancelledError): await integration_task
+            if nfstock_task:
+                with contextlib.suppress(asyncio.CancelledError): await nfstock_task
             await asyncio.to_thread(worker.close)
             await asyncio.to_thread(application.state.backups.close)
     application = FastAPI(lifespan=lifespan, title="Escritura Integrada", version=__version__, docs_url=None, redoc_url=None)
@@ -118,6 +122,8 @@ def create_app(data_dir=None, demo=False):
     vendor_consoles.register(application, core, database, demo)
     from .integrations import register as register_integrations
     register_integrations(application, database)
+    from .nfstock import register as register_nfstock
+    register_nfstock(application, database)
     frontend = Path(__file__).resolve().parents[1] / "frontend" / "dist"
 
     @application.exception_handler(DomainError)

@@ -56,9 +56,15 @@ def authorized_unit(conn, cid, credential):
 def receive(conn, cid, cred, establishment, env, origin, name, raw):
     if authorized_unit(conn, cid, cred) != establishment:
         raise DomainError("Estabelecimento fora da autorização.", 403)
+    if origin not in ("ERP", "Agente"):
+        raise DomainError("Origem inválida.", 422)
+    return queue_original(conn, cid, cred, establishment, env, origin, name, raw)
+
+
+def queue_original(conn, cid, cred, establishment, env, origin, name, raw):
+    """Queue bytes from callers that already verified the establishment and source."""
     if (
-        origin not in ("ERP", "Agente")
-        or not 1 <= len(name) <= 240
+        not 1 <= len(name) <= 240
         or any(ord(c) < 32 or c in "/\\" for c in name)
     ):
         raise DomainError("Origem ou nome de arquivo inválido.", 422)
@@ -312,7 +318,7 @@ def process(db):
                 "INSERT INTO intake_files VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 (batch["protocol"], pos, name, digest(content), content, *info),
             )
-            if info[0] == "nfeProc" and info[2] == "disponivel":
+            if info[0] == "nfeProc" and info[2] == "disponivel" and batch["origin"] != "NF-Stock":
                 from .reception_posting import enqueue_client
                 enqueue_client(conn, batch, pos, content)
             if info[0] == 'NFSe' and info[2] == 'disponivel':
