@@ -24,7 +24,7 @@ async function prepare(all=false,rows=props.selected){if(!allowed.value||busy.va
   if(state.editor?.owner===owner)state.editor=null;
   if(props.provider==='nfse_adn'&&result.services?.length){
    state.receptionServices={companyId:cid,uid:state.session.user.id,period:state.period,day:day.value,rows:result.services,pending:result.pending||[]};
-   await navigate('service-books');return;
+   await navigate('documents');return;
   }
   prepared.value={...result,imports:result.imports||[{import_id:result.import_id,documents:result.documents}],pending:result.pending||[],context:c};
   if(prepared.value.imports.length===1&&!prepared.value.pending.length)await openBatch(result.import_id);

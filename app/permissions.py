@@ -186,6 +186,7 @@ def route_policy(path, method, query, payload, session):
     if root == 'reception':
         return 'fiscal.imports', 'export' if tail.endswith('/report') else 'import' if write else 'read', False
     if root == 'service-books':
+        if '/manual' in tail: return 'fiscal.documents',action,False
         if '/reports/' in tail: return 'fiscal.reports','export' if query.get('format','json')!='json' else 'read',False
         if '/journals/' in tail: return 'accounting.journals','read',False
         if '/sources/' in tail: return 'fiscal.documents','export',False

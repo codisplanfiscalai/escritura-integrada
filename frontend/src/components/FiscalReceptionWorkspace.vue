@@ -3,10 +3,10 @@ import { computed, ref, watch, onActivated, onDeactivated, onMounted, onUnmounte
 import BaseModal from './BaseModal.vue';
 import Icon from './Icon.vue';
 import ReceptionBookkeeping from './ReceptionBookkeeping.vue';
-import ReportPdfPreview from './ReportPdfPreview.vue';
+import DocumentPreview from './DocumentPreview.vue';
 import CompanyCertificate from './CompanyCertificate.vue';
 import { state, api, can, company, navigate, scope } from '../lib/workspace';
-import { dateTime } from '../lib/format';
+import { date, dateTime } from '../lib/format';
 import { directions, receiptStates, receiptDiagnostic, services } from '../lib/reception.js';
 
 const props = defineProps({ controller: { type: Object, required: true } });
@@ -58,7 +58,10 @@ function selectPage(checked) {
   for (const d of page.value.filter(bookable)) select(d, checked);
 }
 function openDANFE(d) {
-  modal.value = { kind:'danfe', row:d, url:c.download(d).replace(/\/download$/, '/auxiliary') };
+  const competence = d.booking_period || d.declared_competence?.slice(0,7);
+  const reference = competence ? 'competência '+competence : d.issue_date ? 'emissão '+date(d.issue_date) : 'recibo '+d.reference_period;
+  modal.value = { kind:'danfe', row:d, url:c.download(d).replace(/\/download$/, '/auxiliary'),
+    subtitle:[company.value?.code,company.value?.name,reference].filter(Boolean).join(' · ') };
 }
 function openVersions(d) {
   modal.value = { kind:'versions', row:d };
@@ -70,8 +73,8 @@ function openReceipt(key) {
   c.receipt(key);
 }
 async function openRegistered(d) {
-  state.serviceDocument = {companyId:state.companyId,id:d.document_id,period:d.booking_period,direction:d.booking_direction};
-  await navigate(service ? 'service-books' : 'documents');
+  state.serviceDocument = {companyId:state.companyId,id:d.document_id,period:d.booking_period,direction:d.booking_direction,service};
+  await navigate('documents');
 }
 async function openAssisted() {
   if (service) state.assistedServices = state.companyId;
@@ -272,7 +275,7 @@ onMounted(start); onActivated(start); onDeactivated(stop); onUnmounted(stop);
           <p v-if="message" role="status">{{ message }}</p>
           <div class="dfe-actions">
             <span v-if="m.data?.bookkeeping?.client_enabled" class="dfe-badge success">Integração do cliente ativa</span>
-            <button v-if="service && can('fiscal.documents','read')" class="button" @click="navigate('service-books')">Livros de serviços</button>
+            <button v-if="service && can('fiscal.documents','read')" class="button" @click="state.fiscalOperation='provided';navigate('documents')">Livros de serviços</button>
             <button v-else-if="!service && can('fiscal.masters','read')" class="button" @click="navigate('cfop')">CFOP e associações</button>
             <button v-if="can('fiscal.assessments','read')" class="button" @click="openAssisted">Abrir apuração assistida</button>
             <button v-if="selection.length" class="button" @click="selection=[]">Limpar seleção</button>
@@ -348,9 +351,9 @@ onMounted(start); onActivated(start); onDeactivated(stop); onUnmounted(stop);
       <template #footer><button class="button" @click="rulesOpen=false">Cancelar</button>
         <button form="dfe-rules" type="submit" class="button primary" :disabled="saving">Salvar regras</button></template>
     </BaseModal>
-    <BaseModal v-if="modal?.kind==='danfe'" :title="documentType+' · '+label(modal.row)" wide @close="modal=null">
-      <ReportPdfPreview :url="modal.url" :title="documentType+' · '+label(modal.row)" @close="modal=null"/>
-    </BaseModal>
+    <DocumentPreview v-if="modal?.kind==='danfe'" :url="modal.url" :title="documentType+' · '+label(modal.row)"
+      :model="service ? 'NFSE' : '55'" :subtitle="modal.subtitle"
+      @close="modal=null"/>
     <BaseModal v-if="modal?.kind==='review'" :title="'Conferir · '+label(modal.row)" wide @close="modal=null">
       <p v-if="modal.row.automatic_posting?.reason" class="message warning">{{ modal.row.automatic_posting.reason }}</p>
       <p v-if="modal.row.versions_pending_review" class="message warning">Compare os originais na guia Versões antes de confirmar a escrituração.</p>

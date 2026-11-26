@@ -4,15 +4,23 @@ import json
 from decimal import Decimal, ROUND_HALF_UP
 from .core import (DomainError, audit, digest, ensure_open, integer, money, now, pack, period, select_one, text, company_row)
 
+def eligible_model(tax, model):
+    if tax in ('icms','ipi'):
+        return model != 'NFSE'
+    if tax == 'iss':
+        return model == 'NFSE'
+    return True
+
+
 class TaxAssessmentMixin:
     def _assessment_inventory(self, conn, cid, competence, tax=None):
-        return digest([dict(row) for row in conn.execute("SELECT id,version,status FROM documents WHERE company_id=? AND period=? AND (?=0 OR model<>'NFSE') ORDER BY id", (cid, competence, tax in {'icms','ipi'}))])
+        return digest([{k:row[k] for k in ('id','version','status')} for row in conn.execute("SELECT id,version,status,model FROM documents WHERE company_id=? AND period=? ORDER BY id", (cid, competence))
+                       if eligible_model(tax,row['model'])])
 
     def _assessment_coverage(self, conn, cid, payload):
         competence = period(payload.get('period'))
         docs = [self._document_values(r) for r in conn.execute('SELECT * FROM documents WHERE company_id=? AND period=? ORDER BY id', (cid, competence))]
-        if payload.get('tax', '').lower() in {'icms','ipi'}:
-            docs = [d for d in docs if d['model'] != 'NFSE']
+        docs = [d for d in docs if eligible_model(payload.get('tax','').lower(),d['model'])]
         booked = [d for d in docs if d['status'] == 'booked' and not d.get('book_cancellation')]
         included = {}
         for entry in payload.get('entries', []):
@@ -53,6 +61,8 @@ class TaxAssessmentMixin:
             doc=self._document(conn,cid,did);rule=select_one(conn,'rules',cid,rid)
             if tax in {'icms','ipi'} and doc['model']=='NFSE':
                 raise DomainError('NFS-e pertence à escrituração de serviços.',409,'service_book_only')
+            if tax=='iss' and doc['model']!='NFSE':
+                raise DomainError('A apuração de ISS usa a escrituração de serviços.',409,'service_book_only')
             effect=entry.get('effect')
             if effect not in {'debit','credit'}:raise DomainError('Classifique como débito ou crédito após análise fiscal.')
             indices=entry.get('item_indices',[])

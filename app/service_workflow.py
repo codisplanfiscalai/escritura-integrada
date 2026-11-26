@@ -17,6 +17,8 @@ def assert_bookable(conn,cid,doc):
     target=party.get('tax_id')
     if target not in establishments(conn,cid):
         raise DomainError('Vínculo com o estabelecimento pendente.',409,'service_role')
+    if not doc['key']:
+        return
     versions=set()
     for source in classified_sources(conn,cid,doc.get('environment'),doc['key']).values():
         if source['environment']!=doc.get('environment'): continue
@@ -36,10 +38,16 @@ def assert_bookable(conn,cid,doc):
 def filtered(rows,competence,params):
     def match(r):
         if r['period']!=competence: return False
+        if params.get('registration')=='registered' and not r['document_id']: return False
+        if params.get('registration')=='reception' and r['document_id']: return False
         for key in ('target','direction','situation','booking','accounting'):
             if params.get(key) and params[key]!=r.get(key): return False
         if params.get('municipality') and params['municipality']!=r.get('service',{}).get('municipality'): return False
-        if params.get('partner') and params['partner'].casefold() not in (r.get('partner','')+' '+r.get('issuer',{}).get('tax_id','')+' '+r.get('recipient',{}).get('tax_id','')).casefold(): return False
+        if params.get('partner'):
+            searchable = ' '.join(str(value or '') for value in (r.get('partner'),r.get('number'),r.get('access_key'),
+                r.get('issuer',{}).get('tax_id'),r.get('recipient',{}).get('tax_id')))
+            if params['partner'].casefold().strip() not in searchable.casefold():
+                return False
         if params.get('retention'):
             v=r.get('service',{}).get('declared',{}).get(params['retention'])
             if v is None or not money(v): return False
@@ -59,7 +67,6 @@ def apply_books(core,cid,uid,actor,body):
     competence=period(body.get('period'))
     if day[:7]!=competence: raise DomainError('Data fora da competência selecionada.')
     with core.db.read(snapshot=True) as conn:
-        require(conn,uid,cid,'fiscal.imports','import')
         require(conn,uid,cid,'fiscal.documents','book')
         ensure_sales_open(conn,cid,competence,'fiscal')
         all_rows=collect(core,conn,cid)
@@ -91,14 +98,17 @@ def apply_books(core,cid,uid,actor,body):
                     require(conn,uid,cid,'fiscal.documents','book')
                     doc=core._document(conn,cid,row['document_id'])
                     if doc['period']!=competence: raise DomainError('Escriture o registro na competência correspondente.')
-                    if doc['status']=='pending':
+                    if doc['status']=='pending' and not row.get('manual'):
                         require(conn,uid,cid,'fiscal.documents','edit')
                         conn.execute("UPDATE documents SET status='reviewed',reviewed_by=?,review_reason=? WHERE company_id=? AND id=?",
                                      (actor,'Revisão expressa no livro de serviços',cid,doc['id']))
-                    booked=core._book_document(conn,cid,doc['id'],{'version':row['version'],'reason':'Confirmação do livro de serviços'},actor)
-                    item.update(result='booked',document_id=booked['id'])
+                    booked=core._book_document(conn,cid,doc['id'],{'version':row['version'],
+                            'reason':body.get('reason') or 'Confirmação do livro de serviços'},actor)
+                    item.update(result='booked',document_id=booked['document']['id'])
             else:
-                with core.db.read() as conn: raw=read_original(conn,cid,refs[row['source']])
+                with core.db.read() as conn:
+                    require(conn,uid,cid,'fiscal.imports','import')
+                    raw=read_original(conn,cid,refs[row['source']])
                 batch=core.preview_import(cid,{'period':competence,'filename':'servico-'+digest(raw)+'.xml',
                     'options':{'posting_date':day,'service_establishment':row['target']},
                     'content_base64':base64.b64encode(raw).decode()},actor,service_origin=None)

@@ -23,8 +23,8 @@ watch(()=>[state.companyId,props.period,props.env],async([companyId,period,env],
   finally{if(!request.signal.aborted)loading.value=false;}
 },{immediate:true});
 function registered(row){
-  state.serviceDocument={companyId:state.companyId,id:row.document_id,period:props.period,direction:row.direction};
-  navigate('service-books');
+  state.serviceDocument={companyId:state.companyId,id:row.document_id,period:props.period,direction:row.direction,service:true};
+  navigate('documents');
 }
 </script>
 
