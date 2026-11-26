@@ -10,7 +10,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request as RemoteRequest, build_opener
 
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from Cryptodome.Cipher import AES
 from fastapi import Body, Request
 
 from .core import DomainError, audit, digest, now, pack
@@ -127,15 +127,21 @@ class NFStock:
     def token(self,cid,config,raw=None):
         identity = config['connection']
         aad = f'nfstock:{cid}:{identity}:{config["crm"]}'.encode()
-        aes = AESGCM(self.vault.key(identity,create=raw is not None))
-        if raw is not None:
-            nonce = secrets.token_bytes(12)
-            return b64encode(nonce+aes.encrypt(nonce,raw.encode(),aad)).decode()
-        from cryptography.exceptions import InvalidTag
+        key = self.vault.key(identity,create=raw is not None)
         try:
+            if raw is not None:
+                nonce = secrets.token_bytes(12)
+                cipher = AES.new(key,AES.MODE_GCM,nonce=nonce,mac_len=16)
+                cipher.update(aad)
+                ciphertext,tag = cipher.encrypt_and_digest(raw.encode())
+                return b64encode(nonce+ciphertext+tag).decode()
             protected = b64decode(config['protected'],validate=True)
-            return aes.decrypt(protected[:12],protected[12:],aad).decode()
-        except (ValueError, InvalidTag, KeyError):
+            if len(protected) < 28:
+                raise ValueError()
+            cipher = AES.new(key,AES.MODE_GCM,nonce=protected[:12],mac_len=16)
+            cipher.update(aad)
+            return cipher.decrypt_and_verify(protected[12:-16],protected[-16:]).decode()
+        except (ValueError, KeyError):
             raise DomainError('Token NF-Stock indisponível no cofre desta instalação.',503,'nfstock_token') from None
 
     def access(self,conn,cid,uid,target=None,write=False):
