@@ -1,0 +1,33 @@
+name: DANFSe em imagem limpa
+on:
+  pull_request:
+    branches: [develop, main]
+    paths:
+      - '.github/workflows/danfse-image.yml'
+      - 'app/auxiliary.py'
+      - 'app/danfse*.py'
+      - 'app/data/danfse-*'
+      - 'app/data/danfse-fonts/**'
+      - 'docker/**'
+      - 'Dockerfile'
+      - 'scripts/smoke_danfse_image.py'
+      - 'tests/fixtures/danfse_synthetic.xml'
+permissions:
+  contents: read
+jobs:
+  image:
+    name: PDF com fontes incorporadas em contêiner sem rede
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Construir a imagem da aplicação e gerar DANFSe sem volume
+        run: python scripts/smoke_danfse_image.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: danfse-imagem-limpa
+          path: artifacts/danfse-image/DANFSe-sintetico.pdf
+          if-no-files-found: error
+          retention-days: 14

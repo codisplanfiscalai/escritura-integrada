@@ -87,7 +87,7 @@ def register_evolution_routes(app,core,db,actor,check_period):
         # O PDF importado permanece preferencial; gerar é sempre uma ação explícita.
         if not document.get('original_file_id'):raise DomainError('XML original indisponível; não é possível gerar representação fiscal.',422)
         with db.read() as conn:r=read_file(conn,cid,document['original_file_id'])
-        content,renderer=render_danfe(r['content'], data_dir=core.db.data_dir)
+        content,renderer=render_danfe(r['content'])
         with db.transaction() as conn:
             old=conn.execute('SELECT * FROM auditor_auxiliary WHERE company_id=? AND job_id=? AND document_ref=?',(cid,jid,document['document_ref'])).fetchone()
             if old:return dict(old)

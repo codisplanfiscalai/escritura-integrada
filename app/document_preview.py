@@ -43,7 +43,7 @@ def document_auxiliary(core, cid, item_id):
                         if root.tag!='{'+NS+'}NFSe': continue
                         info=node(root,'infNFSe',True)
                         if info.get('Id')!='NFS'+document['key']: continue
-                        pdf,renderer=render_danfe(raw, document_preview=True, data_dir=core.db.data_dir)
+                        pdf,renderer=render_danfe(raw,document_preview=True)
                         return pdf,renderer,source_hash
                     ns = 'http://www.portalfiscal.inf.br/' + ('cte' if document['model'] == '57' else 'nfe')
                     tag = 'infCte' if document['model'] == '57' else 'infNFe'

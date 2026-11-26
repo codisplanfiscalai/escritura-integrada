@@ -4,19 +4,15 @@ from .core import DomainError
 RENDERER='BrazilFiscalReport 1.3.1'
 
 
-def render_danfe(raw, *, document_preview=False, data_dir=None):
+def render_danfe(raw, *, document_preview=False):
     from lxml import etree
     from .importers import _xml_tree
     try: checked = _xml_tree(raw)
     except ValueError: raise DomainError('XML inválido para visualização.',422,'renderer_input') from None
     if checked.tag == '{http://www.sped.fazenda.gov.br/nfse}NFSe':
-        from .danfse_fonts import registered_fonts
-        fonts = registered_fonts(data_dir)
+        from .danfse import render
         try:
-            if fonts:
-                from .danfse import render
-                return render(checked, fonts), 'Escritura/DANFSe-v2'
-            return render_service_xml(checked), 'Escritura/DANFSe-conferencia-v1'
+            return render(checked), 'Escritura/DANFSe-conferencia-v2'
         except ValueError:
             raise DomainError('NFS-e sem estrutura única para visualização; confira o XML.', 422, 'renderer_input') from None
     if b'<!DOCTYPE' in raw.upper() or b'<!ENTITY' in raw.upper():raise DomainError('DTD não permitido.')
@@ -46,34 +42,6 @@ def render_danfe(raw, *, document_preview=False, data_dir=None):
         import logging
         logging.getLogger(__name__).warning('Falha no renderizador DANFE: %s',type(exc).__name__)
         raise DomainError('O renderizador não produziu o documento auxiliar para este XML. Original preservado; confira sua integridade e os campos obrigatórios.',422,'renderer_input') from None
-
-
-def render_service_xml(root):
-    """Offline service representation, never an assertion of fiscal validation."""
-    from io import BytesIO
-    from xml.sax.saxutils import escape
-    from reportlab.platypus import SimpleDocTemplate, Paragraph, LongTable, TableStyle, Spacer
-    from reportlab.lib.styles import getSampleStyleSheet
-    from reportlab.lib.pagesizes import A4
-    from reportlab.lib import colors
-    from .nfse_import import node, value
-    info=node(root,'infNFSe',True);dps=node(info,'DPS/infDPS',True)
-    styles=getSampleStyleSheet();output=BytesIO()
-    def p(text): return Paragraph(escape(str(text or 'Não informado')),styles['BodyText'])
-    rows=[['NFS-e',value(info,'nNFSe')],['Chave',info.get('Id','')[3:]],
-          ['Emissão',value(dps,'dhEmi')],['Competência declarada',value(dps,'dCompet')],
-          ['Prestador',value(info,'emit/xNome') or value(dps,'prest/xNome')],
-          ['CPF/CNPJ prestador',value(dps,'prest/CNPJ') or value(dps,'prest/CPF')],
-          ['Tomador',value(dps,'toma/xNome')],['CPF/CNPJ tomador',value(dps,'toma/CNPJ') or value(dps,'toma/CPF')],
-          ['Serviço',value(dps,'serv/cServ/xDescServ')],['Valor dos serviços',value(dps,'valores/vServPrest/vServ')],
-          ['Base de cálculo ISSQN',value(info,'valores/vBC')],['ISSQN',value(info,'valores/vISSQN')],
-          ['Tipo de retenção ISSQN',value(dps,'valores/trib/tribMun/tpRetISSQN')],['Valor líquido',value(info,'valores/vLiq')]]
-    table=LongTable([[p(a),p(b)] for a,b in rows],colWidths=[155,368],splitInRow=1)
-    table.setStyle(TableStyle([('GRID',(0,0),(-1,-1),.3,colors.grey),('VALIGN',(0,0),(-1,-1),'TOP')]))
-    story=[Paragraph('DANFSe · representação para conferência',styles['Title']),
-           p('Gerado a partir do XML arquivado. Não substitui o DANFSe do serviço nacional nem comprova assinatura, autorização ou situação atual.'),Spacer(1,12),table]
-    SimpleDocTemplate(output,pagesize=A4,leftMargin=36,rightMargin=36).build(story)
-    return output.getvalue()
 
 
 def render_xml_mirror(root):

@@ -20,6 +20,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 sys.path.insert(0,str(ROOT/'tests'))
 from test_document_preview import synthetic_xml
+from test_reception_bookkeeping import xml as service_xml
+from test_reception_remote import MATRIX
 OUT = ROOT/'artifacts/document-preview'
 
 
@@ -76,6 +78,14 @@ def main():
                             assert response.ok,response.text()
                             (OUT/(fixture+'.pdf')).write_bytes(response.body())
                             (OUT/(fixture+'.xml')).write_bytes(raw)
+                        nfse = (service_xml(701)
+                                .replace(MATRIX.encode(), company['tax_id'].encode())
+                                .replace(b'<tpAmb>1</tpAmb>', b'<tpAmb>2</tpAmb>')
+                                .replace(b'2026-09-01', b'2026-11-01'))
+                        batch = post(scope+'/imports/preview', {'filename':'danfse-synthetic.xml','period':'2026-11',
+                            'options':{'posting_date':'2026-11-06'},'content_base64':base64.b64encode(nfse).decode()})
+                        assert batch['can_confirm'],batch['issues']
+                        post(scope+f"/imports/{batch['id']}/confirm", {'preview_hash':batch['preview_hash'],'posting_mode':'pending'})
                         before=get(scope+'/documents');titles=get(scope+'/titles');journals=get(scope+'/journals')
                         page.reload()
                         menu=page.get_by_role('navigation',name='Navegação principal');button=menu.get_by_role('button',name='Escrituração e documentos',exact=True,include_hidden=True);parent=button.locator('xpath=ancestor::details')
@@ -178,6 +188,37 @@ def main():
                             expect(trigger).to_be_focused()
                             expect(page.locator('iframe[title="Impressão do documento original"]')).to_have_count(0)
                         report['checks'].append('DANFE, DANFC-e and DACTE: canvas rendered locally; zoom, Esc and focus return')
+                        page.get_by_role('tab',name='Serviços prestados',exact=True).click()
+                        with page.expect_response(lambda r:r.url.endswith('/pdf') and '/service-books/sources/' in r.url) as danfse:
+                            page.get_by_role('row').filter(has_text='701').get_by_role('button',name='DANFSe',exact=True).click()
+                        response = danfse.value
+                        assert response.headers['x-document-renderer']=='Escritura/DANFSe-conferencia-v2'
+                        modal = page.get_by_role('dialog',name='DANFSe · documento 701')
+                        expect(modal.locator('canvas')).to_be_visible()
+                        pdf_bytes = response.body()
+                        expect(modal.get_by_role('link',name='Baixar PDF')).to_be_visible()
+                        with page.expect_download() as downloaded:
+                            modal.get_by_role('link',name='Baixar PDF').click()
+                        assert Path(downloaded.value.path()).read_bytes()==pdf_bytes
+                        for font in (b'LiberationSans',b'LiberationSans-Bold'):
+                            assert font in pdf_bytes
+                        (OUT/'DANFSe-701.pdf').write_bytes(pdf_bytes)
+                        page.screenshot(path=str(OUT/'DANFSe-701.png'),full_page=True)
+                        if native_print:
+                            printed_before=set(print_dir.glob('*.pdf'))
+                            modal.get_by_role('button',name='Imprimir PDF',exact=True).click()
+                            deadline=time.monotonic()+30
+                            while not (printed:=set(print_dir.glob('*.pdf'))-printed_before) and time.monotonic()<deadline:
+                                page.wait_for_timeout(200)
+                            assert printed, 'O Chromium não imprimiu o DANFSe.'
+                            print_path=next(iter(printed))
+                            text=''.join(p.extract_text() or '' for p in PdfReader(str(print_path)).pages)
+                            assert 'NFS-e SEM VALIDADE JURÍDICA' in text
+                            (OUT/'DANFSe-701-native-print.pdf').write_bytes(print_path.read_bytes())
+                        page.keyboard.press('Escape')
+                        expect(modal).to_have_count(0)
+                        page.get_by_role('tablist',name='Movimentação fiscal').get_by_role('tab').first.click()
+                        report['checks'].append('DANFSe: bundled fonts, canvas and identical download on fresh data directory')
                         # Narrow screens retain visible controls; document scroll stays contained.
                         page.set_viewport_size({'width':390,'height':844})
                         first_doc=documents[0][0]

@@ -244,7 +244,7 @@ class FiscalImportMixin:
         # repeated member basenames. Nothing is written or imported by viewing.
         for _, content in original_xmls(filename, raw):
             if digest(content) == document.get('source_hash'):
-                pdf, renderer = render_danfe(content, data_dir=self.db.data_dir)
+                pdf, renderer = render_danfe(content)
                 return pdf, renderer, document['number']
         raise DomainError('XML original correspondente indisponível.', 422, 'source_unavailable')
 

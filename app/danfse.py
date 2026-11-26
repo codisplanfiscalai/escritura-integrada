@@ -1,7 +1,7 @@
 """DANFSe v2.0 generated locally from the preserved national NFS-e XML."""
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
-from functools import lru_cache, partial
+from functools import lru_cache
 from io import BytesIO
 import json
 from pathlib import Path
@@ -14,9 +14,9 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
-from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import BaseDocTemplate, Frame, Image, PageTemplate, Paragraph, Table
 
+from .danfse_fonts import registered_fonts
 from .nfse_import import node, value
 
 WIDTH, HEIGHT = A4
@@ -106,7 +106,7 @@ def _qr(key):
 
 class _Form:
     def __init__(self, fonts):
-        _, bold, content = fonts
+        content, bold = fonts
         self.content = ParagraphStyle('DANFSeValue', fontName=content, fontSize=7, leading=8)
         self.label = ParagraphStyle('DANFSeLabel', fontName=bold, fontSize=6, leading=7)
         self.heading = ParagraphStyle('DANFSeHeading', fontName=bold, fontSize=7, leading=8)
@@ -321,7 +321,8 @@ def _taxes(form, info, dps):
              ('VALOR LÍQUIDO DA NFS-E + IBS/CBS', _money(ibs('totCIBS/vTotNF')), 1, True))
 
 
-def render(root, fonts):
+def render(root):
+    fonts = registered_fonts()
     info = node(root, 'infNFSe', True)
     dps = node(info, 'DPS/infDPS', True)
     identifier = info.get('Id', '')
@@ -371,13 +372,14 @@ def render(root, fonts):
         canvas.setLineWidth(0.85)
         canvas.rect(2 * mm, 2 * mm, WIDTH - 4 * mm, HEIGHT - 4 * mm)
         canvas.setFont(fonts[0], 6)
-        canvas.drawString(MARGIN + 2, 3.5 * mm, 'Gerado do XML arquivado · consulte a situação atual no Portal Nacional.')
+        canvas.drawString(MARGIN + 2, 3.5 * mm, 'Representação para conferência · Consulte a situação atual no Portal Nacional.')
         canvas.drawRightString(WIDTH - MARGIN - 2, 3.5 * mm, f'Página {doc.page}')
 
     output = BytesIO()
-    doc = BaseDocTemplate(output, pagesize=A4, title='DANFSe ' + (value(info, 'nNFSe') or ''))
+    doc = BaseDocTemplate(output, pagesize=A4, title='DANFSe ' + (value(info, 'nNFSe') or ''),
+                          initialFontName=fonts[0])
     frame = Frame(MARGIN, 6 * mm, BODY, HEIGHT - 9 * mm,
                   leftPadding=0, rightPadding=0, bottomPadding=0, topPadding=0)
     doc.addPageTemplates(PageTemplate(id='DANFSe', frames=[frame], onPage=page))
-    doc.build(story, canvasmaker=partial(Canvas, initialFontName=fonts[0]))
+    doc.build(story)
     return output.getvalue()

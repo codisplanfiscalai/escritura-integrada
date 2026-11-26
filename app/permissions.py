@@ -140,7 +140,7 @@ def route_policy(path, method, query, payload, session):
         return None, None, False
     if re.match(r'^/api/(minio-admin|sqlite-manager|local-storage-manager)(/|$)', path):
         return None, None, True
-    if re.match(r'^/api/(certificates|users|groups|access-audit|storage|docker-updates|backups|accounting-offices|danfse-fonts)(/|$)', path):
+    if re.match(r'^/api/(certificates|users|groups|access-audit|storage|docker-updates|backups|accounting-offices)(/|$)', path):
         return None, None, True
     if path == '/api/companies':
         return None, None, write
