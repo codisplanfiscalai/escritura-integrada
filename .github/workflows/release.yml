@@ -409,15 +409,14 @@ jobs:
 
   docker:
     name: Construção e smoke Docker sem publicação
-    needs: [prepare, sync-installers, windows, macos]
-    if: always() && !cancelled() && needs.prepare.outputs.needs_release == 'true' && needs.sync-installers.result == 'success' && ((needs.prepare.outputs.delivery_mode == 'full' && needs.windows.result == 'success' && needs.macos.result == 'success') || needs.prepare.outputs.delivery_mode == 'ghcr_only')
+    needs: [prepare, sync-installers]
+    if: needs.prepare.outputs.needs_release == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
       SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
       RELEASE_CHANNEL: ${{ needs.prepare.outputs.channel }}
-      DELIVERY_MODE: ${{ needs.prepare.outputs.delivery_mode }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -431,35 +430,27 @@ jobs:
         with:
           pattern: Escritura-Sync-*
           path: build/distribution
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        if: env.DELIVERY_MODE == 'full'
-        with:
-          name: windows-dist
-          path: build/distribution/windows-dist
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        if: env.DELIVERY_MODE == 'full'
-        with:
-          pattern: macos-*-dist
-          path: build/distribution
-      - name: Incorporar instaladores conferidos à imagem GHCR
+      - name: Incorporar os instaladores do Sync à imagem GHCR
         run: |
-          if [ "$DELIVERY_MODE" = full ]; then
-            python -m scripts.ci.stage_downloads "$RELEASE_VERSION" --source build/distribution --output app/data/downloads
-          else
-            python -m scripts.ci.stage_downloads "$RELEASE_VERSION" --source build/distribution --output app/data/downloads --sync-only
-          fi
+          python -m scripts.ci.stage_downloads --source build/distribution --output app/data/downloads
           python scripts/build_images.py validate --version "$RELEASE_VERSION" --channel "$RELEASE_CHANNEL" --revision "$SOURCE_SHA" --output artifacts/images-validated.json --export-handoff artifacts/image-handoff
-      - name: Conferir instaladores no sistema de arquivos da imagem
+      - name: Conferir as quatro plataformas do Sync e seus SHA-256
         run: |
           image="$(python -c 'import json; print(json.load(open("artifacts/images-validated.json"))["images"]["app"]["reference"])')"
-          docker run --rm --pull never --network none --entrypoint python -e DELIVERY_MODE "$image" -c '
-          import hashlib, os
+          docker run --rm --pull never --network none --entrypoint python "$image" -c '
+          import hashlib
           from app.installers import BUNDLE, catalog
+          extensions = {"windows-x64": ".exe", "macos-arm64": ".dmg", "macos-x64": ".dmg", "linux-amd64": ".deb"}
           files = catalog()
-          assert len(files) == (8 if os.environ["DELIVERY_MODE"] == "full" else 4), files
+          assert len(files) == len(extensions) and {item["platform"] for item in files} == set(extensions), files
+          names = {"index.json"}
           for item in files:
-              with (BUNDLE / item["name"]).open("rb") as source:
-                  assert hashlib.file_digest(source, "sha256").hexdigest() == item["sha256"], item["name"]
+              name = "EscrituraSync-{}-{}{}".format(item["version"], item["platform"], extensions[item["platform"]])
+              assert item["product"] == "sync" and item["name"] == name, item
+              names.add(name)
+              with (BUNDLE / name).open("rb") as source:
+                  assert hashlib.file_digest(source, "sha256").hexdigest() == item["sha256"], name
+          assert {path.name for path in BUNDLE.iterdir()} == names
           '
       - name: Testar recuperação do cofre A1 na imagem construída
         run: python scripts/probes/reception_vault_docker.py --image-manifest artifacts/images-validated.json
