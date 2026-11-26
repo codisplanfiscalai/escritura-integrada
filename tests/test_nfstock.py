@@ -89,6 +89,49 @@ class NFStockTests(unittest.TestCase):
             self.assertEqual(['concluido','concluido'],[r['state'] for r in rows])
         self.assertEqual([],self.core.documents(self.cid))
 
+    def test_cte_cancellation_waits_for_matching_original_and_rejects_divergence(self):
+        from xml.etree import ElementTree as ET
+        ns = "{http://www.portalfiscal.inf.br/cte}"
+        note = synthetic_xml('auditor_cte',self.target)
+        root = ET.fromstring(note)
+        prefix = f'{ns}protCTe/{ns}infProt/'
+        old_key = root.findtext(prefix+ns+'chCTe')
+        key = old_key[:6]+self.target+old_key[20:]
+        note = note.replace(old_key.encode(),key.encode())
+        authorization = root.findtext(prefix+ns+'nProt')
+        env = root.findtext(prefix+ns+'tpAmb')
+        self.assertTrue(authorization)
+        fields = (f'<tpAmb>{env}</tpAmb><chCTe>{key}</chCTe>'
+                  '<tpEvento>110111</tpEvento><nSeqEvento>1</nSeqEvento>')
+        cancel=(f'<procEventoCTe xmlns="{ns[1:-1]}" versao="4.00"><eventoCTe><infEvento>'
+                f'<CNPJ>{self.target}</CNPJ>{fields}<detEvento><evCancCTe><nProt>{authorization}</nProt>'
+                '</evCancCTe></detEvento></infEvento></eventoCTe>'
+                f'<retEventoCTe><infEvento>{fields}<cStat>135</cStat><nProt>129260000000042</nProt>'
+                '<dhRegEvento>2026-11-26T10:00:00-03:00</dhRegEvento>'
+                '</infEvento></retEventoCTe></procEventoCTe>').encode()
+        broken = cancel.replace(b'<cStat>135',b'<cStat>573')
+
+        def collect(number, raw):
+            self.responses.append({'total':1,'paginas':1,'pagina':1,
+                'documentos':[{'nsu':number,'modelo':'57','xml':raw.decode()}]})
+            result = self.sync.collect(self.cid,self.uid,self.target)
+            self.assertEqual('completed',result['state'])
+            while process(self.core.db):
+                pass
+
+        collect(1,cancel)
+        with self.core.db.read() as conn:
+            self.assertEqual('aguardando_xml',conn.execute('SELECT state FROM intake_files').fetchone()[0])
+        collect(2,note)
+        collect(3,broken)
+        with self.core.db.read() as conn:
+            states = [r[0] for r in conn.execute("SELECT state FROM intake_files WHERE layout='procEventoCTe' ORDER BY state")]
+            self.assertEqual(['evento','revisao'],states)
+            row = conn.execute("SELECT doc FROM rtc_rows WHERE role='cancelamento'").fetchone()
+            self.assertEqual(key,row[0])
+        self.assertEqual(3,self.cursor())
+        self.assertEqual([],self.core.documents(self.cid))
+
     def test_connection_is_read_only_and_company_isolated(self):
         self.responses.append(self.page(1,1,1,4))
         result=self.client.post(self.scope('/integrations/nfstock/check'),json={'target':self.target})

@@ -7,7 +7,7 @@ import secrets
 from base64 import b64encode
 
 from .core import DomainError, company_row, digest, ensure_open, now, period
-from .assisted_store import BETA, PILOT, xml_file
+from .assisted_store import BETA, PILOT, CTE_CANCEL_TAG, cte_cancellation, cte_cancellation_link, xml_file
 from .importers import _xml_tree, parse_file, zip_members
 from .permissions import require
 from .intake_rules import SCHEMA, evaluate
@@ -90,6 +90,7 @@ VERSIONS = {
     "nfcomProc": {"1.00"},
     "NFSe": {"1.00", "1.01"},
     "procEventoNFe": {"1.00"},
+    "procEventoCTe": {"3.00", "4.00"},
 }
 
 
@@ -140,6 +141,14 @@ def classify(conn, batch, raw):
                     "",
                     key,
                 )
+        if root.tag == CTE_CANCEL_TAG:
+            expected = "1" if document_env == BETA else "2"
+            try:
+                key, authorization, _, _ = cte_cancellation(root,expected)
+            except ValueError as exc:
+                return (layout,version,"revisao",str(exc),"","")
+            if not cte_cancellation_link(conn,cid,document_env,key,authorization,batch["establishment"]):
+                return (layout,version,"aguardando_xml","Aguardando o CT-e com o protocolo de autorização vinculado.","",key)
         company_tax = company_row(conn, cid)["tax_id"]
         origin = (
             batch["origin"]
