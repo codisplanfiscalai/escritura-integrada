@@ -1,4 +1,5 @@
 """Synthetic MS-Exportação contract and durable intake; network is injected."""
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -7,8 +8,9 @@ from app.core import DomainError
 from app.intake import process, receive
 from app.nfstock import CONFIG
 from app.reception_vault import CompanyA1Vault
-import test_core as base
-from test_document_preview import synthetic_xml
+from tests import test_core as base
+from tests.test_postgres_operational import PostgresFixture
+from tests.test_document_preview import synthetic_xml
 
 
 class NFStockTests(unittest.TestCase):
@@ -134,3 +136,8 @@ class NFStockTests(unittest.TestCase):
             return self.page(0,0,0)
         self.sync.fetch=fetch
         self.assertEqual('completed',self.sync.collect(self.cid,self.uid,self.target)['state'])
+
+
+@unittest.skipUnless(os.environ.get('ESCRITURA_POSTGRES_TEST_DSN'), 'Requires disposable PostgreSQL 17')
+class PostgresNFStockTests(PostgresFixture,NFStockTests):
+    pass

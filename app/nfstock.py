@@ -15,7 +15,7 @@ from fastapi import Body, Request
 
 from .core import DomainError, audit, digest, now, pack
 from .importers import _xml_tree
-from .intake import queue_original
+from .intake import queue_original, requeue
 from .permissions import require
 from .reception_configuration import target_company
 from .reception_vault import CompanyA1Vault
@@ -285,10 +285,8 @@ class NFStock:
             self.access(conn,cid,uid,batch['establishment'],write=True)
             if batch['state'] not in {'parcial','revisao'}:
                 raise DomainError('Somente protocolos pendentes de conferência podem voltar à fila.',409,'nfstock_reprocess')
-            conn.execute('DELETE FROM intake_files WHERE protocol=?',(protocol,))
-            conn.execute("UPDATE intake_batches SET state='fila',detail='' WHERE protocol=?",(protocol,))
             audit(conn,cid,str(uid),'reprocess','nfstock',protocol,{'prior_state':batch['state']})
-        return {'protocol':protocol,'state':'fila'}
+            return requeue(conn,protocol)
 
     def assert_current(self,conn,cid,uid,target,config,state_key,run):
         if (self.access(conn,cid,uid,target,write=True).get('revision') != config['revision']

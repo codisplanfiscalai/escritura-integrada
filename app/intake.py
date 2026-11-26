@@ -333,6 +333,12 @@ def process(db):
         return True
 
 
+def requeue(conn, key):
+    conn.execute("DELETE FROM intake_files WHERE protocol=?", (key,))
+    conn.execute("UPDATE intake_batches SET state='fila',detail='' WHERE protocol=?", (key,))
+    return {"protocol": key, "state": "fila"}
+
+
 def status(conn, cid, key, credential=None):
     row = conn.execute(
         "SELECT protocol,credential,env,created,establishment,origin,filename,sha,state,detail FROM intake_batches WHERE company_id=? AND protocol=?",

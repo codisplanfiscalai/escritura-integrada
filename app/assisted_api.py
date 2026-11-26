@@ -380,12 +380,7 @@ def register_inbox(app, core, actor, check_period):
     def reprocess(cid: int, key: str):
         with core.db.transaction() as conn:
             intake.status(conn, cid, key)
-            conn.execute("DELETE FROM intake_files WHERE protocol=?", (key,))
-            conn.execute(
-                "UPDATE intake_batches SET state='fila',detail='' WHERE protocol=?",
-                (key,),
-            )
-        return {"protocol": key, "state": "fila"}
+            return intake.requeue(conn, key)
 
 
 def register_parameters(app, db):
