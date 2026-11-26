@@ -17,6 +17,19 @@ def register(app,core,actor,check_period):
     from .reception_automation import ReceptionAutomation
     app.state.reception_automation = ReceptionAutomation(core, app.state.reception)
 
+    from .nfe_manifestation import Manifestation
+
+    def manifestation():
+        return Manifestation(core,app.state.reception)
+
+    @app.get('/api/companies/{cid}/reception/nfe_distribution/manifestation/{receipt}/{nsu}')
+    def manifestation_status(cid:int,receipt:str,nsu:str,request:Request):
+        return manifestation().status(cid,request.state.session['user']['id'],receipt,nsu)
+
+    @app.post('/api/companies/{cid}/reception/nfe_distribution/manifestation/{receipt}/{nsu}')
+    def manifestation_send(cid:int,receipt:str,nsu:str,request:Request,payload:dict=Body(...)):
+        return manifestation().send(cid,request.state.session['user']['id'],actor(request),receipt,nsu,payload)
+
     def workspace():
         return ReceptionWorkspace(core,app.state.reception)
 

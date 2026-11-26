@@ -84,6 +84,8 @@ class ClientIdentity:
     tax_id: str
     context: ssl.SSLContext = field(repr=False, compare=False)
     allow_procuration: bool = False
+    signing_key: object = field(default=None, repr=False, compare=False)
+    signing_certificate: object = field(default=None, repr=False, compare=False)
 
 
 class LocalA1Credentials:
@@ -169,6 +171,8 @@ def load_a1(raw,password,target,provider,environment,allow=False):
                 with os.fdopen(descriptor, 'wb') as output:
                     output.write(content)
             context.load_cert_chain(str(Path(directory) / 'chain.pem'), str(Path(directory) / 'key.pem'), lambda: temporary_password)
+        if provider == 'nfe_distribution':
+            return ClientIdentity(holder, context, allow, key, cert)
         return ClientIdentity(holder, context, allow)
     except DomainError:
         raise

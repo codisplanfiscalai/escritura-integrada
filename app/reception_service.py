@@ -6,6 +6,7 @@ operations journal. Originals use stored_files. No new DB engine/schema is added
 from __future__ import annotations
 
 import base64
+from contextlib import nullcontext
 import json
 import re
 import time
@@ -291,14 +292,14 @@ class ReceptionService:
                 return result,file['content']
             return result
 
-    def document(self,cid,key,number,uid):
+    def document(self,cid,key,number,uid,*,conn=None,action='export'):
         from .reception import adn_nsu
         try:
             number=adn_nsu(number)
         except ValueError:
             raise DomainError('NSU de documento inválido.',400,'ADN_NSU') from None
-        with self.db.read(snapshot=True) as conn:
-            self._access(conn,uid,cid,'export')
+        with (nullcontext(conn) if conn is not None else self.db.read(snapshot=True)) as conn:
+            self._access(conn,uid,cid,action)
             row=self._operation(conn,cid,RUN_SCOPE,self._key(key))
             if not row:
                 raise DomainError('Recepção não localizada nesta empresa.',404,'not_found')
