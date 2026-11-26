@@ -1,5 +1,9 @@
 <script setup>
-import { computed, ref, watch, onMounted, onActivated, onDeactivated, onUnmounted } from 'vue';
+import { computed, nextTick, ref, watch, onMounted, onActivated, onDeactivated, onUnmounted } from 'vue';
+import AssistedOverview from '../components/AssistedOverview.vue';
+import AssistedConference from '../components/AssistedConference.vue';
+import AssistedDocumentDetail from '../components/AssistedDocumentDetail.vue';
+import SectionTabs from '../components/SectionTabs.vue';
 import AssistedServiceBooks from '../components/AssistedServiceBooks.vue';
 import IntakeParameters from '../components/IntakeParameters.vue';
 import IntegrationInbox from '../components/IntegrationInbox.vue';
@@ -16,7 +20,8 @@ import {
   state,
   useResource,
 } from '../lib/workspace';
-import { money } from '../lib/format';
+import { dateTime as time, value } from '../lib/assisted-presentation';
+import '../styles/assisted.css';
 import { useSuggestedCompetence } from '../lib/context-preferences.js';
 
 const period = ref(state.period);
@@ -24,14 +29,33 @@ useSuggestedCompetence(state, period);
 const env = ref('beta-producao'),
   source = ref('api'),
   channel = ref('all'),
-  tab = ref('documents');
+  section = ref('overview');
+const booksTab = ref('books'), integrationTab = ref('inbox');
+const sections = [
+  { id: 'overview', label: 'Visão geral' }, { id: 'documents', label: 'Conferência' },
+  { id: 'bookkeeping', label: 'Escrituração' }, { id: 'integrations', label: 'Integrações' },
+];
+const booksTabs = [{ id: 'books', label: 'Escriturado' }, { id: 'service-books', label: 'Serviços e ISS' }];
+const integrationTabs = computed(() => [
+  ...(can('fiscal.imports', 'read') ? [{ id: 'inbox', label: 'Recepção de integrações' }] : []),
+  { id: 'sync', label: 'Sincronização' },
+  ...(can('fiscal.parameters', 'read') ? [{ id: 'models', label: 'Modelos e leiautes' }] : []),
+]);
+const tab = computed(() => {
+  if (section.value === 'bookkeeping') return booksTab.value;
+  if (section.value === 'integrations') return integrationTabs.value.some(item => item.id === integrationTab.value) ? integrationTab.value : 'sync';
+  return section.value;
+});
+const comparisonTab = computed(() => ['overview', 'documents'].includes(tab.value));
 const query = ref(''),
   status = ref(''),
+  direction = ref(''),
   page = ref(1),
-  dialog = ref(''),
-  key = ref('');
-const detail = ref(null),
-  kind = ref('xml'),
+  dialog = ref('');
+const selected = ref(null), history = ref(null), detailError = ref('');
+const conference = ref(null), detailPanel = ref(null), sectionTabs = ref(null), actionsMenu = ref(null);
+let detailRevision = 0, priorityKey = '';
+const kind = ref('xml'),
   file = ref(null),
   busy = ref(false),
   message = ref('');
@@ -40,34 +64,17 @@ const settings = ref({}),
 const job = ref(null),
   ticket = ref(''),
   service = ref('debito');
-const statuses = [
-  'Diferença de valor',
-  'Aguardando CBS',
-  'Valores coincidentes',
-  'Somente no extrato',
-  'Sem destaque comparável',
-  'Conflito de versões',
-  'Cancelamento recebido',
-  'Evento de NFS-e em revisão',
-  'Conferir natureza',
-];
-const tabs = computed(() => [
-  ['documents', 'Documentos e Fisco', 'documents'],
-  ['books', 'Escriturado', 'book'],
-  ['service-books', 'Serviços e ISS', 'receipt'],
-  ...(can('fiscal.imports', 'read') ? [['inbox', 'Recepção de integrações', 'import']] : []),
-  ['sync', 'Sincronização', 'refresh'],
-  ...(can('fiscal.parameters', 'read') ? [['models', 'Modelos e leiautes', 'layers']] : []),
-]);
 const initial = { rows: [], totals: {}, count: 0, jobs: [], last: null };
 const { data, loading, error, reload } = useResource(async () => {
   if (!state.companyId || !period.value) return initial;
   const params = new URLSearchParams({
     env: env.value,
     period: period.value,
-    query: query.value,
-    status: status.value,
-    page: page.value,
+    query: tab.value === 'documents' ? query.value : '',
+    status: tab.value === 'documents' ? status.value : '',
+    direction: tab.value === 'documents' ? direction.value : '',
+    overview: String(tab.value === 'overview'),
+    page: tab.value === 'documents' ? page.value : 1,
     source: source.value,
     channel: channel.value,
   });
@@ -79,25 +86,7 @@ const book = useResource(async () => {
     ['ibs', 'cbs', 'iss'].includes(row.tax),
   );
 }, []);
-const units = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'medium' });
-const time = (value) => (value ? units.format(new Date(value)) : 'Sem consulta concluída');
-const value = (n) => (n == null ? '—' : money(n));
-const number = new Intl.NumberFormat('pt-BR');
 const lastReturn = computed(() => time(data.value.last));
-const pages = computed(() => Math.max(1, Math.ceil(data.value.count / 50)));
-function statusTone(status) {
-  if (['Diferença de valor', 'Conflito de versões', 'Cancelamento recebido'].includes(status)) return 'error';
-  if (status === 'Valores coincidentes') return 'success';
-  if (status === 'Aguardando CBS' || status === 'Somente no extrato') return 'neutral';
-  return 'warning';
-}
-const totals = computed(() => data.value.totals || {});
-const bookLabel = (item) =>
-  (({ booked: 'Escriturado', pending: 'Pendente', reviewed: 'Revisado', cancelado: 'Cancelado' })[
-    item.status
-  ] || item.status) +
-  ' · ' +
-  item.period;
 const editable = computed(() => can('fiscal.assessments', 'create') && !!state.companyId);
 let revision = 0,
   timer;
@@ -106,7 +95,6 @@ function close() {
   hosts.value = '';
   dialog.value = '';
   file.value = null;
-  detail.value = null;
   message.value = '';
   revision++;
 }
@@ -114,33 +102,49 @@ watch(
   () => [state.companyId, env.value, period.value, source.value, channel.value],
   () => {
     close();
+    closeDetail();
+    priorityKey = '';
     busy.value = false;
     page.value = 1;
     data.value = initial;
     book.data.value = [];
-    reload();
-    book.reload();
+    if (tab.value === 'books') book.reload();
   },
   { flush: 'sync' },
 );
-watch([query, status], () => {
-  if (page.value === 1) reload();
-  else page.value = 1;
-});
-watch(page, reload);
+watch([query, status, direction], () => { page.value = 1; });
+watch(() => [tab.value, env.value, period.value, source.value, channel.value,
+  ...(tab.value === 'documents' ? [query.value, status.value, direction.value, page.value] : [])],
+  () => { if (comparisonTab.value || tab.value === 'sync') reload(); },
+  { flush: 'post' });
+
 watch(tab, () => {
   close();
+  if (tab.value !== 'documents') closeDetail();
   if (tab.value === 'books') book.reload();
 });
+watch(data, (result) => {
+  if (tab.value !== 'documents') return;
+  if (priorityKey) {
+    const item = result.rows.find(row => row.doc === priorityKey);
+    priorityKey = '';
+    if (item) inspect(item);
+  } else if (selected.value) {
+    const item = result.rows.find(row => row.doc === selected.value.doc);
+    if (item) selected.value = item;
+    else closeDetail();
+  }
+}, { flush: 'post' });
 watch(() => [state.tab,state.assistedServices], () => {
   if (state.tab==='assisted' && state.assistedServices===state.companyId) {
     state.assistedServices=null;
-    tab.value='service-books';
+    section.value='bookkeeping';
+    booksTab.value='service-books';
     env.value='beta-producao';
   }
 },{immediate:true});
 function tick() {
-  if (!document.hidden && !loading.value && !busy.value && !dialog.value && ['documents','sync'].includes(tab.value)) reload();
+  if (!document.hidden && !loading.value && !busy.value && !dialog.value && (comparisonTab.value || tab.value === 'sync')) reload();
 }
 function startTimer() {
   clearInterval(timer);
@@ -151,21 +155,53 @@ onActivated(startTimer);
 onDeactivated(() => {
   clearInterval(timer);
   close();
+  closeDetail();
+  priorityKey = '';
 });
 onUnmounted(() => clearInterval(timer));
+function openConference(nextDirection, nextStatus) {
+  priorityKey = '';
+  query.value = '';
+  status.value = nextStatus;
+  direction.value = nextDirection;
+  page.value = 1;
+  section.value = 'documents';
+  nextTick(() => sectionTabs.value?.focusTab('documents'));
+}
+function openPriority(row) {
+  openConference('', '');
+  priorityKey = row.doc;
+  query.value = row.doc;
+}
+function openHistory() {
+  integrationTab.value = 'sync';
+  section.value = 'integrations';
+  nextTick(() => sectionTabs.value?.focusTab('integrations'));
+}
+function closeDetail(restoreFocus = false) {
+  const key = selected.value?.doc;
+  selected.value = null;
+  detailRevision++;
+  history.value = null;
+  detailError.value = '';
+  if (restoreFocus && key) nextTick(() => conference.value?.focusDocument(key));
+}
 async function inspect(row) {
-  close();
-  const seq = revision;
-  dialog.value = 'evidence';
-  key.value = row.doc;
+  closeDetail();
+  selected.value = row;
+  const request = detailRevision;
+  nextTick(() => detailPanel.value?.focus());
   try {
-    const result = await api(
-      scope('/assisted/history?' + new URLSearchParams({ env: env.value, doc: row.doc })),
-    );
-    if (seq === revision) detail.value = result;
-  } catch (e) {
-    if (seq === revision) message.value = e.message;
+    const result = await api(scope('/assisted/history?' + new URLSearchParams({ env: env.value, doc: row.doc })));
+    if (request === detailRevision) history.value = result;
+  } catch (error) {
+    if (request === detailRevision) detailError.value = error.message;
   }
+}
+function openAction(which) {
+  actionsMenu.value.open = false;
+  actionsMenu.value.querySelector('summary').focus();
+  open(which);
 }
 async function configure() {
   open('settings');
@@ -264,7 +300,6 @@ const titles = {
   upload: 'Importar evidência',
   sync: 'Solicitar consulta à Receita',
   recover: 'Recuperar solicitação',
-  evidence: 'Histórico do documento',
 };
 </script>
 
@@ -275,34 +310,38 @@ const titles = {
         <h1>Apuração assistida</h1>
         <p>{{ company?.name || 'Selecione uma empresa' }}<span v-if="company"> · {{ company.tax_id }}</span></p>
       </div>
-      <div v-if="editable" class="actions rtc-header-actions">
-        <button class="button outline" @click="open('upload')"><Icon name="import" :size="15"/> Importar arquivo</button>
-        <button class="button primary" @click="open('sync')"><Icon name="refresh" :size="15"/> Consultar CBS</button>
-      </div>
+      <details v-if="editable" ref="actionsMenu" class="rtc-actions-menu"
+        @keydown.esc.stop="actionsMenu.open = false; actionsMenu.querySelector('summary').focus()">
+        <summary class="button outline">Ações da apuração <Icon name="down" :size="15" /></summary>
+        <div class="panel rtc-actions-list">
+          <button class="text-button" type="button" @click="openAction('upload')"><Icon name="import" :size="15"/> Importar arquivo</button>
+          <button class="text-button" type="button" @click="openAction('sync')"><Icon name="refresh" :size="15"/> Consultar CBS</button>
+        </div>
+      </details>
     </header>
-    <nav class="segmented rtc-tabs" aria-label="Apuração assistida">
-      <button v-for="[id, label, icon] in tabs" :key="id" type="button"
-        :class="{selected: tab === id}" :aria-pressed="tab === id" @click="tab = id">
-        <Icon :name="icon" :size="15"/> {{ label }}
-      </button>
-    </nav>
+    <SectionTabs ref="sectionTabs" id="rtc" label="Apuração assistida" v-model="section" :tabs="sections" />
+    <div :id="'rtc-panel-' + section" role="tabpanel" :aria-labelledby="'rtc-tab-' + section">
+    <SectionTabs v-if="section === 'bookkeeping'" id="rtc-books" label="Escrituração"
+      v-model="booksTab" :tabs="booksTabs" />
+    <SectionTabs v-if="section === 'integrations'" id="rtc-integrations" label="Integrações"
+      :model-value="tab" :tabs="integrationTabs" @update:model-value="integrationTab = $event" />
     <section v-if="tab !== 'models'" class="panel rtc-controls" aria-label="Filtros da apuração">
       <label>Competência<input type="month" v-model="period" /></label>
       <label v-if="tab !== 'books'">Ambiente
-        <select v-model="env">
+        <select v-model="env" aria-label="Ambiente">
           <option value="beta-producao">Produção · CBS</option>
           <option value="piloto-producao-restrita">Homologação</option>
         </select>
       </label>
-      <template v-if="tab === 'documents'">
+      <template v-if="comparisonTab">
         <label class="rtc-position-filter">Posições fiscais
-          <select v-model="source">
+          <select v-model="source" aria-label="Posições fiscais">
             <option value="api">API oficial</option>
             <option value="all">API e extratos</option>
           </select>
         </label>
         <label>Origem dos documentos
-          <select v-model="channel">
+          <select v-model="channel" aria-label="Origem dos documentos">
             <option value="all">Todas as origens</option>
             <option value="dfe">Recebidos pelo DF-e</option>
             <option value="adn">NFS-e Nacional · ADN</option>
@@ -310,129 +349,36 @@ const titles = {
           </select>
         </label>
       </template>
-      <div v-if="tab === 'documents' || tab === 'sync'" class="rtc-last-return">
+      <div v-if="comparisonTab || tab === 'sync'" class="rtc-last-return">
         <Icon name="clock" :size="16"/>
-        <div><small>Último retorno CBS via API</small><strong>{{ lastReturn }}</strong></div>
+        <div><small>Último retorno CBS via API · empresa e ambiente</small><strong>{{ lastReturn }}</strong></div>
       </div>
     </section>
-    <p v-if="error && (tab === 'documents' || tab === 'sync')" class="message error" role="alert">{{ error }}</p>
-    <template v-if="tab === 'documents' && company">
-      <section class="rtc-metrics" aria-label="Resumo da conferência">
-        <div class="panel">
-          <h2><Icon name="documents" :size="16"/> Destaque nos XMLs pendentes</h2>
-          <dl>
-            <dt>CBS emitida</dt>
-            <dd>{{ value(totals.xml_issued) }}</dd>
-            <dt>CBS recebida</dt>
-            <dd>{{ value(totals.xml_received) }}</dd>
-            <dt>IBS emitido</dt>
-            <dd>{{ value(totals.ibs_issued) }}</dd>
-            <dt>IBS recebido</dt>
-            <dd>{{ value(totals.ibs_received) }}</dd>
-          </dl>
+    <p v-if="error && (comparisonTab || tab === 'sync')" class="message error" role="alert">{{ error }}</p>
+    <template v-if="comparisonTab">
+      <div v-if="!company" class="panel rtc-empty">
+        <Icon name="building" :size="18"/> Selecione uma empresa para iniciar a conferência.
+      </div>
+      <template v-else-if="tab === 'overview'">
+        <AssistedOverview v-if="data.distribution && !error" :data="data"
+          @filter="openConference" @inspect="openPriority" @history="openHistory" />
+        <div v-else-if="loading" class="panel rtc-empty" role="status">
+          <Icon name="loading" :size="18"/> Carregando visão geral…
         </div>
-        <div class="panel">
-          <h2><Icon name="bank" :size="16"/> CBS nos retornos</h2>
-          <dl>
-            <dt>Saldo devedor observado</dt>
-            <dd>{{ value(totals.due) }}</dd>
-            <dt>Crédito apropriado</dt>
-            <dd>{{ value(totals.appropriated) }}</dd>
-            <dt>Pagamentos · principal</dt>
-            <dd>{{ value(totals.payments) }}</dd>
-            <dt>RAD como adquirente</dt>
-            <dd>{{ value(totals.collections) }}</dd>
-          </dl>
-        </div>
-        <div class="panel">
-          <h2><Icon name="checks" :size="16"/> Conferência</h2>
-          <dl>
-            <dt>Documentos e referências</dt>
-            <dd>{{ number.format(totals.documents ?? 0) }}</dd>
-            <dt>Diferenças de valor</dt>
-            <dd :class="{negative: totals.differences > 0}">{{ number.format(totals.differences ?? 0) }}</dd>
-            <dt>IBS · movimento do débito em aberto</dt>
-            <dd>{{ value(totals.ibs_change) }}</dd>
-          </dl>
-        </div>
-      </section>
-      <section class="panel rtc-results" aria-labelledby="rtc-documents">
-        <div class="rtc-results-toolbar">
-          <div class="rtc-results-title">
-            <h2 id="rtc-documents">Conferência por documento</h2>
-            <p>{{ number.format(data.count) }} {{ data.count === 1 ? 'registro' : 'registros' }}</p>
-          </div>
-          <label>Documento<input type="search" v-model="query" maxlength="120" placeholder="Número ou chave" /></label>
-          <label>Situação da conferência
-            <select v-model="status">
-              <option value="">Todas</option>
-              <option v-for="s in statuses" :key="s">{{ s }}</option>
-            </select>
-          </label>
-          <button v-if="query || status" type="button" class="button" @click="query = ''; status = ''">Limpar filtros</button>
-        </div>
-        <div class="table-scroll rtc-grid" tabindex="0" role="region" aria-label="Valores fiscais por documento">
-          <table>
-            <thead>
-              <tr>
-                <th rowspan="2" scope="col">Documento</th>
-                <th rowspan="2" scope="col">Direção</th>
-                <th colspan="4" scope="colgroup" class="rtc-tax-group">CBS</th>
-                <th colspan="2" scope="colgroup" class="rtc-tax-group">IBS</th>
-                <th rowspan="2" scope="col">Escrituração</th>
-                <th rowspan="2" scope="col">Conferência</th>
-              </tr>
-              <tr>
-                <th scope="col" class="right">XML</th>
-                <th scope="col" class="right">Calculada</th>
-                <th scope="col" class="right">Débito no retorno</th>
-                <th scope="col" class="right">Crédito apurado</th>
-                <th scope="col" class="right">XML</th>
-                <th scope="col" class="right">Calculado</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="r in data.rows" :key="r.doc">
-                <td>
-                  <button class="text-button" :title="'Abrir histórico · ' + r.doc" @click="inspect(r)">
-                    {{ r.number || r.doc.slice(-14) }}
-                  </button>
-                  <div v-if="r.from_dfe || r.from_adn || r.from_client" class="rtc-origins">
-                    <span v-if="r.from_dfe" class="badge neutral">DF-e</span>
-                    <span v-if="r.from_adn" class="badge neutral">ADN</span>
-                    <span v-if="r.from_client" class="badge neutral" title="Integração do cliente">Cliente</span>
-                  </div>
-                </td>
-                <td>{{ r.direction === 'emitido' ? 'Emitido' : r.direction === 'recebido' ? 'Recebido' : r.direction || '—' }}</td>
-                <td class="money right">{{ value(r.xml_cbs) }}</td>
-                <td class="money right">{{ value(r.estimated_cbs) }}</td>
-                <td class="money right">{{ value(r.debit) }}</td>
-                <td class="money right">{{ value(r.credit) }}</td>
-                <td class="money right">{{ value(r.xml_ibs) }}</td>
-                <td class="money right">{{ value(r.estimated_ibs) }}</td>
-                <td>{{ r.books?.map(bookLabel).join(', ') || '—' }}</td>
-                <td><span v-if="r.status" class="badge" :class="statusTone(r.status)">{{ r.status }}</span></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <div v-if="!data.rows.length" class="rtc-empty" role="status">
-          <Icon :name="loading ? 'loading' : 'search'" :size="18"/>
-          {{ loading ? 'Consultando documentos…' : error ? 'A consulta falhou.' : 'Nenhum documento para os filtros selecionados.' }}
-        </div>
-        <div class="table-footer rtc-footer">
-          <span><Icon name="info" :size="14"/> Os totais de XML pendente excluem documentos já escriturados. Uma chave pode reunir várias origens.</span>
-          <div class="actions" aria-label="Paginação de documentos">
-            <button class="button small" :disabled="page <= 1" @click="page--"><Icon name="left" :size="13"/> Anterior</button>
-            <span class="nowrap">Página {{ page }} de {{ pages }}</span>
-            <button class="button small" :disabled="page >= pages" @click="page++">Próxima <Icon name="right" :size="13"/></button>
-          </div>
-        </div>
-      </section>
+        <button v-else-if="error" class="button" type="button" @click="reload">Tentar novamente</button>
+      </template>
+      <div v-else class="rtc-conference" :class="{ 'rtc-with-detail': selected }"
+        @keydown.esc="selected && closeDetail(true)">
+        <AssistedConference ref="conference" :data="data" :loading="loading" :error="error" :selected="selected?.doc"
+          v-model:query="query" v-model:status="status" v-model:direction="direction" v-model:page="page"
+          @inspect="inspect" />
+        <AssistedDocumentDetail v-if="selected" ref="detailPanel" :row="selected" :history="history"
+          :error="detailError" :company-id="company.id" :export-allowed="can('fiscal.assessments', 'export')"
+          @close="closeDetail(true)" />
+      </div>
     </template>
-    <div v-else-if="tab === 'documents'" class="panel rtc-empty">
-      <Icon name="building" :size="18"/> Selecione uma empresa para iniciar a conferência.
-    </div>
+    <div v-else :id="(section === 'bookkeeping' ? 'rtc-books-panel-' : 'rtc-integrations-panel-') + tab"
+      role="tabpanel" :aria-labelledby="(section === 'bookkeeping' ? 'rtc-books-tab-' : 'rtc-integrations-tab-') + tab">
     <IntakeParameters v-if="tab === 'models'"/>
     <IntegrationInbox v-if="tab === 'inbox'" :env="env" :period="period"/>
     <AssistedServiceBooks v-if="tab === 'service-books'" :period="period" :env="env" />
@@ -562,36 +508,16 @@ const titles = {
         <p v-if="!data.jobs.length" class="rtc-empty">Nenhuma consulta solicitada neste ambiente.</p>
       </section>
     </section>
+    </div>
+    </div>
     <BaseModal
       v-if="dialog"
       :title="titles[dialog]"
       :subtitle="company?.name"
-      :wide="dialog === 'evidence'"
       @close="close"
     >
       <p v-if="message" class="message error" role="alert">{{ message }}</p>
-      <template v-if="dialog === 'evidence'"
-        ><p class="wrap-anywhere">{{ key }}</p>
-        <div v-if="!detail && !message" class="rtc-empty" role="status"><Icon name="loading"/> Consultando histórico…</div>
-        <p v-else-if="detail && !detail.length" class="rtc-empty">Nenhuma evidência disponível.</p>
-        <section v-for="(d, i) in detail" :key="i" class="assessment-entry">
-          <strong>{{ d.role }} · {{ d.origin }} · {{ d.period }}</strong>
-          <p>{{ time(d.acquired) }} · {{ d.ticket || 'XML documental' }}</p>
-          <dl>
-            <template v-for="(v, k) in d.data" :key="k"
-              ><dt>{{ k }}</dt>
-              <dd>{{ typeof v === 'number' ? value(v) : (v ?? '—') }}</dd></template
-            >
-          </dl>
-          <a
-            v-if="can('fiscal.assessments', 'export')"
-            :href="'/api' + scope('/assisted/files/' + d.id + '/original')"
-            download
-            >Baixar original</a
-          >
-        </section></template
-      >
-      <div v-else-if="dialog === 'settings'" class="form-grid">
+      <div v-if="dialog === 'settings'" class="form-grid">
         <label>Titular da credencial (CPF/CNPJ)<input v-model="settings.consumer" autocomplete="off" /></label
         ><label
           >Intervalo automático<select v-model.number="settings.interval">
@@ -658,7 +584,7 @@ const titles = {
       >
       <template #footer
         ><button class="button" @click="close">Fechar</button
-        ><button v-if="dialog !== 'evidence'" class="button primary" :disabled="busy" @click="send">
+        ><button class="button primary" :disabled="busy" @click="send">
           {{
             dialog === 'release'
               ? 'Encerrar tentativa'
@@ -680,7 +606,6 @@ const titles = {
 <style scoped>
 .rtc .view-heading { margin-bottom: 16px; }
 .rtc-header-actions { flex-wrap: wrap; }
-.rtc-tabs { margin-bottom: 12px; }
 .rtc-controls {
   display: flex;
   flex-wrap: wrap;
@@ -702,57 +627,6 @@ const titles = {
 }
 .rtc-last-return small, .rtc-last-return strong { display: block; }
 .rtc-last-return strong { color: var(--primary); font-size: 12px; }
-.rtc-metrics {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 12px;
-}
-.rtc-metrics .panel { padding: 12px 14px; }
-.rtc h2 { font-size: 14px; }
-.rtc-metrics h2 { display: flex; align-items: center; gap: 8px; color: var(--primary); }
-.rtc dl {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 4px 12px;
-  margin: 8px 0 0;
-}
-.rtc-metrics dl { font-size: 12px; }
-.rtc-metrics dt { color: var(--muted); }
-.rtc dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 600; }
-.rtc-results-toolbar {
-  display: flex;
-  align-items: end;
-  flex-wrap: wrap;
-  gap: 10px 12px;
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--line);
-}
-.rtc-results-title { margin-right: auto; padding: 4px 0; }
-.rtc-results-title p { color: var(--muted); font-size: 11px; margin-top: 3px; }
-.rtc-results-toolbar label { flex: 0 1 188px; }
-.rtc-grid table { min-width: 920px; }
-.rtc-grid th, .rtc-grid td, .rtc-secondary th, .rtc-secondary td { padding: 7px 10px; }
-.rtc-grid th:first-child, .rtc-grid td:first-child { padding-left: 14px; }
-.rtc-grid th:last-child, .rtc-grid td:last-child { padding-right: 14px; }
-.rtc-grid thead tr:nth-child(2) th { padding: 5px 10px; }
-.rtc-grid .rtc-tax-group { text-align: center; background: #edf3f6; color: var(--primary); }
-.rtc-grid .rtc-tax-group + .rtc-tax-group { border-left: 1px solid var(--line); }
-.rtc-grid th.right, .rtc-grid td.right { text-align: right; }
-.rtc-origins { display: flex; flex-wrap: wrap; gap: 3px; }
-.rtc-origins .badge { padding: 2px 4px; }
-.rtc-empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 24px 14px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.rtc-footer { padding: 8px 14px; flex-wrap: wrap; }
-.rtc-footer > span { display: flex; align-items: center; gap: 6px; }
-.rtc-footer .actions { margin-left: auto; }
 .rtc-sync { display: grid; gap: 12px; }
 .rtc-secondary .panel-heading { flex-wrap: wrap; padding: 12px 14px; }
 .rtc-sync-note { padding: 0 14px 10px; color: var(--muted); font-size: 12px; }
@@ -762,16 +636,7 @@ const titles = {
   .rtc-controls .rtc-position-filter { flex-basis: 160px; }
   .rtc-last-return { margin-left: 0; }
 }
-@media (max-width: 700px) {
-  .rtc-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .rtc-grid thead tr:first-child th:first-child,
-  .rtc-grid td:first-child { position: sticky; left: 0; z-index: 1; box-shadow: 1px 0 var(--line); }
-  .rtc-grid td:first-child { background: #fff; }
-  .rtc-results-title { flex-basis: 100%; }
-  .rtc-results-toolbar label { flex: 1 1 134px; }
-}
 @media (max-width: 490px) {
-  .rtc-metrics { grid-template-columns: minmax(0, 1fr); }
   .rtc .view-heading { align-items: flex-start; flex-wrap: wrap; gap: 10px; }
 }
 </style>

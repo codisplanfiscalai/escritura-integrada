@@ -40,6 +40,28 @@ class PostgresFixture:
 
 @unittest.skipUnless(DSN,'Requires disposable PostgreSQL 17')
 class PostgresCoreTests(PostgresFixture,_CoreApiTests):
+    def test_assisted_overview_uses_real_postgres_and_matches_direction_pages(self):
+        from app.assisted_panel import panel
+        from app.assisted_store import BETA
+        from tests.fixtures.assisted_v2 import FIRST, PERIOD, SECOND, seed_assisted_v2
+
+        company = self.a["id"]
+        with self.core.db.transaction() as conn:
+            seed_assisted_v2(conn, company, self.b["id"])
+        with self.core.db.read(snapshot=True) as conn:
+            summary = panel(conn, company, BETA, PERIOD, overview=True)
+            args = {"direction": "recebido", "status": "Aguardando CBS"}
+            first = panel(conn, company, BETA, PERIOD, **args)
+            second = panel(conn, company, BETA, PERIOD, page=2, **args)
+        group = next(row for row in summary["distribution"] if row["direction"] == args["direction"] and row["status"] == args["status"])
+        self.assertEqual(56, group["count"])
+        self.assertEqual(group["count"], len(first["rows"]) + len(second["rows"]))
+        self.assertEqual([FIRST, SECOND], [item["doc"] for item in summary["priorities"][:2]])
+        self.assertEqual(0, summary["totals"]["payments"])
+        self.assertEqual(1, summary["totals"]["payment_returns"])
+        self.assertIsNone(summary["totals"]["due"])
+        self.assertEqual(1, summary["totals"]["debit_returns"])
+
     def test_transaction_rechecks_session_after_context_change(self):
         from app.db import request_context,ContextConflict
         from app.core import digest

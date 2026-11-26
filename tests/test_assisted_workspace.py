@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 import test_core as fixtures
 from app.assisted_store import BETA, PILOT
 from app.assisted_sync import step
+from tests.fixtures.assisted_v2 import FIRST, PERIOD, SECOND, seed_assisted_v2
 
 FIXTURES = Path(__file__).parent / "fixtures" / "cbs_returns"
 
@@ -50,6 +51,44 @@ class AssistedTests(unittest.TestCase):
         <emit><CNPJ>{self.a["tax_id"]}</CNPJ></emit><total><IBSCBSTot><gIBS><vIBS>2.00</vIBS></gIBS>
         <gCBS><vCBS>30.00</vCBS></gCBS></IBSCBSTot></total></infNFe></NFe><protNFe><infProt>
         <tpAmb>1</tpAmb><cStat>100</cStat><nProt>135260000000001</nProt><chNFe>{self.key}</chNFe></infProt></protNFe></nfeProc>""".encode()
+
+    def test_overview_scope_priority_values_and_direction_match_all_pages(self):
+        self.numeric_company()
+        with self.core.db.transaction() as conn:
+            seed_assisted_v2(conn, self.a["id"], self.b["id"])
+
+        def get(cid=self.a["id"], **params):
+            response = self.client.get(self.scope("/assisted", cid), params={
+                "env": BETA, "period": PERIOD, "overview": True, **params,
+            })
+            self.assertEqual(200, response.status_code, response.text)
+            return response.json()
+
+        result = get()
+        self.assertEqual(61, result["totals"]["documents"])
+        self.assertEqual([], result["rows"])
+        self.assertEqual(result["count"], sum(item["count"] for item in result["distribution"]))
+        self.assertEqual([FIRST, SECOND], [item["doc"] for item in result["priorities"][:2]])
+        self.assertEqual("Aguardando CBS", result["priorities"][2]["status"])
+        totals = result["totals"]
+        self.assertEqual(0, totals["payments"])
+        self.assertEqual(1, totals["payment_returns"])
+        self.assertIsNone(totals["due"])
+        self.assertEqual(1, totals["debit_returns"])
+        self.assertIsNone(totals["collections"])
+        self.assertEqual(0, totals["collection_returns"])
+        for item in result["distribution"]:
+            filters = {"direction": item["direction"] or "indefinido", "status": item["status"]}
+            first = get(**filters, overview=False)
+            second = get(**filters, overview=False, page=2)
+            self.assertEqual(item["count"], first["count"])
+            self.assertEqual(item["count"], len(first["rows"]) + len(second["rows"]))
+        self.assertEqual(62, get(source="all")["count"])
+        self.assertEqual(59, get(channel="adn")["count"])
+        self.assertEqual(0, get(channel="client")["count"])
+        self.assertEqual(0, get(period="2026-10")["count"])
+        self.assertEqual("9001", get(env=PILOT, overview=False)["rows"][0]["number"])
+        self.assertEqual("8001", get(cid=self.b["id"], overview=False)["rows"][0]["number"])
 
     def test_unbooked_duplicate_return_history_and_cancellation(self):
         self.numeric_company()
