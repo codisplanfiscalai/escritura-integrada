@@ -51,7 +51,7 @@ const filter = computed(() => {
   return Object.fromEntries(['query','direction','competence'].map(key => [key, applied.get(key) || '']));
 });
 const environment = computed(() => services[m.provider].environments[m.environment]);
-const automated = computed(() => m.data?.bookkeeping && (service ? m.data.bookkeeping.outgoing || m.data.bookkeeping.incoming : m.data.bookkeeping.enabled));
+const automated = computed(() => m.data?.bookkeeping && (service ? m.data.bookkeeping.outgoing || m.data.bookkeeping.incoming : m.data.bookkeeping.enabled || m.data.bookkeeping.client_enabled));
 const refreshNeeded = computed(() => page.value.some(d => d.automatic_posting?.status === 'pending'));
 const status = r => receiptStates[r?.state] || 'Aguardando retorno';
 const label = d => d.number ? (service ? 'NFS-e ' : 'NF-e ') + d.number : ({summary:'Resumo NF-e',event:'Evento'})[d.kind] || (d.document_type === 'EVENTO' ? 'Evento' : '') || d.schema || 'Documento';
@@ -306,14 +306,19 @@ onMounted(start); onActivated(start); onDeactivated(stop); onUnmounted(stop);
               <button class="button" @click="configureRules">Regras fiscais ({{ m.data.bookkeeping.rules.length }})</button>
               <button class="button" :class="{primary:!m.data.bookkeeping.enabled}" :disabled="saving"
                 @click="m.data.bookkeeping.rules.length ? saveAutomation(!m.data.bookkeeping.enabled,m.data.bookkeeping.rules) : configureRules()"
-                >{{ m.data.bookkeeping.enabled ? 'Desativar automação' : 'Ativar para novos XMLs' }}</button>
+                >{{ m.data.bookkeeping.enabled ? 'Desativar no DF-e' : 'Ativar no DF-e' }}</button>
             </div>
           </div>
           <p v-if="service">Usa a competência declarada no XML e o perfil vigente de serviços. Notas com retenções sem valores exigidos, eventos ou versões divergentes ficam para conferência.</p>
           <p v-else>Aplica as regras fiscais da empresa às NF-e em produção. A entrada usa a data de movimentação declarada. Data ausente, CFOP ou tributos pendentes, cancelamentos e versões divergentes ficam para conferência.</p>
           <p v-if="message" role="status">{{ message }}</p>
           <div class="dfe-actions">
-            <span v-if="m.data?.bookkeeping?.client_enabled" class="dfe-badge success">Integração do cliente ativa</span>
+            <template v-if="!service && m.data?.bookkeeping">
+              <span class="dfe-badge" :class="{success:m.data.bookkeeping.enabled}">DF-e: {{ m.data.bookkeeping.enabled ? 'ativa' : 'desativada' }}</span>
+              <span class="dfe-badge" :class="{success:m.data.bookkeeping.client_enabled}">Integração do cliente: {{ m.data.bookkeeping.client_enabled ? 'ativa' : 'desativada' }}</span>
+              <span>O botão desta tela altera apenas o DF-e. Para alterar a integração do cliente, use Regras fiscais.</span>
+            </template>
+            <span v-else-if="m.data?.bookkeeping?.client_enabled" class="dfe-badge success">Integração do cliente ativa</span>
             <button v-if="service && can('fiscal.documents','read')" class="button" @click="state.fiscalOperation='provided';navigate('documents')">Livros de serviços</button>
             <button v-else-if="!service && can('fiscal.masters','read')" class="button" @click="navigate('cfop')">CFOP e associações</button>
             <button v-if="can('fiscal.assessments','read')" class="button" @click="openAssisted">Abrir apuração assistida</button>
