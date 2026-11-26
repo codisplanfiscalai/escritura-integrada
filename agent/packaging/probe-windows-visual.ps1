@@ -6,9 +6,14 @@ param(
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
 
-function Find-Control($Parent, [string]$Name) {
+function Find-Control($Parent, [string]$Name, $ControlType = $null) {
     $condition = New-Object Windows.Automation.PropertyCondition(
         [Windows.Automation.AutomationElement]::NameProperty, $Name)
+    if ($null -ne $ControlType) {
+        $typeCondition = New-Object Windows.Automation.PropertyCondition(
+            [Windows.Automation.AutomationElement]::ControlTypeProperty, $ControlType)
+        $condition = New-Object Windows.Automation.AndCondition($condition, $typeCondition)
+    }
     $deadline = (Get-Date).AddSeconds(15)
     do {
         $element = $Parent.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
@@ -28,11 +33,15 @@ public static class TestWizardControls
         string value, uint flags, uint timeout, out UIntPtr result);
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wparam, IntPtr lparam);
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetParent(IntPtr handle);
+    [DllImport("user32.dll")]
+    public static extern int GetDlgCtrlID(IntPtr handle);
 }
 '@
 
 function Set-Field($Parent, [string]$Name, [string]$Value) {
-    $element = Find-Control $Parent $Name
+    $element = Find-Control $Parent $Name ([Windows.Automation.ControlType]::Edit)
     $result = [UIntPtr]::Zero
     $handle = [IntPtr]($element.Current.NativeWindowHandle)
     $status = [TestWizardControls]::SendMessageTimeout(
@@ -42,7 +51,9 @@ function Set-Field($Parent, [string]$Name, [string]$Value) {
 
 function Invoke-Button($Element) {
     $handle = [IntPtr]($Element.Current.NativeWindowHandle)
-    if (-not [TestWizardControls]::PostMessage($handle, 0x00f5, [IntPtr]::Zero, [IntPtr]::Zero)) {
+    $owner = [TestWizardControls]::GetParent($handle)
+    $id = [IntPtr]([TestWizardControls]::GetDlgCtrlID($handle) -band 0xffff)
+    if (-not [TestWizardControls]::PostMessage($owner, 0x0111, $id, $handle)) {
         throw 'Falha ao acionar um botão do assistente.'
     }
 }
@@ -77,7 +88,11 @@ try {
     Set-Field $wizard 'Token do sincronizador emitido pelo Escritura' $env:SYNC_VISUAL_TOKEN
     Set-Field $wizard 'Pastas monitoradas, uma por linha (opcional)' $env:SYNC_VISUAL_FOLDER
     Invoke-Button (Find-Control $wizard 'Verificar e salvar')
-    $confirmation = Find-Control $desktop 'Conferir vínculo'
+    try { $confirmation = Find-Control $desktop 'Conferir vínculo' }
+    catch {
+        Screenshot $wizard 'assistente-falha.png'
+        throw
+    }
     if ($confirmation.Current.ProcessId -ne $child.Id) { throw 'Identidade da janela de confirmação divergente.' }
     Screenshot $confirmation 'assistente-confirmacao.png'
     # WinForms names the standard positive button according to Windows display language.
