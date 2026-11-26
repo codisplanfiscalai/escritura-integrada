@@ -718,6 +718,14 @@ class Core:
             from .fiscal_sales_accounting import ensure_sales_open
             ensure_sales_open(conn, cid, values["posting_date"][:7], "fiscal")
         if existing:
+            if values['model']=='NFSE':
+                service = payload.get('service_bookkeeping') or {}
+                previous = json.loads(existing['extra_json']).get('service_bookkeeping',{})
+                if service.get('manual') != previous.get('manual') or (service.get('manual') and (
+                    existing['key'] != values['key'] or any(previous.get(k)!=v for k,v in service.items())
+                )):
+                    raise DomainError('Já existe NFS-e equivalente. Confira o registro no livro de serviços ou suas origens.',
+                                      409,'document_conflict')
             if stored_payload_hash(existing) != hashed:
                 raise DomainError("Já existe documento com a mesma identidade e conteúdo diferente. Confira antes de escriturar.", 409, "document_conflict")
             conn.execute('INSERT INTO document_sources(company_id,document_id,source_hash,source_json,created_at) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING', (cid, existing["id"], source_hash, source, now()))
@@ -760,7 +768,7 @@ class Core:
         with self.db.transaction() as conn:
             return self._create_document(conn, cid, payload, actor)
 
-    def update_document(self, cid, item_id, payload, actor, *, _conn=None):
+    def update_document(self, cid, item_id, payload, actor, *, _conn=None, _manual_service=False):
         reason = text(payload.get("reason"), "Motivo da alteração", True, 1000)
         with (nullcontext(_conn) if _conn is not None else self.db.transaction()) as conn:
             old = select_one(conn, "documents", cid, item_id)
@@ -769,7 +777,7 @@ class Core:
                 raise DomainError('Registro cancelado pelo livro é imutável; não converte documentos existentes.', 409, 'document_immutable')
             if hasattr(self, "_validate_document_links"):
                 self._validate_document_links(conn, cid, {**self._document(conn,cid,item_id),**payload}, _existing_document_id=item_id)
-            if old['model']=='NFSE':
+            if old['model']=='NFSE' and not _manual_service:
                 raise DomainError('Revise os valores pelo registro de serviços para preservar o XML.',409,'service_book_only')
             if old["status"] == "booked":
                 if not hasattr(self, '_validate_booked_edit'):
@@ -792,12 +800,16 @@ class Core:
             items = json_value(payload.get("items", json.loads(old["items_json"])), list, "Itens")
             if old['source_hash'] and hasattr(self, '_preserve_import_item_origins'):
                 items = pack(self._preserve_import_item_origins(json.loads(old['items_json']), json.loads(items)))
-            identity = series_business_key(values)
-            other = find_series_document(conn,cid,values,exclude_id=item_id)
+            identity_values = payload | values if _manual_service else values
+            identity = series_business_key(identity_values)
+            other = find_series_document(conn,cid,identity_values,exclude_id=item_id)
             if other:
                 raise DomainError("Já existe outro documento com essa identidade.", 409, "document_conflict")
             extras = json.loads(old["extra_json"])
             extras.setdefault("declared_series",old["series"])
+            if _manual_service:
+                extras.update({k:payload[k] for k in ('issuer','recipient','declared_competence','service_bookkeeping')})
+                extras['declared_series'] = payload['series']
             for key in ("participant_id", "establishment_id", "document_category", "fiscal_treatment", "purchase_destination", "posting_date_confirmed", "posting_group_review", "total_review", "receipt_date"):
                 if key in payload:
                     if key in {'fiscal_treatment', 'posting_group_review', 'total_review'} and payload[key] is None:

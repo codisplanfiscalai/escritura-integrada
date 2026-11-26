@@ -16,6 +16,20 @@ def register(app,core,actor,check_period):
         check_period(request,period)
         return service_workflow.review(core,cid,uid(request),dict(request.query_params))
 
+    @app.post(base+'/manual',status_code=201)
+    def manual(cid:int,request:Request,payload:dict=Body(...)):
+        from .manual_service import save
+        from .core import iso_date
+        check_period(request,iso_date(payload.get('posting_date'),'Escrituração')[:7])
+        return save(core,cid,uid(request),actor(request),payload)
+
+    @app.put(base+'/manual/{did}')
+    def edit_manual(cid:int,did:int,request:Request,payload:dict=Body(...)):
+        from .manual_service import save
+        from .core import iso_date
+        check_period(request,iso_date(payload.get('posting_date'),'Escrituração')[:7])
+        return save(core,cid,uid(request),actor(request),payload,did,lambda old_period:check_period(request,old_period))
+
     @app.post(base+'/confirm')
     def book(cid:int,request:Request,payload:dict=Body(...)):
         check_period(request,payload.get('period'))

@@ -199,7 +199,8 @@ def collect(core,conn,cid):
     for row in conn.execute("SELECT * FROM documents WHERE company_id=? AND model='NFSE' ORDER BY id",(cid,)):
         doc=core._document_values(row)
         party=doc.get('issuer' if doc['direction']=='outgoing' else 'recipient',{})
-        ref=fiscal_ref(doc.get('environment',''),doc['key'],party.get('tax_id',''),doc['direction'])
+        ref=(fiscal_ref(doc.get('environment',''),doc['key'],party.get('tax_id',''),doc['direction'])
+             if doc['key'] else 'document:'+str(doc['id']))
         booked[ref]=doc
         grouped.setdefault(ref,[])
     paid=payments(conn,cid)
@@ -228,10 +229,10 @@ def collect(core,conn,cid):
         if related: issue='Evento vinculado. Confira o efeito fiscal e contábil da nota.'
         correction=corrections.get(str(doc.get('id')), {})
         if correction: issue=''
-        row=dict(ref=ref,access_key=key,environment=env,number=s.get('number',doc.get('number','')),
+        row=dict(ref=ref,access_key=key,environment=env,number=s.get('number',doc.get('number','')),series=doc.get('declared_series',doc.get('series','')),
                  direction=s.get('direction',doc.get('direction','review')),target=s.get('target',service.get('target','')),
                  period=doc.get('period') or (s.get('declared_competence') or s.get('period',''))[:7],
-                 received_period=s.get('period'),issue_date=s.get('issue_date',doc.get('issue_date')),
+                 received_period=s.get('period'),posting_date=doc.get('posting_date'),issue_date=s.get('issue_date',doc.get('issue_date')),
                  declared_competence=s.get('declared_competence',doc.get('declared_competence')),
                  partner=s.get('partner',doc.get('partner_name','')),issuer=s.get('issuer',doc.get('issuer',{})),
                  recipient=s.get('recipient',doc.get('recipient',{})),service=service,source=s.get('source_id'),assisted_pending=s.get('assisted_pending'),
@@ -240,7 +241,7 @@ def collect(core,conn,cid):
                  situation=situation,problem=issue,document_id=doc.get('id'),version=doc.get('version'),
                  booking=doc.get('status','received'),journal_id=doc.get('journal_id'),correction=correction,
                  accounting='reversed' if correction.get('reversal_id') else 'integrated' if doc.get('journal_id') else 'pending',
-                 fiscal_values=doc.get('service_bookkeeping',{}).get('values',{}))
+                 fiscal_values=doc.get('service_bookkeeping',{}).get('values',{}),manual=bool(doc.get('service_bookkeeping',{}).get('manual')))
         row['financial_pending']=payment_status(service.get('declared',{}).get('net'),paid.get(doc.get('id'))) if doc.get('status')=='booked' and not correction else ''
         row['revision']=digest([ref,versions,selection,row['events'],row['version'],correction])
         results.append(row)

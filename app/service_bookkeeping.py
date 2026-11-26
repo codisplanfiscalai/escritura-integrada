@@ -32,6 +32,14 @@ def save(db,cid,uid,actor,payload):
 
 
 def apply(document,profile):
+    stored = document.get('service_bookkeeping',{})
+    if stored.get('manual'):
+        declared = stored['declared']
+        values = {'accounting':declared['gross'], **{field:declared.get(field) for field in FIELDS}}
+        values.update({key:item['value'] for key,item in stored.get('adjustments',{}).items() if key in values})
+        document['service_bookkeeping'] = {**stored,'values':values,
+            'profile':{'version':1,'source':'Valores conferidos no lançamento manual','accounting_only':False}}
+        return document
     if not profile['version']: raise DomainError('Cadastre o perfil de escrituração de serviços desta empresa.',409,'service_profile_required')
     taxes=document['taxes']; values={'accounting':document.get('total') or decimal_text(document['total_cents'])}
     adjustments=document.get('service_bookkeeping',{}).get('adjustments',{})

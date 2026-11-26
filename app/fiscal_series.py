@@ -33,6 +33,11 @@ def business_key(document):
         target = (document.get(party) or {}).get('tax_id')
         if target:
             return ':'.join(('nfse', document['environment'], target, document['direction'], document['key']))
+    service = document.get('service_bookkeeping') or {}
+    if document.get('model')=='NFSE' and service.get('manual') and not document.get('key'):
+        return 'manual-nfse:'+digest([service['target'], document['direction'], document['issuer']['tax_id'],
+            service['municipality'], document['issue_date'][:4],
+            canonical_series(document['series']), canonical_series(document['number'])])
     if document.get('key'):return 'key:'+document['key']
     identity={k:document.get(k,'') for k in IDENTITY_FIELDS}
     identity['series']=canonical_series(identity['series'])
@@ -47,6 +52,10 @@ def find_document(conn,cid,document,exclude_id=None):
                  (cid, document['key'], document['direction'], exclude_id or 0))
                  if json.loads(r['extra_json']).get('environment') == document['environment']
                  and json.loads(r['extra_json']).get(party, {}).get('tax_id') == document.get(party, {}).get('tax_id')]
+        if not found:
+            found = service_number_matches(conn,cid,document,exclude_id,manual_only=True)
+    elif document.get('model')=='NFSE' and (document.get('service_bookkeeping') or {}).get('manual'):
+        found = service_number_matches(conn,cid,document,exclude_id)
     elif document.get('key'):
         found=conn.execute('SELECT * FROM documents WHERE company_id=? AND business_key=? AND id<>?',(cid,'key:'+document['key'],exclude_id or 0)).fetchall()
     else:
@@ -55,6 +64,34 @@ def find_document(conn,cid,document,exclude_id=None):
         found=[r for r in candidates if canonical_series(r['series'])==canonical_series(document.get('series',''))]
     if len(found)>1:raise DomainError('Há documentos com identidade equivalente após padronizar a série. Confira as duplicidades; nenhum registro foi mesclado.',409,'series_identity_conflict')
     return found[0] if found else None
+
+def service_number_matches(conn,cid,document,exclude_id,manual_only=False):
+    """Hold a matching XML or handwritten record when one side has no national key."""
+    matches=[]
+    party = 'issuer' if document['direction']=='outgoing' else 'recipient'
+    target = document.get(party,{}).get('tax_id')
+    issuer = document.get('issuer',{}).get('tax_id')
+    if not target or not issuer:
+        return matches
+    service = document.get('service_bookkeeping') or {}
+    for row in conn.execute("""SELECT * FROM documents WHERE company_id=? AND model='NFSE' AND direction=?
+            AND ltrim(number,'0')=ltrim(?,'0') AND substr(issue_date,1,4)=? AND id<>?""",
+            (cid,document['direction'],document['number'],document['issue_date'][:4],exclude_id or 0)):
+        extra=json.loads(row['extra_json'])
+        old=extra.get('service_bookkeeping') or {}
+        if manual_only and (not old.get('manual') or row['key']):
+            continue
+        if extra.get('environment')!=document.get('environment'):
+            continue
+        if extra.get(party,{}).get('tax_id')!=target or extra.get('issuer',{}).get('tax_id')!=issuer:
+            continue
+        if old.get('municipality') and service.get('municipality') and old['municipality']!=service['municipality']:
+            continue
+        if row['series'] and document['series'] and canonical_series(row['series'])!=canonical_series(document['series']):
+            continue
+        matches.append(row)
+    return matches
+
 
 def payload_hash(values,taxes,items,extras=None,imported=False):
     from .core import digest,document_item_semantics
