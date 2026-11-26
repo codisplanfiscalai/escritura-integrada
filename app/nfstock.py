@@ -28,7 +28,8 @@ LIMIT, LEASE = 24 * 1024 * 1024, 15 * 60
 MODELS = {'55', '65', '57', 'NFE', 'NFCE', 'CTE'}
 ROOTS = {'{http://www.portalfiscal.inf.br/nfe}nfeProc',
          '{http://www.portalfiscal.inf.br/nfe}procEventoNFe',
-         '{http://www.portalfiscal.inf.br/cte}cteProc'}
+         '{http://www.portalfiscal.inf.br/cte}cteProc',
+         '{http://www.portalfiscal.inf.br/cte}procEventoCTe'}
 NO_XML = object()
 LOGGER = logging.getLogger(__name__)
 
