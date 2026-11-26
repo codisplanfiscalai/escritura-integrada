@@ -13,6 +13,7 @@ import tempfile
 import time
 import traceback
 import urllib.request
+from uuid import uuid4
 from playwright.sync_api import sync_playwright, expect
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,6 +26,22 @@ from test_reception_remote import MATRIX
 OUT = ROOT/'artifacts/document-preview'
 
 
+def preview_command(port, folder):
+    image = os.environ.get('ESCRITURA_PREVIEW_IMAGE')
+    if not image:
+        return None, [sys.executable, 'scripts/run_preview.py', '--port', str(port)], dict(
+            os.environ, ESCRITURA_DATA_DIR=folder, ESCRITURA_DEMO='1')
+    container = f'escritura-pdf-{uuid4().hex[:12]}'
+    command = [
+        'docker', 'run', '--rm', '--pull', 'never', '--name', container, '--read-only',
+        '--tmpfs', '/tmp:rw,nosuid,nodev',
+        '--tmpfs', '/data:rw,nosuid,nodev,uid=10001,gid=10001,mode=0700',
+        '--publish', f'127.0.0.1:{port}:8000', '--env', 'ESCRITURA_DEMO=1',
+        '--env', 'ESCRITURA_DATABASE_BACKEND=sqlite', '--env', 'ESCRITURA_DATA_DIR=/data', image,
+    ]
+    return container, command, os.environ.copy()
+
+
 def main():
     OUT.mkdir(parents=True,exist_ok=True)
     report={'ok':False,'checks':[],'console_errors':[],'console_warnings':[],'crashes':[],'before_escape':[]}
@@ -33,9 +50,11 @@ def main():
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
         url=f'http://127.0.0.1:{port}'
+        container, command, environment = preview_command(port, folder)
+        if container:
+            report['clean_image'] = environment['ESCRITURA_PREVIEW_IMAGE']
         with (OUT/'server.log').open('w') as log:
-            server=subprocess.Popen([sys.executable,'scripts/run_preview.py','--port',str(port)],cwd=ROOT,
-                env=dict(os.environ,ESCRITURA_DATA_DIR=folder,ESCRITURA_DEMO='1'),stdout=log,stderr=log)
+            server = subprocess.Popen(command, cwd=ROOT, env=environment, stdout=log, stderr=log)
             try:
                 for _ in range(100):
                     try:urllib.request.urlopen(url+'/api/health',timeout=1).close();break
@@ -286,7 +305,11 @@ def main():
                         (OUT/'failure.txt').write_text(page.locator('body').inner_text())
                     finally:browser.close()
             finally:
-                server.terminate();server.wait(timeout=15)
+                if container and server.poll() is None:
+                    subprocess.run(['docker', 'stop', '--time', '10', container], timeout=15, check=True)
+                elif not container:
+                    server.terminate()
+                server.wait(timeout=15)
                 (OUT/'report.json').write_text(json.dumps(report,indent=2,ensure_ascii=False))
     print(json.dumps(report,indent=2,ensure_ascii=False))
     return 0 if report['ok'] else 1

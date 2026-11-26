@@ -1,4 +1,5 @@
 """Build the application locally and prove DANFSe assets in a clean container."""
+import os
 from pathlib import Path
 import subprocess
 
@@ -36,6 +37,9 @@ sys.stdout.buffer.write(pdf)
         subprocess.run(['docker', 'run', '--rm', '--pull', 'never', '--network', 'none', '--read-only',
                         '--tmpfs', '/tmp:rw,nosuid,nodev', '-i', manifest['images']['app']['reference'],
                         'python', '-c', code], stdin=sample, stdout=pdf, check=True)
+    if github_output := os.environ.get('GITHUB_OUTPUT'):
+        with Path(github_output).open('a', encoding='utf-8') as stream:
+            print(f"image={manifest['images']['app']['reference']}", file=stream)
 
 
 if __name__ == '__main__':
