@@ -1,4 +1,5 @@
 """Exercise the first-access wizard provisioner and DPAPI on Windows."""
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -65,7 +66,7 @@ def certificate(root):
     return ctx, ca_path
 
 
-def run(executable):
+def run(executable, visual_directory=None):
     with TemporaryDirectory() as directory, ThreadingHTTPServer(('127.0.0.1',0),BindingAPI) as server:
         root = Path(directory)
         profile, folder = root/'perfil', root/'arquivos'
@@ -96,7 +97,7 @@ def run(executable):
             assert invoke('commit').returncode != 0
             assert TOKEN not in preview.stdout + installed.stdout + installed.stderr
             db = profile/'fila.db'
-            with sqlite3.connect(db) as connection:
+            with closing(sqlite3.connect(db)) as connection, connection:
                 stored, files = connection.execute('SELECT token,dirs FROM binding').fetchone()
                 assert stored.startswith('dpapi:v1:') and TOKEN not in stored
                 assert Path(json.loads(files)[0]).is_dir()
@@ -104,15 +105,33 @@ def run(executable):
                 connection.execute('UPDATE binding SET token=?',(TOKEN,))
                 connection.execute("INSERT INTO queue(sha,name,raw) VALUES('fixture','original.xml',x'3c783e')")
             subprocess.run([str(executable),'--health'],env=environment,check=True,timeout=70)
-            with sqlite3.connect(db) as connection:
+            with closing(sqlite3.connect(db)) as connection, connection:
                 migrated=connection.execute('SELECT token FROM binding').fetchone()[0]
                 assert migrated.startswith('dpapi:v1:') and TOKEN not in migrated
                 assert connection.execute('SELECT raw FROM queue').fetchone()[0]==b'<x>'
             print('Vínculo novo, CNPJ/token inválidos, DPAPI, migração do vínculo anterior e preservação da fila.')
+            if visual_directory:
+                assert sys.platform == 'win32'
+                assist = Path(__file__).with_name('probe-windows-visual.ps1')
+                visual_environment = dict(environment, ESCRITURA_SYNC_DATA_DIR=str(root/'perfil-assistente'),
+                                          SYNC_VISUAL_URL=config['url'], SYNC_VISUAL_TOKEN=TOKEN,
+                                          SYNC_VISUAL_CNPJ=CNPJ, SYNC_VISUAL_FOLDER=str(folder))
+                subprocess.run(['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',str(assist),
+                                '-Executable',str(executable),'-OutputDirectory',str(visual_directory)],
+                               env=visual_environment,check=True,timeout=110)
+                with closing(sqlite3.connect(root/'perfil-assistente'/'fila.db')) as connection:
+                    saved = connection.execute('SELECT est,token,dirs FROM binding').fetchone()
+                    assert saved and saved[0] == CNPJ and saved[1].startswith('dpapi:v1:')
+                    configured_folders = json.loads(saved[2])
+                    assert len(configured_folders) == 1
+                    # Rust canonicalizes to the extended Windows path form. Compare
+                    # filesystem identity so equivalent aliases name the same folder.
+                    assert folder.samefile(configured_folders[0])
+                print('Assistente visual configurou o vínculo com confirmação real da janela.')
         finally:
             server.shutdown()
             thread.join(timeout=5)
 
 
 if __name__=='__main__':
-    run(Path(sys.argv[1]))
+    run(Path(sys.argv[1]), Path(sys.argv[2]).resolve() if len(sys.argv)>2 else None)

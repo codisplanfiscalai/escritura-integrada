@@ -118,10 +118,11 @@ class ArtifactGatesTests(unittest.TestCase):
                                 ('macOS-x64', 'macos-x64.dmg'), ('Linux-amd64', 'linux-amd64.deb')):
             folder = sync / ('Escritura-Sync-' + label)
             folder.mkdir(parents=True)
-            package = folder / filename
+            input_name = 'Escritura Sync_0.5.0_x64-setup.exe' if label == 'Windows-x64' else filename
+            package = folder / input_name
             package.write_bytes(label.encode())
             digest = file_hash(package)
-            (folder / 'SHA256SUMS.txt').write_text(f'{digest}  {filename}\n', encoding='ascii')
+            (folder / 'SHA256SUMS.txt').write_text(f'{digest}  {input_name}\n', encoding='ascii')
             expected[self.prefix + 'sync-0.5.0-' + filename] = digest
 
         result = self.assemble(sync_dir=sync)

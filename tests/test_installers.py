@@ -21,7 +21,7 @@ def fixture(root):
         folder = source / ('Escritura-Sync-' + label)
         folder.mkdir(parents=True)
         payload = label.encode()
-        name = 'setup' + extension
+        name = 'Escritura Sync_0.5.0_x64-setup.exe' if label == 'Windows-x64' else 'setup' + extension
         (folder / name).write_bytes(payload)
         (folder / 'SHA256SUMS.txt').write_text(sha256(payload).hexdigest() + '  ' + name + '\n')
     prefix = 'EscrituraIntegrada-0.9.1-dev.12'
@@ -64,6 +64,11 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(sha256(response.content).hexdigest(), row['sha256'])
             self.assertIn('attachment;', response.headers['content-disposition'])
             self.assertEqual(client.get('/api/downloads/EscrituraIntegrada-0.9.1-dev.12-windows-x64.zip').status_code, 404)
+
+    def test_sync_windows_asset_from_a_different_version_aborts_staging(self):
+        with self.assertRaisesRegex(ValueError, 'não corresponde à versão 0.6.0'):
+            prepare(self.source, self.bundle, '0.6.0')
+        self.assertEqual(installers.catalog(), [])
 
     def test_sync_artifact_with_wrong_hash_aborts_staging(self):
         installer = next((self.source / 'Escritura-Sync-Windows-x64').glob('*.exe'))

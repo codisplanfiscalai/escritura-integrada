@@ -52,6 +52,7 @@ function Add-Field([string]$Label, [int]$Top, [int]$Height, [bool]$Multiline = $
     $labelControl.SetBounds(18, $Top, 552, 20)
     $form.Controls.Add($labelControl)
     $inputControl = New-Object Windows.Forms.TextBox
+    $inputControl.AccessibleName = $Label
     $inputControl.Multiline = $Multiline
     $inputControl.SetBounds(18, $Top + 22, 552, $Height)
     $form.Controls.Add($inputControl)
