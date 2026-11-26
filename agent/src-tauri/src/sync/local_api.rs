@@ -487,7 +487,6 @@ async fn listen() -> Result<()> {
                         let _ = timeout(
                             Duration::from_secs(45),
                             http1::Builder::new()
-                                .keep_alive(false)
                                 .serve_connection(TokioIo::new(socket), handler)
                                 .with_upgrades(),
                         )
