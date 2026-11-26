@@ -87,7 +87,7 @@ function issue(action: string, id: number | null = null) {
 </script>
 <template>
   <BasePage class="sync-module"
-    :title="sources ? 'API e webhook' : 'Inicialização e serviço'"
+    :title="sources ? 'API, webhook e WebSocket' : 'Inicialização e serviço'"
     eyebrow="Configuração"
     :icon="sources ? 'plug' : 'settings'"
   >
@@ -185,6 +185,7 @@ function issue(action: string, id: number | null = null) {
             >Canal<select v-model="channel">
               <option value="api">API local</option>
               <option value="webhook">Webhook</option>
+              <option value="websocket">WebSocket fiscal</option>
             </select></label
           >
           <div>
@@ -243,9 +244,12 @@ function issue(action: string, id: number | null = null) {
           </tbody>
         </table>
         <h3>Endereços para o ERP</h3>
+        <p>O WebSocket fiscal usa a porta da API local e o token da origem WebSocket.
+          Envie uma mensagem JSON com <code>filename</code> e <code>content_base64</code>.</p>
         <p>
           <code>POST {{ base }}/v1/arquivos</code> ·
-          <code>POST {{ base }}/webhooks/arquivos</code>
+          <code>POST {{ base }}/webhooks/arquivos</code> ·
+          <code>WS ws://127.0.0.1:{{ config.port }}/v1/arquivos/ws</code>
         </p>
         <p>
           Envie o arquivo no corpo, com os cabeçalhos

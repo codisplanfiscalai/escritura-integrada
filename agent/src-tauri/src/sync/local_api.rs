@@ -1,4 +1,4 @@
-//! Os dois pontos de entrada locais compartilham o supervisor e a fila do monitor.
+//! API, webhook e WebSocket fiscais usam o mesmo supervisor e a fila do monitor.
 use crate::{access, instance, monitor, queue};
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -14,7 +14,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{sync::Arc, time::Duration};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
 use tokio::{net::TcpListener, sync::Semaphore, time::timeout};
 
 #[derive(Deserialize, Serialize)]
@@ -83,7 +83,7 @@ pub fn credential(
     match (action, id) {
         ("create", None) => {
             ensure!(
-                matches!(channel, "api" | "webhook") && !name.trim().is_empty() && name.len() <= 80,
+                matches!(channel, "api" | "webhook" | "websocket") && !name.trim().is_empty() && name.len() <= 80,
                 "Nome ou canal inválido"
             );
             db.execute(
@@ -112,7 +112,7 @@ pub fn credential(
     Ok(json!({"token":token}))
 }
 fn source(db: &Connection, hash: &str, channel: &str) -> Result<Option<String>> {
-    Ok(db.query_row("SELECT s.id,s.channel FROM local_sources s,sync_options o WHERE s.digest=? AND s.channel=? AND s.active=1 AND ((s.channel='api' AND o.api=1) OR (s.channel='webhook' AND o.webhook=1)) AND EXISTS(SELECT 1 FROM binding)",
+    Ok(db.query_row("SELECT s.id,s.channel FROM local_sources s,sync_options o WHERE s.digest=? AND s.channel=? AND s.active=1 AND ((s.channel IN ('api','websocket') AND o.api=1) OR (s.channel='webhook' AND o.webhook=1)) AND EXISTS(SELECT 1 FROM binding)",
         params![hash,channel],|r|Ok(format!("{}:{}",r.get::<_,String>(1)?,r.get::<_,i64>(0)?))).optional()?)
 }
 type Reply = Response<Full<Bytes>>;
@@ -218,33 +218,40 @@ async fn handle(request: Request<axum::body::Body>) -> Result<Reply> {
             bytes.extend_from_slice(&data);
         }
     }
-    let (name, raw) = if envelope {
-        #[derive(Deserialize)]
-        struct Envelope {
-            filename: String,
-            content_base64: String,
-        }
-        let Ok(e) = serde_json::from_slice::<Envelope>(&bytes) else {
-            return Ok(fail(422, "Envelope JSON inválido"));
-        };
-        let Ok(raw) = STANDARD.decode(e.content_base64) else {
-            return Ok(fail(422, "Conteúdo base64 inválido"));
-        };
-        (e.filename, raw)
-    } else {
-        (filename.unwrap_or_default(), bytes)
+    if envelope {
+        return enqueue_envelope(&hash, channel, &bytes);
+    }
+    enqueue(&hash, channel, &filename.unwrap_or_default(), &bytes)
+}
+
+#[derive(Deserialize)]
+struct FileEnvelope {
+    filename: String,
+    content_base64: String,
+}
+
+fn enqueue_envelope(hash: &str, channel: &str, bytes: &[u8]) -> Result<Reply> {
+    let Ok(envelope) = serde_json::from_slice::<FileEnvelope>(bytes) else {
+        return Ok(fail(422, "Envelope JSON inválido"));
     };
+    let Ok(raw) = STANDARD.decode(envelope.content_base64) else {
+        return Ok(fail(422, "Conteúdo base64 inválido"));
+    };
+    enqueue(hash, channel, &envelope.filename, &raw)
+}
+
+fn enqueue(hash: &str, channel: &str, name: &str, raw: &[u8]) -> Result<Reply> {
     if raw.len() as u64 > queue::LIMIT {
         return Ok(fail(413, "Arquivo acima do limite"));
     }
     let mut db = queue::open()?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    if source(&tx, &hash, channel)?.is_none() {
+    let Some(label) = source(&tx, hash, channel)? else {
         return Ok(fail(401, "Origem revogada"));
-    }
+    };
     let known: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM queue WHERE sha=?)",
-        [format!("{:x}", Sha256::digest(&raw))],
+        [format!("{:x}", Sha256::digest(raw))],
         |r| r.get(0),
     )?;
     let limit = 512_i64 * 1024 * 1024;
@@ -261,7 +268,7 @@ async fn handle(request: Request<axum::body::Body>) -> Result<Reply> {
             "Fila local cheia; tente novamente após sincronizar",
         ));
     }
-    let (sha, added) = match monitor::enqueue(&tx, &name, &label, &raw) {
+    let (sha, added) = match monitor::enqueue(&tx, name, &label, raw) {
         Ok(v) => v,
         Err(e) if e.downcast_ref::<rusqlite::Error>().is_none() => {
             return Ok(fail(422, &e.to_string()))
@@ -335,10 +342,88 @@ pub(crate) fn routes() -> axum::Router {
     }
     axum::Router::new()
         .route("/v1/arquivos", post(receive))
+        .route("/v1/arquivos/ws", get(fiscal_websocket))
         .route("/v1/recibos/:sha", get(receive))
         .route("/webhooks/arquivos", post(receive))
         .route("/webhooks/recibos/:sha", get(receive))
 }
+async fn fiscal_websocket(
+    ws: axum::extract::ws::WebSocketUpgrade,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<SocketAddr>,
+    headers: axum::http::HeaderMap,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if !peer.ip().is_loopback() {
+        return fail(403, "O receptor WebSocket fiscal aceita conexões locais.").into_response();
+    }
+    let token = headers
+        .get("authorization")
+        .and_then(|header| header.to_str().ok())
+        .and_then(|header| header.strip_prefix("Bearer "))
+        .filter(|value| !value.is_empty() && value.len() <= 128);
+    let Some(token) = token else {
+        return fail(401, "Token WebSocket inválido").into_response();
+    };
+    let hash = format!("{:x}", Sha256::digest(token.as_bytes()));
+    let credential = hash.clone();
+    let authorized =
+        tokio::task::spawn_blocking(move || source(&queue::open()?, &credential, "websocket"))
+            .await;
+    match authorized {
+        Ok(Ok(Some(_))) => (),
+        Ok(Ok(None)) => return fail(401, "Token WebSocket inválido").into_response(),
+        _ => return fail(503, "Receptor indisponível").into_response(),
+    }
+    static SOCKETS: std::sync::OnceLock<Arc<Semaphore>> = std::sync::OnceLock::new();
+    let Ok(slot) = SOCKETS
+        .get_or_init(|| Arc::new(Semaphore::new(8)))
+        .clone()
+        .try_acquire_owned()
+    else {
+        return fail(429, "Receptor ocupado").into_response();
+    };
+    let limit = (queue::LIMIT * 4 / 3 + 1024) as usize;
+    ws.max_frame_size(limit)
+        .max_message_size(limit)
+        .on_upgrade(move |socket| async move {
+            let _slot = slot;
+            receive_fiscal_messages(socket, hash).await;
+        })
+}
+
+async fn receive_fiscal_messages(mut socket: axum::extract::ws::WebSocket, hash: String) {
+    use axum::extract::ws::Message;
+    while let Ok(Some(Ok(message))) = timeout(Duration::from_secs(60), socket.recv()).await {
+        let reply = match message {
+            Message::Text(text) => {
+                let credential = hash.clone();
+                match tokio::task::spawn_blocking(move || {
+                    enqueue_envelope(&credential, "websocket", text.as_bytes())
+                })
+                .await
+                {
+                    Ok(Ok(response)) => response,
+                    _ => fail(503, "Armazenamento local indisponível"),
+                }
+            }
+            Message::Close(_) => break,
+            Message::Binary(_) => fail(422, "Envie um envelope JSON em mensagem de texto."),
+            _ => continue,
+        };
+        let status = reply.status().as_u16();
+        let bytes = reply.into_body().collect().await.unwrap().to_bytes();
+        let result: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+        let text = json!({"status":status,"result":result}).to_string();
+        if !matches!(
+            timeout(Duration::from_secs(10), socket.send(Message::Text(text))).await,
+            Ok(Ok(()))
+        ) || status == 401
+        {
+            break;
+        }
+    }
+}
+
 async fn listen() -> Result<()> {
     let permits = Arc::new(Semaphore::new(8));
     let mut bound: Option<(u16, TcpListener, axum::Router)> = None;
@@ -385,20 +470,22 @@ async fn listen() -> Result<()> {
         }
         drop(db);
         if let Some((_, listener, router)) = &bound {
-            if let Ok(Ok((socket, _))) = timeout(Duration::from_secs(1), listener.accept()).await {
+            if let Ok(Ok((socket, peer))) = timeout(Duration::from_secs(1), listener.accept()).await {
                 if let Ok(permit) = permits.clone().try_acquire_owned() {
                     let router = router.clone();
                     tokio::spawn(async move {
                         let _permit = permit;
-                        let handler = service_fn(move |req: Request<Incoming>| {
+                        let handler = service_fn(move |mut req: Request<Incoming>| {
                             use tower_service::Service;
+                            req.extensions_mut().insert(axum::extract::ConnectInfo(peer));
                             router.clone().call(req.map(axum::body::Body::new))
                         });
                         let _ = timeout(
                             Duration::from_secs(45),
                             http1::Builder::new()
                                 .keep_alive(false)
-                                .serve_connection(TokioIo::new(socket), handler),
+                                .serve_connection(TokioIo::new(socket), handler)
+                                .with_upgrades(),
                         )
                         .await;
                     });

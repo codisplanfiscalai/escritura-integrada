@@ -172,6 +172,7 @@ pub fn status(db: &Connection) -> Result<Value> {
             SELECT DISTINCT sha, CASE
                 WHEN source LIKE 'api:%' THEN 'API local'
                 WHEN source LIKE 'webhook:%' THEN 'Webhook local'
+                WHEN source LIKE 'websocket:%' THEN 'WebSocket fiscal'
                 ELSE 'Pastas monitoradas' END AS channel, received
             FROM captures
         ), files_by_channel AS (
