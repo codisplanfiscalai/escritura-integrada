@@ -198,7 +198,12 @@ class AssistedTests(unittest.TestCase):
             with self.core.db.transaction() as c:
                 c.execute("UPDATE rtc_requests SET next_try=0")
             self.assertTrue(step(self.core.db))
-            self.assertEqual(400, self.dashboard()["totals"]["due"])
+            dashboard = self.dashboard()
+            self.assertEqual(400, dashboard["totals"]["due"])
+            completed = dashboard["jobs"][0]
+            self.assertEqual("SYNTHETIC-TICKET", completed["ticket"])
+            self.assertEqual(dashboard["last"], completed["last_return"])
+            self.assertIsNotNone(completed["last_return"])
             for i in range(3):
                 self.assertEqual(200, enqueue().status_code)
                 with self.core.db.transaction() as c:

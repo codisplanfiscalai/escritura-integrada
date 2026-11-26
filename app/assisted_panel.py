@@ -197,8 +197,12 @@ def panel(conn, cid, env, pa, page=1, query="", status="", source="api", channel
     jobs = [
         dict(r)
         for r in conn.execute(
-            """SELECT id,kind,state,ticket,created,detail FROM rtc_requests
-                  WHERE company_id=? AND env=? ORDER BY id DESC LIMIT 12""",
+            """SELECT r.id,r.kind,r.state,r.ticket,r.created,r.detail,
+                     (SELECT max(f.acquired) FROM rtc_files f
+                       WHERE f.company_id=r.company_id AND f.env=r.env AND f.kind=r.kind
+                         AND f.origin='API RFB' AND f.ticket=r.ticket) AS last_return
+                  FROM rtc_requests r
+                  WHERE r.company_id=? AND r.env=? ORDER BY r.id DESC LIMIT 12""",
             (cid, env),
         )
     ]

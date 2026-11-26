@@ -1,9 +1,12 @@
 <script setup>
-import {ref,watch} from 'vue';
+import {nextTick,ref,watch} from 'vue';
+import Icon from './Icon.vue';
+import {dateTime} from '../lib/assisted-presentation';
 import {api,can,scope,state,navigate} from '../lib/workspace';
 const props=defineProps({env:String,period:String});
 const postingLabel={pending:'Escrituração na fila',booked:'Escriturado',existing:'Já escriturado',review:'Conferência fiscal'};
 const batches=ref([]),detail=ref(null),selected=ref([]),message=ref(''),offset=ref(0),busy=ref(false);
+const selectedKey=ref(''), reading=ref(false), detailHeading=ref(null);
 const units=ref([]),unit=ref(null),token=ref('');
 let generation=0;
 async function loadUnits(){
@@ -16,13 +19,21 @@ async function issue(){
 }
 
 async function refresh(){
- const rev=++generation; detail.value=null;selected.value=[];message.value='';batches.value=[];
+ const rev=++generation; detail.value=null;selectedKey.value='';reading.value=false;selected.value=[];message.value='';batches.value=[];
+ if(!state.companyId)return;
  try{const data=await api(scope('/assisted/inbox?'+new URLSearchParams({env:props.env,offset:offset.value})));if(rev===generation)batches.value=data;}catch(e){if(rev===generation)message.value=e.message}
 }
 watch(()=>[state.companyId,props.env,props.period],()=>{offset.value=0;token.value='';unit.value=null;units.value=[];refresh()},{immediate:true});
 async function open(key){
- const rev=++generation;detail.value=null;selected.value=[];
- try{const data=await api(scope('/assisted/inbox/'+key));if(rev===generation)detail.value=data;}catch(e){if(rev===generation)message.value=e.message}
+ const rev=++generation;detail.value=null;selected.value=[];selectedKey.value=key;reading.value=true;message.value='';
+ try {
+  const data=await api(scope('/assisted/inbox/'+key));
+  if(rev===generation){
+   detail.value=data;
+   if(matchMedia('(max-width: 950px)').matches) nextTick(()=>detailHeading.value?.focus());
+  }
+ } catch(e){if(rev===generation)message.value=e.message;}
+ finally{if(rev===generation)reading.value=false;}
 }
 async function run(mode){
  const rev=generation, key=detail.value.protocol;busy.value=true;
@@ -34,9 +45,82 @@ async function run(mode){
  }catch(e){if(rev===generation)message.value=e.message}finally{busy.value=false}
 }
 </script>
-<template><section class="panel"><header class="section-heading"><h2>Recepção de integrações</h2><button class="button" @click="refresh">Atualizar</button></header><details v-if="can('system.integrations','create')" @toggle="e=>{if(e.target.open)loadUnits();else token=''}"><summary>Credencial de recepção</summary><label>Estabelecimento <select v-model="unit"><option :value="null">CNPJ principal da empresa ativa</option><option v-for="u in units" :key="u.id" :value="u.id">{{u.tax_id}} · {{u.name}}</option></select></label><button class="button" :disabled="busy" @click="issue">Emitir credencial por 30 dias</button><label v-if="token">Copie agora para a instalação ou ERP autorizado <input readonly :value="token" @focus="$event.target.select()"></label></details><p role="status">{{message}}</p>
-<table><thead><tr><th>Recebido em</th><th>Fonte</th><th>Estabelecimento</th><th>Arquivo</th><th>Estado</th></tr></thead><tbody><tr v-for="b in batches" :key="b.protocol"><td>{{new Date(b.created).toLocaleString('pt-BR')}}</td><td>{{b.origin}}</td><td>{{b.establishment}}</td><td><button class="button small" @click="open(b.protocol)">{{b.filename}}</button></td><td>{{b.state}}</td></tr></tbody></table>
-<p v-if="!batches.length">Nenhum lote neste ambiente.</p>
-<button class="button" :disabled="!offset" @click="offset-=100;refresh()">Anterior</button> <button class="button" :disabled="batches.length<100" @click="offset+=100;refresh()">Próxima</button>
-<div v-if="detail"><h3>Protocolo {{detail.protocol}}</h3><a v-if="can('fiscal.imports','export')" :href="'/api'+scope('/assisted/inbox/'+detail.protocol+'/original')" download>Baixar original</a><p>{{detail.detail}}</p><table><thead><tr><th>Selecionar</th><th>Arquivo</th><th>Leiaute</th><th>Competência</th><th>Resultado</th></tr></thead><tbody><tr v-for="f in detail.files" :key="f.position"><td><input type="checkbox" v-model="selected" :value="f.position" :disabled="f.state!=='disponivel'||['booked','existing'].includes(f.automatic_posting?.status)||f.competence!==period||env!=='beta-producao'"></td><td>{{f.filename}} <a v-if="can('fiscal.imports','export')" class="button small"
-  :href="'/api'+scope('/assisted/inbox/'+detail.protocol+'/original?position='+f.position)" download>Baixar arquivo</a></td><td>{{f.layout}} {{f.version}}</td><td>{{f.competence}}</td><td>{{postingLabel[f.automatic_posting?.status] || f.detail || f.state}}<small v-if="f.automatic_posting?.reason"> · {{f.automatic_posting.reason}}</small><details v-if="f.calculated?.length"><summary>Cálculo do Escritura por item</summary><p v-for="r in f.calculated" :key="r.item+r.tax">Item {{r.item}} · {{r.tax}} · {{r.amount==null?'Sem cálculo':(r.amount/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}} · {{r.reason}} <span v-if="r.rule">· Regra {{r.rule}} v{{r.version}}</span></p></details></td></tr></tbody></table><div class="actions" v-if="can('fiscal.imports','import')"><button class="button" :disabled="busy" @click="run('reprocess')">Reprocessar</button><button class="button primary" :disabled="!selected.length||busy" @click="run('preview')">Preparar prévia</button><button class="button" @click="navigate('imports')">Importações fiscais</button></div></div></section></template>
+<template>
+  <section class="rtc-workbench-head rtc-panel-heading">
+    <div><h2>Recepção de integrações</h2><p class="rtc-note">Acompanhe a entrada e o processamento de arquivos enviados ao Escritura.</p></div>
+    <button class="button small" type="button" @click="refresh"><Icon name="refresh" :size="14"/> Atualizar</button>
+  </section>
+  <details v-if="can('system.integrations','create')" class="panel rtc-credential"
+    @toggle="e=>{if(e.target.open)loadUnits();else token=''}">
+    <summary>Credencial de recepção</summary>
+    <div class="rtc-editor-form">
+      <label>Estabelecimento <select v-model="unit"><option :value="null">CNPJ principal da empresa ativa</option><option v-for="u in units" :key="u.id" :value="u.id">{{u.tax_id}} · {{u.name}}</option></select></label>
+      <button class="button small" type="button" :disabled="busy" @click="issue">Emitir credencial por 30 dias</button>
+      <label v-if="token">Copie agora para a instalação ou ERP autorizado <input readonly :value="token" @focus="$event.target.select()"></label>
+    </div>
+  </details>
+  <p v-if="message" class="message subtle" role="status">{{message}}</p>
+  <div class="rtc-workbench rtc-inbox">
+    <section class="panel rtc-queue">
+      <header class="rtc-block-heading"><h3>Fila de lotes</h3></header>
+      <p v-if="!batches.length" class="rtc-empty">Nenhum lote neste ambiente.</p>
+      <ul class="rtc-picker">
+        <li v-for="batch in batches" :key="batch.protocol">
+          <button type="button" :aria-current="selectedKey === batch.protocol ? 'true' : undefined" @click="open(batch.protocol)">
+            <strong>{{ batch.filename }}</strong>
+            <span class="badge rtc-status" :data-tone="['erro','rejeitado'].includes(batch.state) ? 'exception' : 'neutral'">{{ batch.state }}</span>
+            <small>{{ batch.origin }} · {{ dateTime(batch.created) }}</small>
+          </button>
+        </li>
+      </ul>
+      <div class="table-footer rtc-footer">
+        <button class="button small" type="button" :disabled="!offset" @click="offset-=100;refresh()">Anterior</button>
+        <button class="button small" type="button" :disabled="batches.length<100" @click="offset+=100;refresh()">Próxima</button>
+      </div>
+    </section>
+    <section v-if="detail" class="panel rtc-workbench-detail">
+      <header class="rtc-panel-heading">
+        <div><h3 ref="detailHeading" tabindex="-1">{{ detail.filename }}</h3><p class="rtc-note rtc-wrap">Protocolo {{ detail.protocol }}</p></div>
+        <a v-if="can('fiscal.imports','export')" class="text-button" :href="'/api'+scope('/assisted/inbox/'+detail.protocol+'/original')" download>Baixar original</a>
+      </header>
+      <dl class="rtc-flow-values">
+        <div><dt>Origem</dt><dd>{{ detail.origin }}</dd></div>
+        <div><dt>Recebido em</dt><dd>{{ dateTime(detail.created) }}</dd></div>
+        <div><dt>Processamento</dt><dd>{{ detail.state }}</dd></div>
+        <div><dt>Estabelecimento</dt><dd>{{ detail.establishment }}</dd></div>
+      </dl>
+      <p v-if="detail.detail" class="rtc-job-detail"><strong>Resultado do processamento</strong> {{ detail.detail }}</p>
+      <div class="rtc-panel-heading rtc-detail-section">
+        <h3>Arquivos do lote</h3>
+        <div v-if="can('fiscal.imports','import')" class="rtc-inline-actions">
+          <button class="text-button" type="button" :disabled="busy" @click="run('reprocess')">Reprocessar</button>
+          <button class="button small" type="button" :disabled="!selected.length||busy" @click="run('preview')">Preparar prévia</button>
+          <button class="text-button" type="button" @click="navigate('imports')">Importações fiscais</button>
+        </div>
+      </div>
+      <p v-if="!detail.files.length" class="rtc-note">Nenhum arquivo disponível neste lote.</p>
+      <ul class="rtc-file-list">
+        <li v-for="file in detail.files" :key="file.position">
+          <div class="rtc-panel-heading">
+            <label class="rtc-inline-check">
+              <input type="checkbox" v-model="selected" :value="file.position" :disabled="file.state!=='disponivel'||['booked','existing'].includes(file.automatic_posting?.status)||file.competence!==period||env!=='beta-producao'"> {{ file.filename }}
+            </label>
+            <a v-if="can('fiscal.imports','export')" class="text-button" :href="'/api'+scope('/assisted/inbox/'+detail.protocol+'/original?position='+file.position)" download>Baixar arquivo</a>
+          </div>
+          <p class="rtc-note">{{ [file.layout, file.version, file.competence].filter(Boolean).join(' · ') }}</p>
+          <p>{{ postingLabel[file.automatic_posting?.status] || file.detail || file.state }}</p>
+          <p v-if="file.automatic_posting?.reason" class="rtc-note">{{file.automatic_posting.reason}}</p>
+          <details v-if="file.calculated?.length">
+            <summary>Cálculo do Escritura por item</summary>
+            <p v-for="result in file.calculated" :key="result.item+result.tax">Item {{result.item}} · {{result.tax}} · {{result.amount==null?'Sem cálculo':(result.amount/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}} · {{result.reason}} <span v-if="result.rule">· Regra {{result.rule}} v{{result.version}}</span></p>
+          </details>
+        </li>
+      </ul>
+    </section>
+    <section v-else class="panel rtc-detail-empty">
+      <Icon :name="reading ? 'loading' : 'folder'" :size="24"/>
+      <h3>{{ reading ? 'Carregando lote…' : 'Detalhe do lote' }}</h3>
+      <p v-if="!reading" class="rtc-note">Selecione um lote para ver origem, processamento e arquivos.</p>
+    </section>
+  </div>
+</template>
