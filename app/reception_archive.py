@@ -41,17 +41,46 @@ def project(cid,provider,environment,occurrences):
     return sorted(records.values(),key=lambda g:order(g['occurrences'][-1]),reverse=True)
 
 
-def matches(item,year,query='',direction='',competence=''):
+def category_of(item):
+    if item.get('kind') == 'event' or item.get('document_type') == 'EVENTO':
+        return 'events'
+    if item.get('kind') in {'full_xml','summary'} or item.get('document_type') == 'NFSE':
+        return 'documents'
+    return 'other'
+
+
+def associate_events(groups, year):
+    documents = {}
+    for group in groups:
+        candidates = [item for item in group['occurrences'] if matches(item,year,category='documents')]
+        for item in candidates:
+            if item.get('content_verified') and item.get('xml_access_key'):
+                key = item['xml_access_key']
+                # Prefer the complete XML when the same invoice has a summary.
+                if key not in documents or item.get('kind') != 'summary':
+                    documents[key] = group['record_id']
+    for group in groups:
+        for item in group['occurrences']:
+            if category_of(item) == 'events':
+                item['linked_record_id'] = documents.get(item.get('event_document_key'))
+
+
+def matches(item,year,query='',direction='',competence='',category=''):
     if year is not None and str(item['reference_period'])[:4]!=str(year):return False
-    if direction and item.get('direction')!=direction and not (direction in {'issued','received'} and item.get('direction')=='both'):return False
+    if category and category_of(item)!=category:return False
+    role = item.get('direction')
+    if direction == 'both' and role not in {'issued','received','both'}:return False
+    if direction in {'issued','received'} and role not in {direction,'both'}:return False
+    if direction == 'intermediary' and 'intermediary' not in item.get('company_roles',[]):return False
+    if direction == 'unknown' and (role!='unknown' or 'intermediary' in item.get('company_roles',[])):return False
     if competence and not str(item.get('declared_competence','')).startswith(competence):return False
     term=query.casefold().strip()
-    searchable=('nsu','schema','kind','document_type','access_key','generation_time','direction','company_roles','issuer_name','issuer_tax_id','issue_date','declared_competence','number','xml_access_key','sha256','receipt_key')
+    searchable=('nsu','schema','kind','document_type','access_key','generation_time','direction','company_roles','issuer_name','issuer_tax_id','issue_date','declared_competence','number','xml_access_key','sha256','receipt_key','event_type','event_code','event_document_key')
     return not term or term in ' '.join(str(item.get(k,'')) for k in searchable).casefold()
 
 
-def select(group,year,query='',direction='',competence=''):
-    candidates=[i for i in group['occurrences'] if matches(i,year,query,direction,competence)]
+def select(group,year,query='',direction='',competence='',category=''):
+    candidates=[i for i in group['occurrences'] if matches(i,year,query,direction,competence,category)]
     if not candidates:return None
     return decorate(group,candidates[0],len(candidates))
 

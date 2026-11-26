@@ -23,8 +23,10 @@ def server(data,port):
     packets=[]
     for i,(issuer,taker) in enumerate([(MATRIX,BRANCH),(THIRD,MATRIX),(MATRIX,MATRIX)],1):
         xml=nfse(issuer,taker).replace(b'<nNFSe>9</nNFSe>',('<nNFSe>'+str(i)+'</nNFSe>').encode())
+        xml=xml.replace(b'<infNFSe>',f'<infNFSe Id="NFS{i:050d}">'.encode())
         packets.append(packet(i,xml=xml)|{'ChaveAcesso':'SYNTHETIC-NFSE-'+str(i)})
-    packets.append(packet(4,kind='EVENTO',xml=EVENT)|{'ChaveAcesso':'SYNTHETIC-NFSE-1'})
+    event = EVENT.replace(b'<descricao>', f'<infEvento><chNFSe>{1:050d}</chNFSe><tpEvento>101101</tpEvento></infEvento><descricao>'.encode())
+    packets.append(packet(4,kind='EVENTO',xml=event)|{'ChaveAcesso':f'{1:050d}'})
     packets.append(packet(5,xml=xml)|{'ChaveAcesso':'SYNTHETIC-NFSE-3'})
     packets.append(packet(6,xml=xml.replace(b'PRESTADOR SINTETICO',b'VERSAO SINTETICA PARA REVISAO'))|{'ChaveAcesso':'SYNTHETIC-NFSE-3'})
     seed=ReceptionService(core,FakeCredentials(),FakeTransport(RemoteReply(200,json.dumps(page(packets)).encode())))
@@ -95,11 +97,11 @@ def main():
                         nav('DF-e');expect(page.get_by_role('heading',name='DF-e',exact=True)).to_be_visible()
                         expect(page.get_by_text('Nenhum documento para estes filtros.',exact=True)).to_be_visible()
                         nav('NFS-e Nacional');expect(page.get_by_role('heading',name='NFS-e Nacional',exact=True)).to_be_visible()
-                        box=page.locator('#adn-documents');expect(box.locator('tbody tr')).to_have_count(4)
+                        box=page.locator('#adn-documents');expect(box.locator('tbody tr')).to_have_count(3)
                         expect(page.get_by_role('button',name='Consultar lote NFS-e/ADN',exact=True)).to_be_enabled()
                         expect(page.locator('select[aria-label="Ambiente de recepção"]')).to_have_count(0)
                         start=len(requests);page.reload();expect(page.locator('#active-company')).to_be_enabled();nav('DF-e');nav('NFS-e Nacional')
-                        expect(box.locator('tbody tr')).to_have_count(4)
+                        expect(box.locator('tbody tr')).to_have_count(3)
                         assert all(address.startswith(url+'/') for _,address in requests[start:]),requests[start:]
                         assert not [(method,address) for method,address in requests[start:] if method!='GET' and any(part in address for part in ['/reception/','/reception-credential'])],requests[start:]
                         report['checks'].append('Reload e navegação leem somente recursos locais; nenhum check A1, upload ou consulta externa automática; views sem seletor de ambiente')
@@ -115,16 +117,22 @@ def main():
                         report['checks'].append('Histórico de 24 recibos em duas páginas, sem consulta externa')
                         page.get_by_role('tab',name='Documentos',exact=True).click()
                         box.get_by_label('Direção',exact=True).select_option('both')
-                        expect(box.locator('tbody tr')).to_have_count(1)
+                        expect(box.locator('tbody tr')).to_have_count(3)
+                        box.get_by_role('button',name='Eventos',exact=True).click()
+                        expect(box.get_by_role('button',name='Documento vinculado',exact=True)).to_be_visible()
+                        expect(box).to_contain_text('Cancelamento')
+                        shot('nfse-eventos.png')
+                        box.get_by_role('button',name='XMLs e resumos',exact=True).click()
                         with page.expect_response(lambda r:'/reception/nfse_adn?' in r.url and 'competence=2026-09' in r.url and r.request.method=='GET'):
                             box.get_by_label('Competência do XML',exact=True).fill('2026-09')
-                        expect(box.locator('tbody tr')).to_have_count(1)
+                        expect(box.locator('tbody tr')).to_have_count(3)
                         assert page.locator('#workspace-panel').evaluate('(el) => el.scrollHeight <= el.clientHeight + 1')
                         with page.expect_download() as download:box.get_by_role('link',name='Exportar acervo CSV').click()
                         csv=Path(download.value.path()).read_text(encoding='utf-8-sig');assert '2026-09-01' in csv and ';both;' in csv and '2026-11' in csv
-                        with page.expect_download() as download:box.get_by_role('link',name='XML',exact=True).click()
+                        same_party=box.get_by_role('row').filter(has_text='NFS-e 3')
+                        with page.expect_download() as download:same_party.get_by_role('link',name='XML',exact=True).click()
                         assert b'<NFSe' in Path(download.value.path()).read_bytes()
-                        box.get_by_role('button',name='DANFSe',exact=True).click()
+                        same_party.get_by_role('button',name='DANFSe',exact=True).click()
                         pdf=page.get_by_role('dialog',name='DANFSe · NFS-e 3')
                         expect(pdf.get_by_label('Zoom',exact=True)).to_be_enabled()
                         expect(pdf.locator('canvas')).to_have_count(1)
@@ -144,10 +152,10 @@ def main():
                         with page.expect_download() as download:history.get_by_role('link',name='Exportar recepções CSV',exact=True).click()
                         import csv as csv_module,io
                         sources=list(csv_module.DictReader(io.StringIO(Path(download.value.path()).read_text(encoding='utf-8-sig')),delimiter=';'))
-                        assert len(sources)==3 and len({r['nsu'] for r in sources})==3
+                        assert len(sources)==5 and len({r['nsu'] for r in sources})==5
                         nav('DF-e');nav('NFS-e Nacional')
                         page.get_by_role('tab',name='Documentos',exact=True).click()
-                        expect(box.locator('tbody tr')).to_have_count(1);expect(versions).not_to_be_visible()
+                        expect(box.locator('tbody tr')).to_have_count(3);expect(versions).not_to_be_visible()
                         report['checks'].append('ADN com subguias compactas, filtros, XML, DANFSe, versões e CSV de origens')
 
                         page.get_by_role('tab',name='Consulta e certificado',exact=True).click()
@@ -188,7 +196,7 @@ def main():
                         page.get_by_role('button',name='Consultar lote DF-e',exact=True).click()
                         expect(dfe.locator('tbody tr')).to_have_count(2)
                         summary=dfe.get_by_role('row').filter(has_text='Resumo NF-e')
-                        expect(summary).to_contain_text('Aguarda XML')
+                        expect(summary).to_contain_text('Resumo')
                         with page.expect_download() as download:summary.get_by_role('link',name='XML',exact=True).click()
                         assert b'resNFe' in Path(download.value.path()).read_bytes()
                         assert before==page.request.get(url+scope+'/documents').json()

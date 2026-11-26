@@ -73,16 +73,16 @@ def register(app,core,actor,check_period):
             'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Document-Renderer':renderer})
 
     @app.get('/api/companies/{cid}/reception/{provider}')
-    def overview(cid:int,provider:str,request:Request,year:int,environment:str|None=None,query:str='',offset:int=0,direction:str='',competence:str='',target:str=''):
-        return workspace().overview(cid,request.state.session['user']['id'],provider,environment,year,query,offset,direction,competence,target)
+    def overview(cid:int,provider:str,request:Request,year:int,environment:str|None=None,query:str='',offset:int=0,direction:str='',competence:str='',target:str='',category:str=''):
+        return workspace().overview(cid,request.state.session['user']['id'],provider,environment,year,query,offset,direction,competence,target,category)
 
     @app.get('/api/companies/{cid}/reception/{provider}/receipts')
     def receipt_history(cid:int,provider:str,request:Request,environment:str,year:int,offset:int=0,target:str=''):
         return workspace().receipt_history(cid,request.state.session['user']['id'],provider,environment,year,offset,target)
 
     @app.get('/api/companies/{cid}/reception/{provider}/report')
-    def report(cid:int,provider:str,request:Request,environment:str,year:int,query:str='',direction:str='',competence:str='',view:str='documents',target:str=''):
-        raw=workspace().report(cid,request.state.session['user']['id'],provider,environment,year,query,direction,competence,view,target)
+    def report(cid:int,provider:str,request:Request,environment:str,year:int,query:str='',direction:str='',competence:str='',view:str='documents',target:str='',category:str=''):
+        raw=workspace().report(cid,request.state.session['user']['id'],provider,environment,year,query,direction,competence,view,target,category)
         return Response(raw,media_type='text/csv; charset=utf-8',headers={'Content-Disposition':'attachment; filename="acervo-'+provider+'-'+str(year)+'.csv"'})
 
     @app.get('/api/companies/{cid}/reception/{provider}/documents/{rid}')
