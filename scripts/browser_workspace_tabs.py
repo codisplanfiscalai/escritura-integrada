@@ -1,4 +1,4 @@
-"""Exercise permanent overview, overflow controls and confirmed closing in Chromium."""
+"""Exercise workspace tabs and administrative navigation in Chromium."""
 from __future__ import annotations
 
 import calendar
@@ -12,11 +12,119 @@ import tempfile
 import time
 import traceback
 import urllib.request
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'artifacts' / 'browser-workspace-tabs'
+
+
+def check_fiscal_and_admin_views(page, url, report):
+    """Keep the real application session and stub the external integrations."""
+    context = page.context
+    console_root = '/ferramentas/pgadmin/'
+    access_key = '1' * 44
+
+    def session(route):
+        response = route.fetch()
+        payload = response.json()
+        payload['tools'] = ['postgres', 'minio']
+        payload['vendor_tools'] = {'postgres': console_root}
+        route.fulfill(response=response, json=payload)
+
+    def assisted(route):
+        filters = parse_qs(urlsplit(route.request.url).query)
+        row = {'doc': access_key, 'number': '772765', 'direction': 'recebido', 'xml_cbs': 4962,
+               'xml_ibs': 551, 'status': 'Aguardando CBS', 'from_dfe': True}
+        rows = [] if filters.get('query') == ['sem resultado'] else [row]
+        route.fulfill(json={'rows': rows, 'count': len(rows), 'totals': {'xml_received': 4962, 'documents': 1},
+                            'jobs': [], 'last': None})
+
+    def console(route):
+        assert 'escritura_session=' in route.request.all_headers().get('cookie', '')
+        route.fulfill(content_type='text/html', body='<title>pgAdmin 4</title><h1>pgAdmin 4</h1>')
+
+    page.route('**/api/session', session)
+    page.route('**/api/companies/*/assisted?*', assisted)
+    page.route('**/api/companies/*/assisted/history?*', lambda route: route.fulfill(json=[]))
+    page.route('**/api/minio-admin/overview', lambda route: route.fulfill(json={
+        'servers': [{'endpoint': 'minio:9000', 'state': 'online', 'version': 'fixture'}],
+        'buckets': 1, 'objects': 4592, 'usage': 1395864371,
+    }))
+    page.route('**/api/minio-admin/users', lambda route: route.fulfill(json={
+        'users': [{'name': 'integracao', 'status': 'enabled', 'policies': 'readonly', 'protected': True}],
+    }))
+    page.route('**/api/minio-admin/policies', lambda route: route.fulfill(json={'policies': ['readonly']}))
+    page.route('**/api/minio-manager', lambda route: route.fulfill(json={'available': True, 'admin': True}))
+    page.route('**/api/minio-manager/buckets', lambda route: route.fulfill(json={
+        'buckets': [{'name': 'escritura-arquivos', 'operational': True}],
+    }))
+    page.route('**/api/minio-manager/objects', lambda route: route.fulfill(json={
+        'folders': ['companies/'], 'objects': [],
+    }))
+    context.route('**' + console_root, console)
+
+    page.reload()
+    navigation = page.get_by_role('navigation', name='Navegação principal')
+    navigation.get_by_role('button', name='Apuração assistida', exact=True).click()
+    document = page.get_by_role('button', name='772765', exact=True)
+    expect(document).to_be_visible()
+    document.click()
+    expect(page.get_by_role('dialog', name='Histórico do documento')).to_be_visible()
+    page.keyboard.press('Escape')
+    page.get_by_role('searchbox', name='Documento', exact=True).fill('sem resultado')
+    expect(page.get_by_text('Nenhum documento para os filtros selecionados.')).to_be_visible()
+    page.get_by_role('button', name='Limpar filtros').click()
+    expect(document).to_be_visible()
+
+    tools = navigation.get_by_text('Ferramentas', exact=True)
+    tools.click()
+    pgadmin = navigation.get_by_role('link', name='pgAdmin 4 (abre em nova guia)')
+    with context.expect_page() as popup:
+        pgadmin.click()
+    admin = popup.value
+    expect(admin).to_have_url(url + console_root)
+    expect(admin.get_by_role('heading', name='pgAdmin 4')).to_be_visible()
+    assert admin.evaluate('window === window.top && window.opener === null')
+    admin.close()
+    expect(document).to_be_visible()
+
+    page.get_by_role('button', name='Buscar módulo ou empresa').click()
+    page.get_by_placeholder('Módulo, empresa ou CNPJ').fill('pgAdmin')
+    with context.expect_page() as popup:
+        page.get_by_role('dialog').get_by_role('link', name='pgAdmin 4 (abre em nova guia)').click()
+    expect(popup.value.get_by_role('heading', name='pgAdmin 4')).to_be_visible()
+    popup.value.close()
+
+    for width in (1440, 390):
+        page.set_viewport_size({'width': width, 'height': 900})
+        assert page.locator('.main-content').evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+        filename = f'assisted-{width}.png'
+        page.screenshot(path=OUT / filename, animations='disabled')
+        report['screenshots'].append(filename)
+    page.set_viewport_size({'width': 1440, 'height': 900})
+
+    navigation.get_by_role('button', name='MinIO', exact=True).click()
+    expect(page.get_by_text('Operacional', exact=True)).to_be_visible()
+    expect(page.get_by_text('4.592', exact=True)).to_be_visible()
+    for width in (1440, 390):
+        page.set_viewport_size({'width': width, 'height': 900})
+        assert page.locator('.main-content').evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+        filename = f'minio-{width}.png'
+        page.screenshot(path=OUT / filename, animations='disabled')
+        report['screenshots'].append(filename)
+    page.set_viewport_size({'width': 1440, 'height': 900})
+    tabs = page.get_by_role('navigation', name='Administração MinIO')
+    tabs.get_by_role('button', name='Identidades').click()
+    expect(page.get_by_text('Credencial operacional', exact=True)).to_be_visible()
+    page.get_by_role('searchbox', name='Buscar identidade').fill('inexistente')
+    expect(page.get_by_text('Nenhum resultado para a busca.')).to_be_visible()
+    tabs.get_by_role('button', name='Políticas', exact=True).click()
+    expect(page.get_by_text('readonly', exact=True)).to_be_visible()
+    tabs.get_by_role('button', name='Buckets e objetos').click()
+    expect(page.get_by_role('button', name='companies/', exact=True)).to_be_visible()
+    report['checks'].append('Apuração assistida e MinIO conferidos em 1440 e 390 px; pgAdmin abre pela lateral e pela busca em guia própria e preserva a guia original')
 
 
 def main():
@@ -250,6 +358,7 @@ def main():
                     expect(page.get_by_label('EMPRESA ATIVA', exact=True)).to_have_value(company_id)
                     expect(page.get_by_role('heading', name='Visão geral', exact=True)).to_be_visible()
                     report['checks'].append('Limpar empresa mantém Visão geral/EmptyState e selecionar novamente restaura o contexto')
+                    check_fiscal_and_admin_views(page, url, report)
                     assert not report['console_errors'], report['console_errors']
                     browser.close()
                     report['ok'] = True
