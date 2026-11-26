@@ -8,7 +8,7 @@ from .assisted_panel import history, panel
 from .cbs_returns import MAX_BYTES
 from .assisted_store import cbs_file, environment, ibs_file, xml_file
 from .assisted_sync import enqueue
-from .core import DomainError, audit, company_row
+from .core import DomainError, audit, company_row, digest
 
 
 async def bounded(request):
@@ -107,10 +107,11 @@ def register(app, core, actor, check_period):
         query: str = "",
         status: str = "",
         source: str = "api",
+        channel: str = "all",
     ):
         check_period(request, period)
         with db.read(snapshot=True) as conn:
-            return panel(conn, cid, env, period, page, query, status, source)
+            return panel(conn, cid, env, period, page, query, status, source, channel)
 
     @app.get(route + "/settings")
     def settings(cid: int, env: str):
@@ -335,18 +336,24 @@ def register_inbox(app, core, actor, check_period):
                 ).fetchone()
             else:
                 row = conn.execute(
-                    """SELECT f.raw,f.sha FROM intake_files f JOIN intake_batches b ON b.protocol=f.protocol
+                    """SELECT f.raw,f.sha,f.layout FROM intake_files f JOIN intake_batches b ON b.protocol=f.protocol
                     WHERE b.company_id=? AND f.protocol=? AND f.position=?""",
                     (cid, key, position),
                 ).fetchone()
             if not row:
                 raise DomainError("Original não encontrado.", 404)
+            raw = bytes(row["raw"])
+            if digest(raw) != row["sha"]:
+                raise DomainError("Integridade do original comprometida.", 409, "file_integrity")
+            xml = position is not None and row["layout"] in intake.VERSIONS
+            extension = "xml" if xml else "bin"
             return Response(
-                bytes(row["raw"]),
-                media_type="application/octet-stream",
+                raw,
+                media_type="application/xml" if xml else "application/octet-stream",
                 headers={
-                    "Content-Disposition": f'attachment; filename="{row["sha"]}.bin"',
+                    "Content-Disposition": f'attachment; filename="{row["sha"]}.{extension}"',
                     "Cache-Control": "no-store",
+                    "X-Content-Type-Options": "nosniff",
                 },
             )
 

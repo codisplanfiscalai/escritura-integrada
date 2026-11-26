@@ -1373,9 +1373,16 @@ class Core:
             audit(conn, cid, actor, "preview", "import", iid, {"sha256": digest(raw), "filename": filename, "status": status, "period": competence})
             return self._import_result(select_one(conn, "imports", cid, iid))
 
-    def confirm_import(self, cid, item_id, payload, actor):
+    def confirm_import(self, cid, item_id, payload, actor, *, reception_guard=None):
         expected_hash = text(payload.get("preview_hash"), "Hash da prévia", True, 100)
         with self.db.transaction() as conn:
+            if reception_guard is not None:
+                existing = reception_guard(conn)
+                if existing:
+                    return {'reception_existing': {
+                        'status': 'existing' if existing['status'] == 'booked' else 'review',
+                        'document_id': existing['id'],
+                        'reason': 'Registro fiscal da mesma chave já existente.'}}
             batch = select_one(conn, "imports", cid, item_id)
             from .operational_settings import ensure_import_allowed
             ensure_import_allowed(conn, cid, len(batch["original"]))

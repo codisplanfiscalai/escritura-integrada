@@ -148,7 +148,7 @@ class ReceptionService:
             reply = self.transport.send(plan,credential)
             if not isinstance(reply.body,bytes) or len(reply.body)>20*1024*1024 or not 100 <= reply.status <= 599:
                 raise DomainError('Resposta remota inválida; cursor preservado.',502,'reception_response_invalid')
-            result, proposed, cooldown = self._interpret(provider,environment,cursor,reply,mode)
+            result, proposed, cooldown = self._interpret(provider,environment,cursor,reply,mode,target=target)
         except DomainError as exc:
             return self._finish(cid,uid,actor,key,identity,state_key,lease,target,competence,
                                 {'state':'uncertain','code':exc.code},cursor,3600 if provider=='nfe_distribution' else 0,self._received_bytes(reply))
@@ -170,7 +170,7 @@ class ReceptionService:
             raise DomainError('A tentativa anterior está em andamento ou tem resultado incerto; não será repetida automaticamente.',409,'reception_uncertain')
         return result | {'duplicate':True}
 
-    def _interpret(self, provider, environment, cursor, reply, expected_mode):
+    def _interpret(self, provider, environment, cursor, reply, expected_mode, *, target=None):
         fallback=3600 if provider=='nfe_distribution' else 0
         metadata = {'http_status':reply.status,'expected_authorization_mode':expected_mode,
                     'authorization_verified':False,'cursor_advanced':False}
@@ -179,7 +179,7 @@ class ReceptionService:
         if 300 <= reply.status < 400:
             return metadata|{'state':'redirect_refused'},cursor,fallback
         if provider == 'nfe_distribution' and reply.status == 200:
-            response = read_nfe_distribution(reply.body)
+            response = read_nfe_distribution(reply.body, target=target)
             if response['environment'] != ('1' if environment == 'production' else '2'):
                 return metadata|{'state':'environment_mismatch'},cursor,fallback
             proposed = response['reported_last_nsu']
@@ -267,6 +267,9 @@ class ReceptionService:
             self._save_state(conn,cid,state_key,state)
             conn.execute('UPDATE operations SET result_json=? WHERE company_id=? AND scope=? AND key=? AND request_hash=?',
                          (pack(result),cid,RUN_SCOPE,key,identity))
+            if provider == 'nfe_distribution' and entries:
+                from .reception_posting import enqueue
+                enqueue(conn, cid, key, result)
             audit(conn,cid,actor,'query-finish','fiscal-reception',key,{k:v for k,v in result.items() if k!='entries'})
             return result
 

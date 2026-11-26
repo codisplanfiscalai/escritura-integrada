@@ -21,6 +21,7 @@ const period = ref(state.period);
 useSuggestedCompetence(state, period);
 const env = ref('beta-producao'),
   source = ref('api'),
+  channel = ref('all'),
   tab = ref('documents');
 const query = ref(''),
   status = ref(''),
@@ -57,6 +58,7 @@ const { data, loading, error, reload } = useResource(async () => {
     status: status.value,
     page: page.value,
     source: source.value,
+    channel: channel.value,
   });
   return api(scope('/assisted?' + params));
 }, initial);
@@ -89,7 +91,7 @@ function close() {
   revision++;
 }
 watch(
-  () => [state.companyId, env.value, period.value, source.value],
+  () => [state.companyId, env.value, period.value, source.value, channel.value],
   () => {
     close();
     busy.value = false;
@@ -287,6 +289,13 @@ const titles = {
             <option value="all">Incluir extratos importados</option>
           </select></label
         >
+        <label v-if="tab === 'documents'">Origem dos documentos
+          <select v-model="channel">
+            <option value="all">Todas as origens</option>
+            <option value="dfe">Recebidos pelo DF-e</option>
+            <option value="client">Integração do cliente</option>
+          </select>
+        </label>
         <span class="report-note"
           >Último retorno CBS via API<br /><strong>{{ time(data.last) }}</strong></span
         ></template
@@ -296,7 +305,7 @@ const titles = {
     <template v-if="tab === 'documents'">
       <section class="rtc-metrics">
         <div class="panel">
-          <h2>Destaque nos XMLs</h2>
+          <h2>Destaque nos XMLs pendentes</h2>
           <dl>
             <dt>CBS emitida</dt>
             <dd>{{ value(totals.xml_issued) }}</dd>
@@ -334,8 +343,7 @@ const titles = {
         </div>
       </section>
       <p class="report-note">
-        Os retornos são incrementais. Os valores abrangem as evidências recebidas. Um traço indica ausência de
-        valor. O destaque de entrada e o crédito apropriado têm significados distintos.
+        A mesma chave pode ter mais de uma origem. O total de XMLs pendentes exclui os documentos que já constam na escrituração. Os valores declarados permanecem visíveis para conferência.
       </p>
       <section class="panel">
         <div class="rtc-controls">
@@ -367,6 +375,8 @@ const titles = {
               <tr v-for="r in data.rows" :key="r.doc">
                 <td>
                   <button class="text-button" @click="inspect(r)">{{ r.number || r.doc.slice(-14) }}</button>
+                  <small v-if="r.from_dfe || r.from_client" class="report-note dfe-origin"
+                    >{{ [r.from_dfe && 'DF-e', r.from_client && 'Integração do cliente'].filter(Boolean).join(' · ') }}</small>
                 </td>
                 <td>{{ r.direction || '—' }}</td>
                 <td>{{ value(r.xml_cbs) }}</td>
@@ -626,6 +636,7 @@ const titles = {
   </div>
 </template>
 <style scoped>
+.dfe-origin{display:block}
 .rtc-controls,
 .rtc .actions {
   display: flex;

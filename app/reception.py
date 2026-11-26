@@ -155,7 +155,7 @@ def _inflate(encoded, state):
     return raw
 
 
-def read_nfe_distribution(data, state=None):
+def read_nfe_distribution(data, state=None, *, target=None):
     if len(data) > MAX_FILE_BYTES:
         raise ImportProblem('RECEPTION_SIZE', 'Resposta de distribuição excede 20 MiB.')
     root = _xml_tree(data)
@@ -186,6 +186,8 @@ def read_nfe_distribution(data, state=None):
     if state['members'] > MAX_ARCHIVE_MEMBERS:
         raise ImportProblem('RECEPTION_MEMBERS', 'Lote excede limite total de documentos compactados.')
     seen, entries = set(), []
+    from .reception_posting import evidence
+    from .reception_metadata import classify_tree
     for packet in packets:
         current = nsu(packet.get('NSU'))
         if current in seen or current == '000000000000000' or current > last:
@@ -206,6 +208,8 @@ def read_nfe_distribution(data, state=None):
         elif xml.tag in {f'{{{NFE_NS}}}procEventoNFe', f'{{{NFE_NS}}}resEvento'}:
             kind, reason = 'event', 'Evento recebido como evidência; sem alteração automática de documento ou estado fiscal.'
         entries.append({'nsu': current, 'schema': schema, 'kind': kind, 'reason': reason,
+                        **({'posting_evidence': evidence(xml, kind),
+                            'catalog': classify_tree(xml, 'nfe_distribution', target)} if target else {}),
                         'sha256': hashlib.sha256(raw).hexdigest(), 'xml': raw})
     return {'provider': 'nfe_distribution', 'environment': environment, 'status_code': status,
             'reported_last_nsu': last, 'reported_max_nsu': maximum,
