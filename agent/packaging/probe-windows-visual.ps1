@@ -6,14 +6,9 @@ param(
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
 
-function Find-Control($Parent, [string]$Name, $ControlType = $null) {
+function Find-Control($Parent, [string]$Name) {
     $condition = New-Object Windows.Automation.PropertyCondition(
         [Windows.Automation.AutomationElement]::NameProperty, $Name)
-    if ($null -ne $ControlType) {
-        $typeCondition = New-Object Windows.Automation.PropertyCondition(
-            [Windows.Automation.AutomationElement]::ControlTypeProperty, $ControlType)
-        $condition = New-Object Windows.Automation.AndCondition($condition, $typeCondition)
-    }
     $deadline = (Get-Date).AddSeconds(15)
     do {
         $element = $Parent.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
@@ -25,7 +20,9 @@ function Find-Control($Parent, [string]$Name, $ControlType = $null) {
 
 Add-Type @'
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Text;
 public static class TestWizardControls
 {
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -37,13 +34,44 @@ public static class TestWizardControls
     public static extern IntPtr GetParent(IntPtr handle);
     [DllImport("user32.dll")]
     public static extern int GetDlgCtrlID(IntPtr handle);
+
+    private delegate bool ChildCallback(IntPtr handle, IntPtr unused);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Rect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")]
+    private static extern bool EnumChildWindows(IntPtr parent, ChildCallback callback, IntPtr unused);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr handle, StringBuilder name, int length);
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr handle, out Rect rectangle);
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr handle);
+
+    public static IntPtr[] EditFields(IntPtr window)
+    {
+        var controls = new List<KeyValuePair<int,IntPtr>>();
+        EnumChildWindows(window, (handle, unused) => {
+            var name = new StringBuilder(256);
+            GetClassName(handle, name, name.Capacity);
+            string controlClass = name.ToString();
+            bool edit = controlClass.Equals("Edit", StringComparison.OrdinalIgnoreCase)
+                || controlClass.IndexOf(".EDIT.", StringComparison.OrdinalIgnoreCase) >= 0;
+            Rect rect;
+            if (edit && IsWindowVisible(handle) && GetWindowRect(handle, out rect))
+                controls.Add(new KeyValuePair<int,IntPtr>(rect.Top, handle));
+            return true;
+        }, IntPtr.Zero);
+        controls.Sort((left, right) => left.Key.CompareTo(right.Key));
+        var result = new IntPtr[controls.Count];
+        for (int i = 0; i < controls.Count; i++)
+            result[i] = controls[i].Value;
+        return result;
+    }
 }
 '@
 
-function Set-Field($Parent, [string]$Name, [string]$Value) {
-    $element = Find-Control $Parent $Name ([Windows.Automation.ControlType]::Edit)
+function Set-Field([IntPtr]$Handle, [string]$Name, [string]$Value) {
     $result = [UIntPtr]::Zero
-    $handle = [IntPtr]($element.Current.NativeWindowHandle)
     $status = [TestWizardControls]::SendMessageTimeout(
         $handle, 0x000c, [IntPtr]::Zero, $Value, 2, 2000, [ref]$result)
     if ($status -eq [IntPtr]::Zero) { throw "Falha ao preencher: $Name" }
@@ -83,10 +111,12 @@ try {
     $null = Find-Control $wizard 'Configurar depois'
     $null = Find-Control $wizard 'Instalar e iniciar o serviço Windows após vincular'
     Screenshot $wizard 'assistente-primeiro-acesso.png'
-    Set-Field $wizard 'URL HTTPS do Escritura' $env:SYNC_VISUAL_URL
-    Set-Field $wizard 'CNPJ do estabelecimento' $env:SYNC_VISUAL_CNPJ
-    Set-Field $wizard 'Token do sincronizador emitido pelo Escritura' $env:SYNC_VISUAL_TOKEN
-    Set-Field $wizard 'Pastas monitoradas, uma por linha (opcional)' $env:SYNC_VISUAL_FOLDER
+    $edits = [TestWizardControls]::EditFields([IntPtr]($wizard.Current.NativeWindowHandle))
+    if ($edits.Count -ne 4) { throw 'O assistente não expôs os quatro campos de edição esperados.' }
+    Set-Field $edits[0] 'URL HTTPS do Escritura' $env:SYNC_VISUAL_URL
+    Set-Field $edits[1] 'CNPJ do estabelecimento' $env:SYNC_VISUAL_CNPJ
+    Set-Field $edits[2] 'Token do sincronizador' $env:SYNC_VISUAL_TOKEN
+    Set-Field $edits[3] 'Pastas monitoradas' $env:SYNC_VISUAL_FOLDER
     Invoke-Button (Find-Control $wizard 'Verificar e salvar')
     try { $confirmation = Find-Control $desktop 'Conferir vínculo' }
     catch {
