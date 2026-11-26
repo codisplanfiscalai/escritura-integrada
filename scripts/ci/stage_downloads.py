@@ -18,6 +18,8 @@ def sync_packages(source, sync_version):
         if len(files) != 1 or files[0].is_symlink() or not files[0].is_file():
             raise ValueError(f'Release Sync precisa de um instalador para {label}.')
         path = files[0]
+        if platform == 'windows-x64' and path.name != f'Escritura Sync_{sync_version}_x64-setup.exe':
+            raise ValueError(f'O NSIS Windows não corresponde à versão {sync_version} do catálogo Downloads.')
         build_hash = file_digest_for(path)
         expected = dict(line.split('  ', 1)[::-1] for line in (folder / 'SHA256SUMS.txt').read_text(encoding='utf-8').splitlines())
         if expected.get(path.name) != build_hash:

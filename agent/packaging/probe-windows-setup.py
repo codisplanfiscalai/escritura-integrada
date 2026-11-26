@@ -65,7 +65,7 @@ def certificate(root):
     return ctx, ca_path
 
 
-def run(executable):
+def run(executable, visual_directory=None):
     with TemporaryDirectory() as directory, ThreadingHTTPServer(('127.0.0.1',0),BindingAPI) as server:
         root = Path(directory)
         profile, folder = root/'perfil', root/'arquivos'
@@ -109,10 +109,24 @@ def run(executable):
                 assert migrated.startswith('dpapi:v1:') and TOKEN not in migrated
                 assert connection.execute('SELECT raw FROM queue').fetchone()[0]==b'<x>'
             print('Vínculo novo, CNPJ/token inválidos, DPAPI, migração do vínculo anterior e preservação da fila.')
+            if visual_directory:
+                assert sys.platform == 'win32'
+                assist = Path(__file__).with_name('probe-windows-visual.ps1')
+                visual_environment = dict(environment, ESCRITURA_SYNC_DATA_DIR=str(root/'perfil-assistente'),
+                                          SYNC_VISUAL_URL=config['url'], SYNC_VISUAL_TOKEN=TOKEN,
+                                          SYNC_VISUAL_CNPJ=CNPJ, SYNC_VISUAL_FOLDER=str(folder))
+                subprocess.run(['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',str(assist),
+                                '-Executable',str(executable),'-OutputDirectory',str(visual_directory)],
+                               env=visual_environment,check=True,timeout=110)
+                with sqlite3.connect(root/'perfil-assistente'/'fila.db') as connection:
+                    saved = connection.execute('SELECT est,token,dirs FROM binding').fetchone()
+                    assert saved and saved[0] == CNPJ and saved[1].startswith('dpapi:v1:')
+                    assert Path(json.loads(saved[2])[0]).resolve() == folder.resolve()
+                print('Assistente visual configurou o vínculo com confirmação real da janela.')
         finally:
             server.shutdown()
             thread.join(timeout=5)
 
 
 if __name__=='__main__':
-    run(Path(sys.argv[1]))
+    run(Path(sys.argv[1]), Path(sys.argv[2]).resolve() if len(sys.argv)>2 else None)
