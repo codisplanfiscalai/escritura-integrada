@@ -96,6 +96,38 @@ class WorkspaceTests(unittest.TestCase):
         # A second positive page may be requested immediately under the contributor contract.
         self.transport.reply=RemoteReply(200,json.dumps(adn.page([adn.packet(2,xml=xml)])).encode())
         self.assertEqual('received',self.query('synthetic-adn-next','nfse_adn','restricted_production')['state'])
+    def test_combined_is_union_event_linkage_and_paging_stay_in_company(self):
+        def note(n, issuer, taker, intermediary=''):
+            raw = nfse(issuer, taker, intermediary).replace(b'<infNFSe>',f'<infNFSe Id="NFS{n:050d}">'.encode())
+            return adn.packet(n,xml=raw)
+        packets = [note(n,remote.MATRIX,remote.BRANCH) for n in range(1,21)]
+        packets += [note(21,remote.BRANCH,remote.MATRIX),
+                    note(22,remote.BRANCH,remote.THIRD,remote.MATRIX)]
+        for nsu, key in [(23,1),(24,99)]:
+            raw = (f'<evento xmlns="{adn.NFSE_NS}"><infEvento><pedRegEvento><infPedReg>'
+                   f'<chNFSe>{key:050d}</chNFSe><e101101/></infPedReg></pedRegEvento></infEvento></evento>').encode()
+            packets.append(adn.packet(nsu,kind='EVENTO',xml=raw))
+        self.transport.reply = RemoteReply(200,json.dumps(adn.page(packets)).encode())
+        r = self.query(provider='nfse_adn',environment='restricted_production')
+        self.assertEqual('received',r['state'])
+        def read(**params):
+            return self.overview('nfse_adn','restricted_production',**params).json()
+        first = read(direction='both',category='documents')
+        self.assertEqual((21,20,True),(first['total'],len(first['documents']),first['has_more']))
+        second = read(direction='both',category='documents',offset=20)
+        self.assertEqual((21,1,False),(second['total'],len(second['documents']),second['has_more']))
+        self.assertEqual(20,read(direction='issued',category='documents')['total'])
+        self.assertEqual(1,read(direction='received',category='documents')['total'])
+        self.assertEqual(1,read(direction='intermediary',category='documents')['total'])
+        self.assertEqual(0,read(direction='unknown',category='documents')['total'])
+        events = read(category='events')['documents']
+        linked = next(e for e in events if e['event_document_key']==f'{1:050d}')
+        self.assertIsNotNone(linked['linked_record_id'])
+        self.assertEqual('101101',linked['event_code'])
+        self.assertIsNone(next(e for e in events if e['event_document_key']==f'{99:050d}')['linked_record_id'])
+        self.activate(self.b['id'])
+        self.assertEqual([],read(category='events',cid=self.b['id'])['documents'])
+
     state=remote.CaptureApiTests.state
     def test_history_filters_pagination_and_read_only_permissions(self):
         with self.core.db.transaction() as conn:

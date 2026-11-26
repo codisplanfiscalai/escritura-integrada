@@ -15,7 +15,7 @@ const service = m.provider === 'nfse_adn';
 const title = services[m.provider].label;
 const prefix = service ? 'adn' : 'dfe';
 const documentType = service ? 'DANFSe' : 'DANFE';
-const directionLabels = service ? {issued:'Prestadas',received:'Tomadas',both:'Prestadas e tomadas',unknown:'A conferir'} : directions;
+const directionLabels = service ? {issued:'Prestadas',received:'Tomadas',both:'Prestadas e tomadas',unknown:'A conferir',intermediary:'Intermediação'} : directions;
 const tabs = [
   ['documents','Documentos'], ['bookkeeping','Escrituração'],
   ['query','Consulta e certificado'], ['history','Histórico'],
@@ -28,7 +28,22 @@ const canQuery = computed(() => can('fiscal.imports','import'));
 const canExport = computed(() => can('fiscal.imports','export'));
 const canBook = computed(() => canQuery.value && canExport.value && can('fiscal.documents','book'));
 const canConfigure = computed(() => canBook.value && can('fiscal.documents','create') && can('system.companies','edit'));
-const page = computed(() => m.data?.documents ?? []);
+const events = computed(() => m.category === 'events');
+const page = computed(() => new URLSearchParams(m.applied).get('category') === m.category ? m.data?.documents ?? [] : []);
+const appliedCategory = computed(() => new URLSearchParams(m.applied).get('category') === m.category);
+const displayedDirection = d => d.direction==='unknown' && d.company_roles?.includes('intermediary') ? 'Intermediação' : directionLabels[d.direction];
+const eventLabels = {110111:'Cancelamento',110110:'Carta de correção',210200:'Confirmação da operação',
+  210210:'Ciência da emissão',210220:'Desconhecimento da operação',210240:'Operação não realizada',
+  101101:'Cancelamento',105102:'Cancelamento por substituição'};
+function showCategory(category) {
+  if (category === m.category) return;
+  m.category = category;
+  c.load();
+}
+function openLinkedDocument(row) {
+  modal.value = {kind:'versions',row:{number:null,schema:'Documento vinculado'}};
+  c.versions(row.linked_record_id);
+}
 const filter = computed(() => {
   const applied = new URLSearchParams(m.applied);
   return Object.fromEntries(['query','direction','competence'].map(key => [key, applied.get(key) || '']));
@@ -44,7 +59,7 @@ const stateOf = d => {
   if (d.versions_pending_review) return ['warning','Conferir versões'];
   if (d.booking === 'booked') return ['success','Escriturado'];
   if (d.kind === 'event' || d.document_type === 'EVENTO') return ['neutral','Evento'];
-  if (d.kind === 'summary') return ['neutral','Aguarda XML'];
+  if (d.kind === 'summary') return ['neutral','Pendente'];
   if (d.automatic_posting?.status === 'pending') return ['info','Na fila'];
   if (d.booking || d.automatic_posting?.status === 'review') return ['warning','Conferir'];
   return ['neutral',full(d) ? 'A escriturar' : 'Original arquivado'];
@@ -188,7 +203,7 @@ onMounted(start); onActivated(start); onDeactivated(stop); onUnmounted(stop);
       </div>
     </header>
 
-    <p v-if="!c.readable()" class="message warning">Selecione uma empresa com permissão de leitura fiscal.</p>
+    <p v-if="!c.readable()" class="message warning">Selecione uma empresa com permissão de leitura fiscal pelo F8.</p>
     <template v-else>
       <div class="dfe-status" aria-label="Situação da recepção">
         <strong>{{ environment }}</strong>
@@ -211,20 +226,38 @@ onMounted(start); onActivated(start); onDeactivated(stop); onUnmounted(stop);
       </div>
 
       <section v-show="tab==='documents'" class="panel dfe-browser" :id="prefix+'-documents'" role="tabpanel" :aria-labelledby="prefix+'-tab-documents'">
+        <div class="dfe-actions dfe-categories" aria-label="Tipo de registro">
+          <button type="button" class="button small" :class="{primary:!events}" :aria-pressed="!events" @click="showCategory('documents')">XMLs e resumos</button>
+          <button type="button" class="button small" :class="{primary:events}" :aria-pressed="events" @click="showCategory('events')">Eventos</button>
+          <span v-if="appliedCategory && m.data" role="status">{{ m.data.total }} registro(s)</span>
+        </div>
         <form class="dfe-filters" @submit.prevent="c.load()">
           <label>Pesquisar<input type="search" v-model="m.query" maxlength="120" placeholder="Chave, número, NSU ou emitente"></label>
-          <label>Direção<select v-model="m.direction" aria-label="Direção" @change="c.load()"><option value="">Todas</option><option v-for="(name,id) in directionLabels" :key="id" :value="id">{{ name }}</option></select></label>
+          <label v-if="!events">Direção<select v-model="m.direction" aria-label="Direção" @change="c.load()"><option value="">Todas</option><option v-for="(name,id) in directionLabels" :key="id" :value="id">{{ name }}</option></select></label>
           <label v-if="m.data?.targets?.length>1">Estabelecimento<select v-model="m.target" :disabled="m.busy || m.collecting" @change="changeTarget"><option value="">CNPJ principal</option><option v-for="t in m.data.targets" :key="t">{{ t }}</option></select></label>
-          <label v-if="service">Competência do XML<input type="month" v-model="m.competence" @change="c.load()"></label>
+          <label v-if="service && !events">Competência do XML<input type="month" v-model="m.competence" @change="c.load()"></label>
           <button class="button" :disabled="m.loading">Buscar</button>
           <button v-if="selection.length" type="button" class="button primary" @click="activateTab('bookkeeping')">Conferir seleção ({{ selection.length }})</button>
         </form>
-        <div class="table-scroll dfe-grid" tabindex="0" :aria-label="'Documentos '+title" :aria-busy="m.loading">
-          <table>
+        <div class="table-scroll dfe-grid" tabindex="0" :aria-label="(events?'Eventos ':'Documentos ')+title" :aria-busy="m.loading">
+          <table v-if="events">
+            <thead><tr><th scope="col">Evento / NSU</th><th scope="col">Chave do documento</th><th scope="col">Recebido em</th><th scope="col">Vínculo</th><th scope="col">Ações</th></tr></thead>
+            <tbody>
+              <tr v-for="d in page" :key="d.record_id">
+                <td><strong>{{ eventLabels[d.event_code || d.event_type] || 'Evento fiscal' }}</strong><small class="mono">{{ d.nsu }}<template v-if="d.event_code || d.event_type"> · {{ d.event_code || d.event_type }}</template></small></td>
+                <td class="mono wrap-anywhere">{{ d.event_document_key || 'Indisponível no XML' }}</td>
+                <td>{{ dateTime(d.received_at) }}</td>
+                <td><button v-if="d.linked_record_id" class="button small" @click="openLinkedDocument(d)">Documento vinculado</button><span v-else>Sem vínculo neste exercício</span></td>
+                <td><div class="dfe-row-actions"><a v-if="d.available && canExport" :href="c.download(d)" class="button small">XML</a><button class="button small" @click="openReceipt(d.receipt_key)">Recibo</button></div></td>
+              </tr>
+              <tr v-if="!page.length"><td colspan="5">{{ m.loading ? 'Carregando eventos…' : 'Nenhum evento para estes filtros.' }}</td></tr>
+            </tbody>
+          </table>
+          <table v-else>
             <thead><tr>
               <th v-if="canBook"><input type="checkbox" aria-label="Selecionar XMLs da página" :disabled="!page.some(bookable)" :checked="page.some(bookable) && page.filter(bookable).every(d=>selection.some(x=>x.record_id===d.record_id))" @change="selectPage($event.target.checked)"></th>
               <th scope="col">Documento</th><th scope="col">Emitente</th><th scope="col">Emissão</th><th scope="col">Direção</th>
-              <th v-if="service" scope="col">Competência</th><th scope="col">Escrituração</th><th scope="col">Ações</th>
+              <th v-if="service" scope="col">Competência</th><th scope="col">Disponibilidade</th><th scope="col">Escrituração</th><th scope="col">Ações</th>
             </tr></thead>
             <tbody>
               <tr v-for="d in page" :key="d.record_id">
@@ -232,8 +265,9 @@ onMounted(start); onActivated(start); onDeactivated(stop); onUnmounted(stop);
                 <td><strong>{{ label(d) }}</strong><small class="mono" :title="d.xml_access_key || d.access_key">{{ d.nsu }}</small></td>
                 <td class="dfe-issuer" :title="d.issuer_name">{{ d.issuer_name || '—' }}<small v-if="d.issuer_tax_id">{{ d.issuer_tax_id }}</small></td>
                 <td>{{ d.issue_date ? d.issue_date.slice(0,10).split('-').reverse().join('/') : '—' }}</td>
-                <td>{{ directionLabels[d.direction] }}</td>
+                <td>{{ displayedDirection(d) }}</td>
                 <td v-if="service">{{ d.declared_competence?.slice(0,7) || '—' }}</td>
+                <td>{{ full(d) && d.available ? 'XML completo' : d.kind==='summary' ? 'Resumo' : 'Indisponível' }}</td>
                 <td><span class="dfe-badge" :class="stateOf(d)[0]" :title="d.automatic_posting?.reason">{{ stateOf(d)[1] }}</span><small v-if="d.booking_period">{{ d.booking_period }}</small></td>
                 <td><div class="dfe-row-actions">
                   <button v-if="d.document_id" class="button small" @click="openRegistered(d)">Registro</button>
@@ -244,7 +278,7 @@ onMounted(start); onActivated(start); onDeactivated(stop); onUnmounted(stop);
                   <button class="button small" :disabled="m.busy" @click="openReceipt(d.receipt_key)">Recibo</button>
                 </div></td>
               </tr>
-              <tr v-if="!page.length"><td :colspan="(canBook ? 7 : 6)+(service ? 1 : 0)">{{ m.loading ? 'Carregando acervo…' : 'Nenhum documento para estes filtros.' }}</td></tr>
+              <tr v-if="!page.length"><td :colspan="(canBook ? 8 : 7)+(service ? 1 : 0)">{{ m.loading ? 'Carregando acervo…' : 'Nenhum documento para estes filtros.' }}</td></tr>
             </tbody>
           </table>
         </div>
@@ -254,7 +288,7 @@ onMounted(start); onActivated(start); onDeactivated(stop); onUnmounted(stop);
             <span>Página {{ Math.floor((m.data?.offset || 0)/20)+1 }}</span>
             <button class="button small" :disabled="m.loading || !m.data?.has_more" @click="c.load(m.data.offset+20)">Próxima</button>
           </div>
-          <a v-if="canExport && m.data" class="button small" :href="c.report()">Exportar acervo CSV</a>
+          <a v-if="canExport && m.data && appliedCategory" class="button small" :href="c.report()">Exportar acervo CSV</a>
         </footer>
       </section>
 
@@ -399,6 +433,7 @@ onMounted(start); onActivated(start); onDeactivated(stop); onUnmounted(stop);
 .dfe-tabs{display:flex;border-bottom:1px solid var(--line);gap:4px;overflow-x:auto;flex-shrink:0}
 .dfe-tabs button{padding:9px 13px;border:none;background:transparent;color:var(--muted);white-space:nowrap;border-bottom:2px solid transparent}
 .dfe-tabs button[aria-selected=true]{border-bottom-color:#18677a;color:#174556;font-weight:700}
+.dfe-categories{padding:10px 12px 0}
 .dfe-browser{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden}
 .dfe-filters{display:flex;align-items:end;gap:10px;flex-wrap:wrap;padding:10px 14px}
 .dfe-filters label:first-child{flex:1;min-width:210px;max-width:430px}
