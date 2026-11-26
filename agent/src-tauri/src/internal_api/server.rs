@@ -85,9 +85,12 @@ pub async fn run_with_config(state: &SharedState, config: InternalApiConfig) -> 
     // A inicialização dos serviços é centralizada no orquestrador do Tauri/CLI
     // para evitar dupla tentativa de bind na mesma porta durante o startup.
     println!("API interna ativa em http://{addr}");
-    axum::serve(listener, routes::router(api_state))
-        .await
-        .map_err(|err| format!("Falha no servidor da API interna: {err}"))
+    axum::serve(
+        listener,
+        routes::router(api_state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .await
+    .map_err(|err| format!("Falha no servidor da API interna: {err}"))
 }
 
 pub fn start_background(
@@ -194,12 +197,16 @@ pub fn start_background(
                 })?;
                 let api_state = build_api_state(&thread_state, &config)?;
                 println!("API interna desktop ativa em http://{addr} desde {thread_started_at}");
-                axum::serve(listener, routes::router(api_state))
-                    .with_graceful_shutdown(async move {
-                        let _ = rx.await;
-                    })
-                    .await
-                    .map_err(|err| format!("Falha no servidor da API interna: {err}"))
+                axum::serve(
+                    listener,
+                    routes::router(api_state)
+                        .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+                )
+                .with_graceful_shutdown(async move {
+                    let _ = rx.await;
+                })
+                .await
+                .map_err(|err| format!("Falha no servidor da API interna: {err}"))
             });
             if let Err(err) = result {
                 eprintln!("{err}");

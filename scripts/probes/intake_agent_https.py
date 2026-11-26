@@ -184,6 +184,9 @@ def main():
         hook_token = local(
             "--source", action="create", name="Folha de teste", channel="webhook"
         )["token"]
+        ws_token = local(
+            "--source", action="create", name="ERP WebSocket de teste", channel="websocket"
+        )["token"]
 
         def call(method, path, token, body=None, **headers):
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
@@ -230,6 +233,30 @@ def main():
                 and local_xml["duplicado"]
                 and local_xml["sha256"] == hashlib.sha256(raw).hexdigest()
             )
+            from websockets.exceptions import InvalidStatus
+            from websockets.sync.client import connect
+
+            url = f"ws://127.0.0.1:{port}/v1/arquivos/ws"
+            def ws_client(token):
+                return connect(url,additional_headers={"Authorization":"Bearer "+token},proxy=None,open_timeout=4)
+            try:
+                with ws_client(api_token):
+                    raise AssertionError("O token da API abriu um socket fiscal.")
+            except InvalidStatus as denied:
+                assert denied.response.status_code == 401
+            body = json.dumps({"filename":"nota.xml","content_base64":base64.b64encode(raw).decode()})
+            with ws_client(ws_token) as ws:
+                ws.send(body)
+                result = json.loads(ws.recv(timeout=4))
+                assert result["status"] == 202 and result["result"]["duplicado"]
+                assert result["result"]["protocolo_local"] == local_xml["protocolo_local"]
+                ws.send("não é JSON")
+                assert json.loads(ws.recv(timeout=4))["status"] == 422
+                ws_id = db.execute("SELECT id FROM local_sources WHERE channel='websocket'").fetchone()[0]
+                local("--source",action="revoke",id=ws_id)
+                ws.send(body)
+                assert json.loads(ws.recv(timeout=4))["status"] == 401
+            assert call("POST","/v1/arquivos",ws_token,raw,**{"X-File-Name":"nfe.xml"})[0] == 401
             txt = (root / "tests/fixtures/sped_ficticio_020.txt").read_bytes()
             code, local_txt = call(
                 "POST", "/v1/arquivos?filename=livro.txt", api_token, txt
@@ -290,14 +317,14 @@ def main():
                 db.execute(
                     "SELECT count(*) FROM captures WHERE sha=?", (local_xml["sha256"],)
                 ).fetchone()[0]
-                == 2
+                == 3
             )
             assert (
                 db.execute("SELECT count(*) FROM document_archive").fetchone()[0] == 1
             )
             assert path.read_bytes() == raw
             print(
-                "Pasta, API, webhook, XML, SPED e binário para revisão: três recibos distintos após interrupção e reinício, com PostgreSQL por HTTPS."
+                "Pasta, API, webhook, WebSocket autenticado, XML, SPED e binário para revisão: três recibos distintos após interrupção e reinício, com PostgreSQL por HTTPS."
             )
         finally:
             proc.terminate()
