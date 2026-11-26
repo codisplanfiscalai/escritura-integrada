@@ -57,7 +57,7 @@ guard #available(macOS 15.0, *) else { fail("reception_native_installation") }
 var allowed = Set(["protocol","action","pfx_base64","password"])
 if action == "query" {
     allowed.formUnion(["target","provider","environment","allow_procuration","expected_holder","certificate_sha256","last_nsu","uf_code"])
-} else if action != "inspect" { fail("reception_operation") }
+} else if action != "inspect" && action != "metadata" { fail("reception_operation") }
 #if RECEPTION_TESTING
 if action == "query" { allowed.formUnion(["test_port","test_ca_base64","test_present_client"]) }
 #endif
@@ -101,8 +101,11 @@ let der = SecCertificateCopyData(certificate) as Data
 let fingerprint = SHA256.hash(data: der).map { String(format:"%02x",$0) }.joined()
 let metadata: [String: Any] = ["ok":true,"holder_tax_id":holder,"certificate_sha256":fingerprint,
                                "not_before":notBefore,"not_after":notAfter]
-if action == "inspect" { output(metadata) }
+// Inventory needs the public validity period even after expiry. The
+// reception contract still rejects expired identities on inspect and query.
+if action == "metadata" { output(metadata) }
 guard notBefore <= stamp && stamp < notAfter else { fail("reception_certificate_expired") }
+if action == "inspect" { output(metadata) }
 guard input["certificate_sha256"] as? String == fingerprint, input["expected_holder"] as? String == holder else { fail("reception_native_pin") }
 guard let target = input["target"] as? String, validCNPJ(target),
       let provider = input["provider"] as? String,

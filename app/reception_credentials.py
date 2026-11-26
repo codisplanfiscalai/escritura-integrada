@@ -181,7 +181,7 @@ def inspect_a1(raw, password):
     if sys.platform == 'darwin' and platform.machine() == 'x86_64':
         import base64
         from .reception_native import NativeA1Bridge, PROTOCOL
-        result = NativeA1Bridge()._invoke({'protocol': PROTOCOL, 'action': 'inspect',
+        result = NativeA1Bridge()._invoke({'protocol': PROTOCOL, 'action': 'metadata',
             'pfx_base64': base64.b64encode(raw).decode(), 'password': password})
         return {'fingerprint': result['certificate_sha256'],
                 'valid_from': datetime.fromtimestamp(result['not_before'], timezone.utc).isoformat(),
