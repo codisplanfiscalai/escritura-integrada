@@ -1,8 +1,10 @@
 <script setup>
-import { computed, onActivated, onDeactivated, onUnmounted, ref } from 'vue';
+import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref } from 'vue';
 import BaseModal from '../components/BaseModal.vue';
 import Icon from '../components/Icon.vue';
 import { api, ask, notify, saveDownload, state } from '../lib/workspace';
+
+defineProps({ embedded: Boolean });
 
 const availability = ref(null);
 const isAdmin = computed(() => !!availability.value?.admin);
@@ -78,6 +80,7 @@ function initialize() {
     if (data.available) await loadBuckets(current);
   });
 }
+onMounted(initialize);
 onActivated(initialize);
 
 async function bindCompany(id) {
@@ -316,13 +319,15 @@ async function updateVersioning(value) {
 
 <template>
   <div class="view minio-manager">
-    <header class="view-heading"><div><h1>Buckets MinIO</h1></div>
+    <header class="view-heading" :class="{'minio-embedded-heading': embedded}">
+      <h2 v-if="embedded">Buckets e objetos</h2><h1 v-else>Buckets MinIO</h1>
       <button class="button" :disabled="busy" @click="initialize"><Icon name="refresh"/> Atualizar</button>
     </header>
     <p v-if="error && !form && !archiveForm && !copyForm" class="message error minio-errors" role="alert">{{ error }}</p>
     <section v-if="availability?.available === false" class="panel panel-body">
       Configure o endpoint MinIO da instalação para usar o gerenciador.
     </section>
+    <div v-else-if="busy && !buckets" class="panel loading-line" role="status"><Icon name="loading"/> Carregando buckets…</div>
     <section v-else-if="buckets" class="minio-layout">
       <aside class="panel panel-body minio-catalog" aria-label="Catálogo de buckets">
         <div class="minio-toolbar minio-spread"><h2>Buckets</h2>
@@ -347,9 +352,9 @@ async function updateVersioning(value) {
       </aside>
 
       <div class="panel panel-body minio-content">
-        <nav class="minio-toolbar minio-tabs" aria-label="Visões do MinIO">
+        <nav class="segmented minio-tabs" aria-label="Visões do MinIO">
           <button v-for="[key,label] in [['objetos','Objetos'],['versionamento','Versionamento'],...(isAdmin ? [['transferencias','Transferências'], ['historico','Histórico']] : [])]" :key="key"
-            class="button" :class="{primary: section === key}" :aria-pressed="section === key"
+            :class="{selected: section === key}" :aria-pressed="section === key"
             :disabled="busy || (key !== 'historico' && !active)" @click="openSection(key)">{{ label }}</button>
         </nav>
         <p v-if="busy" class="minio-meta" role="status">Executando operação…</p>
@@ -506,17 +511,21 @@ async function updateVersioning(value) {
 </template>
 
 <style scoped>
-.minio-layout { display:grid; grid-template-columns:minmax(13rem, 17rem) minmax(0, 1fr); gap:1rem; align-items:start; }
+.minio-embedded-heading { margin-bottom: 12px; }
+.minio-layout { display:grid; grid-template-columns:minmax(12rem, 15rem) minmax(0, 1fr); gap:12px; align-items:start; }
+.minio-layout .panel-body { padding:14px; }
+.minio-content th, .minio-content td { padding:7px 10px; }
+.minio-content .table-scroll { border:1px solid var(--line); border-radius:6px; }
 .minio-errors { white-space:pre-wrap; }
 .minio-content, .minio-catalog { min-width:0; }
 .minio-catalog, .minio-form { display:grid; gap:.75rem; }
 .minio-toolbar { display:flex; gap:.55rem; align-items:center; flex-wrap:wrap; }
 .minio-toolbar h2, .minio-catalog p { margin:0; }
 .minio-spread { justify-content:space-between; }
-.minio-tabs { border-bottom:1px solid var(--line, #ddd); padding-bottom:.75rem; margin-bottom:1rem; }
+.minio-tabs { margin-bottom:12px; }
 .minio-meta { color:var(--muted, #555); font-size:.875rem; }
-.minio-filter { align-items:end; margin:1rem 0; }
-.minio-filter label { min-width:12rem; flex:1; }
+.minio-filter { align-items:end; margin:12px 0; }
+.minio-filter label { min-width:min(12rem, 100%); flex:1; }
 .minio-footer { margin-top:.75rem; }
 .minio-path, .minio-details dd { overflow-wrap:anywhere; }
 .minio-details { margin:0; }
