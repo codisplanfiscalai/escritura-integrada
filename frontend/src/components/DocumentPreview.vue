@@ -11,7 +11,7 @@ const requests=createPdfRequest();
 const expanded=ref(false),source=ref(''),printError=ref(''),printing=ref(false);
 const output=createPdfOutput();
 async function printPdf(){const current=sequence;printError.value='';printing.value=true;try{await output.print();}catch(e){if(current===sequence)printError.value=e.message;}finally{if(current===sequence)printing.value=false;}}
-let sequence=0,documentTask=null,pdf=null,renderTask=null,renderSequence=0;
+let sequence=0,documentTask=null,pdf=null,renderTask=null,renderSequence=0,fitWidth=0;
 function dispose(){
  sequence++;renderSequence++;requests.cancel();output.dispose();source.value='';printError.value='';printing.value=false;renderTask?.cancel();renderTask=null;
  documentTask?.destroy()?.catch(()=>{});documentTask=null;pdf=null;
@@ -19,6 +19,8 @@ function dispose(){
 }
 async function draw(){
  if(!pdf||!canvas.value)return;
+ const fit=zoom.value==='fit',width=canvas.value.clientWidth;
+ if(fit)fitWidth=width;
  const current=++renderSequence,source=pdf;
  renderTask?.cancel();renderTask=null;rendering.value=true;
  try{
@@ -27,7 +29,7 @@ async function draw(){
   // Allocate a fresh canvas per render so an old cancelled task cannot paint
   // the current document. One page at a time bounds memory for long DANFEs.
   const base=sheet.getViewport({scale:1});
-  const scale=zoom.value==='fit'?Math.max(0.1,(canvas.value.clientWidth-32)/base.width):zoom.value*1.25;
+  const scale=fit?Math.max(0.1,(width-32)/base.width):zoom.value*1.25;
   const target=document.createElement('canvas'),view=sheet.getViewport({scale});
   const density=2; // Keep narrow bars and small fiscal fields sharp on 1x displays.
   target.width=Math.ceil(view.width*density);target.height=Math.ceil(view.height*density);
@@ -60,7 +62,13 @@ async function load(){
 watch(()=>props.url,()=>{expanded.value=false;load();},{immediate:true});
 watch([page,zoom],draw);
 let resizeObserver;
-onMounted(()=>{resizeObserver=new ResizeObserver(()=>{if(zoom.value==='fit')draw();});resizeObserver.observe(canvas.value);});
+onMounted(()=>{
+ resizeObserver=new ResizeObserver(()=>{
+  const width=canvas.value?.clientWidth;
+  if(zoom.value==='fit'&&width&&width!==fitWidth)draw();
+ });
+ resizeObserver.observe(canvas.value);
+});
 onBeforeUnmount(()=>{resizeObserver?.disconnect();dispose();});
 </script>
 <template>
@@ -103,7 +111,7 @@ onBeforeUnmount(()=>{resizeObserver?.disconnect();dispose();});
 .original-preview-tools{margin-left:auto}.original-preview-zoom{display:flex;align-items:center;gap:8px;margin:0;font-size:12px}.original-preview-zoom select{width:auto;min-height:34px}
 .original-preview-note{font-size:12px;color:var(--muted);margin:0;line-height:1.5}.original-preview-footer{font-size:12px;color:var(--muted);margin-right:auto}
 .original-preview-loading{padding:24px;text-align:center}.original-preview-shell>.message{margin:0;flex-shrink:0;max-height:24vh;overflow:auto}
-.original-preview-shell .document-pdf-pages{flex:1;min-height:0;overflow:auto;background:#e7edf1;border:1px solid #d5dfe6;border-radius:8px;text-align:center;overscroll-behavior:contain}
+.original-preview-shell .document-pdf-pages{flex:1;min-height:0;overflow:auto;scrollbar-gutter:stable;background:#e7edf1;border:1px solid #d5dfe6;border-radius:8px;text-align:center;overscroll-behavior:contain}
 .original-preview-shell .document-pdf-pages:empty{display:none}.original-preview-shell .document-pdf-pages canvas{display:block;margin:16px auto;background:white;box-shadow:0 2px 12px #142c4226;max-width:none}
 @media(max-width:600px){.modal-overlay:has(.original-preview-shell){padding:6px}.modal-overlay .modal-dialog:has(.original-preview-shell){width:100%;height:calc(100dvh - 12px);max-height:calc(100dvh - 12px)}.modal-dialog:has(.original-preview-shell) .modal-header,.modal-dialog:has(.original-preview-shell) .modal-body,.modal-dialog:has(.original-preview-shell) .modal-footer{padding:12px}.original-preview-toolbar{gap:10px}.original-preview-tools{margin-left:0;width:100%}.original-preview-note,.original-preview-footer{font-size:11px}.original-preview-shell{gap:8px}.original-preview-shell .document-pdf-pages canvas{margin:10px auto}}
 </style>
