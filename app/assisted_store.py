@@ -236,7 +236,50 @@ def ibs_file(conn, cid, env, raw, actor, origin="arquivo"):
         ) from None
 
 
-def xml_file(conn, cid, env, raw, actor, origin, receipt="", *, establishment=None):
+CTE_NS = "{http://www.portalfiscal.inf.br/cte}"
+CTE_CANCEL_TAG = CTE_NS+"procEventoCTe"
+
+
+def cte_field(root, path):
+    return root.findtext("/".join(CTE_NS+name for name in path.split("/")), default="").strip()
+
+
+def cte_cancellation(root, expected):
+    request, result = "eventoCTe/infEvento/", "retEventoCTe/infEvento/"
+    key = cte_field(root,result+"chCTe")
+    protocol = cte_field(root,result+"nProt")
+    authorization = cte_field(root,request+"detEvento/evCancCTe/nProt")
+    if (not re.fullmatch("[A-Z0-9]{44}",key) or key[20:22] != "57"
+            or not re.fullmatch("[0-9]{15,17}",protocol)
+            or not re.fullmatch("[0-9]{15,17}",authorization)
+            or cte_field(root,result+"cStat") != "135"):
+        raise ValueError("Evento de cancelamento do CT-e sem registro vinculado.")
+    for field,value in (("tpAmb",expected),("tpEvento","110111"),("chCTe",key),("nSeqEvento","1")):
+        if any(cte_field(root,path+field)!=value for path in (request,result)):
+            raise ValueError("Dados do evento ou do retorno do CT-e divergem.")
+    if cte_field(root,request+"CNPJ") != key[6:20]:
+        raise ValueError("Autor do evento diverge do emitente do CT-e.")
+    return key,authorization,protocol,period(cte_field(root,result+"dhRegEvento")[:7])
+
+
+def cte_cancellation_link(conn, cid, env, key, authorization, target):
+    rows = conn.execute(
+        """SELECT f.raw FROM rtc_files f JOIN rtc_rows r ON f.id=r.file_id
+           WHERE f.company_id=? AND f.env=? AND r.doc=? AND r.role IN ('emitido','recebido')""",
+        (cid,env,key),
+    )
+    for row in rows:
+        root = _xml_tree(bytes(row["raw"]))
+        if root.tag != CTE_NS+"cteProc":
+            continue
+        identities = {cte_field(root,"CTe/infCte/"+tag+"/CNPJ")
+                      for tag in ("emit","dest","toma4","ide/toma4","rem","receb","exped")}
+        if target in identities and cte_field(root,"protCTe/infProt/nProt")==authorization:
+            return True
+    return False
+
+
+def xml_file(conn, cid, env, raw, actor, origin, receipt="", *, establishment=None, linked_key=None):
     """Totais documentais do grupo regular. A recepção do arquivo não confere crédito."""
     root = _xml_tree(raw)
     ns, _, tag = root.tag.rpartition("}")
@@ -252,6 +295,11 @@ def xml_file(conn, cid, env, raw, actor, origin, receipt="", *, establishment=No
         return cents(value) if value else None
 
     target = company_row(conn, cid)["tax_id"]
+    if establishment:
+        from .service_register import establishments
+        if establishment not in establishments(conn, cid):
+            raise ValueError("Estabelecimento não autorizado.")
+        target = establishment
     expected = "1" if environment(env) == BETA else "2"
     layouts = {
         "nfeProc": ("nfe", "NFe", "protNFe", "infNFe"),
@@ -300,10 +348,6 @@ def xml_file(conn, cid, env, raw, actor, origin, receipt="", *, establishment=No
     elif tag == "NFSe" and ns == "{http://www.sped.fazenda.gov.br/nfse}":
         from .reception_metadata import classify
 
-        if establishment:
-            from .service_register import establishments
-            if establishment not in establishments(conn,cid): raise ValueError()
-            target=establishment
         meta = classify(raw, "nfse_adn", target)
         node = root.find(ns + "infNFSe")
         key = node.get("Id", "").removeprefix("NFS") if node is not None else ""
@@ -321,6 +365,12 @@ def xml_file(conn, cid, env, raw, actor, origin, receipt="", *, establishment=No
             cbs=optional("infNFSe/IBSCBS/totCIBS/gCBS/vCBS"),
             ibs=optional("infNFSe/IBSCBS/totCIBS/gIBS/vIBSTot"),
         )
+    elif root.tag == CTE_CANCEL_TAG:
+        key, authorization, protocol, pa = cte_cancellation(root,expected)
+        if not cte_cancellation_link(conn,cid,env,key,authorization,target):
+            raise ValueError("O cancelamento aguarda o CT-e autorizado no estabelecimento.")
+        direction = "cancelamento"
+        values = {"protocol":protocol,"authorization":authorization,"model":"57"}
     elif tag == "procEventoNFe" and ns == "{http://www.portalfiscal.inf.br/nfe}":
         event = "retEvento/infEvento/"
         key = field(root, event + "chNFe")
@@ -333,7 +383,8 @@ def xml_file(conn, cid, env, raw, actor, origin, receipt="", *, establishment=No
             raise ValueError()
         if (
             origin not in ("recepção",)
-            and target[:8] != key[6:14]
+            and target != key[6:20]
+            and linked_key != key
             and not conn.execute(
                 "SELECT 1 FROM rtc_rows r JOIN rtc_files f ON f.id=r.file_id WHERE f.company_id=? AND f.env=? AND r.doc=?",
                 (cid, env, key),

@@ -2,7 +2,7 @@ import { reactive, computed, watch, onActivated, onDeactivated, onUnmounted, ref
 import { uid } from './format';
 import { normalizeContextPreferences, readContextPreferences, writeContextPreferences } from './context-preferences.js';
 
-export const state = reactive({ session: null, companies: [], companyId: null, module: 'fiscal', navigate: null, period: new Date().toISOString().slice(0,7), refresh: 0, contextBusy: false, contextPreferences: { year: '', month: '' }, loading: true, editor: null, confirm: null, toasts: [], locks: {}, yearLocks: {}, tab: 'dashboard' });
+export const state = reactive({ session: null, companies: [], companyId: null, module: 'fiscal', navigate: null, period: new Date().toISOString().slice(0,7), refresh: 0, contextBusy: false, certificateRefresh: 0, contextPreferences: { year: '', month: '' }, loading: true, editor: null, confirm: null, toasts: [], locks: {}, yearLocks: {}, tab: 'dashboard' });
 export const company = computed(() => state.companies.find(c => c.id === state.companyId));
 export const captureContext=()=>({companyId:state.companyId,year:state.period.slice(0,4),module:state.module});
 export const contextMatches=c=>c.companyId===state.companyId&&c.year===state.period.slice(0,4)&&c.module===state.module;

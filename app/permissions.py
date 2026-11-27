@@ -5,12 +5,12 @@ import re
 
 MODULES = {'fiscal': 'Fiscal', 'accounting': 'Contábil', 'financial': 'Financeiro', 'social': 'Social', 'auditor': 'Auditor Fiscal', 'system': 'Sistema'}
 ACTIONS = {'read': 'Consultar', 'create': 'Incluir', 'edit': 'Editar', 'delete': 'Excluir/desativar',
-           'import': 'Importar', 'export': 'Exportar', 'print': 'Imprimir', 'book': 'Escriturar',
+           'import': 'Importar', 'manifest': 'Manifestar NF-e', 'export': 'Exportar', 'print': 'Imprimir', 'book': 'Escriturar',
            'settle': 'Realizar baixas', 'reverse': 'Estornar', 'close': 'Fechar', 'reopen': 'Reabrir'}
 ROUTINES = {
     'system.integrations': ('Integrações por empresa', 'read create delete'),
     'fiscal.documents': ('Escrituração e documentos', 'read create edit delete book reverse export print'),
-    'fiscal.imports': ('Importações fiscais', 'read import export delete'),
+    'fiscal.imports': ('Importações fiscais', 'read import export delete manifest'),
     'fiscal.shared_parties': ('Catálogo global de terceiros', 'read create edit delete'),
     'fiscal.masters': ('Cadastros fiscais', 'read create edit delete export'),
     'fiscal.parameters': ('Parametrizações fiscais', 'read create edit delete export'),
@@ -128,6 +128,8 @@ def route_policy(path, method, query, payload, session):
     """Toda rota de dados recebe rotina/ação explícitas; novas rotas falham fechadas."""
     write = method not in {'GET', 'HEAD', 'OPTIONS'}
     action = {'POST': 'create', 'PUT': 'edit', 'PATCH': 'edit', 'DELETE': 'delete'}.get(method, 'read')
+    if not write and (path == '/api/downloads' or path.startswith('/api/downloads/')):
+        return None, None, False
     if path == '/api/sped/obligations' and method == 'GET':
         # Global metadata only; authentication remains enforced by middleware.
         return None, None, False
@@ -138,7 +140,7 @@ def route_policy(path, method, query, payload, session):
         return None, None, False
     if re.match(r'^/api/(minio-admin|sqlite-manager|local-storage-manager)(/|$)', path):
         return None, None, True
-    if re.match(r'^/api/(users|groups|access-audit|storage|docker-updates|backups|accounting-offices)(/|$)', path):
+    if re.match(r'^/api/(certificates|users|groups|access-audit|storage|docker-updates|backups|accounting-offices)(/|$)', path):
         return None, None, True
     if path == '/api/companies':
         return None, None, write
@@ -171,15 +173,22 @@ def route_policy(path, method, query, payload, session):
         if tail.endswith('/confirm'): return 'accounting.accounts', 'create', False
         if tail.endswith('/detach'): return 'accounting.accounts', 'edit', False
         return 'accounting.accounts', 'edit' if method == 'PUT' else 'read', False
-    if root in {'reception-settings','reception-credential','reception-automation'}:
+    if root in {'certificate','reception-settings','reception-credential','reception-automation'}:
         return 'system.companies', 'edit' if write else 'read', False
     if root == 'assisted' and tail.endswith(('/settings','/ibs/enable')):
         return 'system.companies', 'edit' if write else 'read', False
+    if root == 'assisted' and '/parameters' in tail:
+        return 'fiscal.parameters', 'edit' if write else 'read', False
+    if root == 'assisted' and '/inbox' in tail:
+        return 'fiscal.imports', 'export' if tail.endswith('/original') else 'import' if write else 'read', False
     if root == 'assisted':
         return 'fiscal.assessments', ('export' if tail.endswith('/original') else 'create' if write else 'read'), False
     if root == 'reception':
+        if tail.startswith('/reception/nfe_distribution/manifestation/'):
+            return 'fiscal.imports', 'manifest', False
         return 'fiscal.imports', 'export' if tail.endswith('/report') else 'import' if write else 'read', False
     if root == 'service-books':
+        if '/manual' in tail: return 'fiscal.documents',action,False
         if '/reports/' in tail: return 'fiscal.reports','export' if query.get('format','json')!='json' else 'read',False
         if '/journals/' in tail: return 'accounting.journals','read',False
         if '/sources/' in tail: return 'fiscal.documents','export',False

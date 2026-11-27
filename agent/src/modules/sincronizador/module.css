@@ -1,0 +1,189 @@
+.sync-dashboard-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+.sync-dashboard-grid > .card,
+.sync-module .base-page-body > .card {
+  min-width: 0;
+}
+.sync-controls,
+.sync-pagination,
+.sync-steps,
+.sync-module .folder-list li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.sync-controls {
+  align-items: end;
+  padding: 14px;
+}
+.sync-module .folder-picker .sync-controls {
+  padding: 0;
+}
+.sync-controls label,
+.sync-form label {
+  display: grid;
+  gap: 6px;
+  font-weight: 600;
+}
+.sync-controls label {
+  flex: 1;
+  min-width: 170px;
+}
+.sync-form,
+.sync-module .folder-picker {
+  display: grid;
+  gap: 16px;
+}
+.sync-form {
+  max-width: 860px;
+}
+.sync-module .folder-picker > button {
+  justify-self: start;
+}
+.sync-pair-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.sync-form input,
+.sync-form select,
+.sync-controls input,
+.sync-controls select {
+  width: 100%;
+  min-width: 0;
+}
+.sync-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 16px 0;
+}
+.sync-check input {
+  width: auto;
+}
+.sync-kv {
+  display: grid;
+  grid-template-columns: minmax(110px, auto) minmax(0, 1fr);
+  gap: 10px 20px;
+  margin: 12px 0 20px;
+}
+.sync-kv dt {
+  color: var(--text-muted);
+}
+.sync-kv dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.sync-notice,
+.sync-feedback {
+  padding: 12px 16px;
+  background: var(--surface-muted-bg);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+}
+.sync-feedback.error {
+  border-color: #b64448;
+}
+.sync-steps {
+  padding: 0;
+  list-style: none;
+  margin: 2px 0 22px;
+  gap: 18px;
+}
+.sync-steps li {
+  padding: 5px 0;
+  border-bottom: 2px solid var(--border-color);
+}
+.sync-steps .current {
+  color: var(--sidebar-active-text);
+  font-weight: 700;
+  border-color: currentColor;
+}
+.sync-module .folder-list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.sync-module .folder-list li {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-color);
+  justify-content: space-between;
+}
+.sync-module .folder-list li span {
+  overflow-wrap: anywhere;
+}
+.sync-pagination {
+  justify-content: flex-end;
+}
+.sync-pagination span {
+  margin-right: auto;
+}
+.sync-table-wrap {
+  overflow: auto;
+}
+.sync-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.sync-table th,
+.sync-table td {
+  text-align: left;
+  border-bottom: 1px solid var(--border-color);
+  padding: 8px;
+}
+@media (max-width: 1000px) {
+  .sync-dashboard-grid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 650px) {
+  .sync-pair-fields {
+    grid-template-columns: 1fr;
+  }
+  .sync-kv {
+    grid-template-columns: 1fr;
+    gap: 5px;
+  }
+}
+.sync-form .sync-check {
+  display: flex;
+  justify-content: flex-start;
+  font-weight: 400;
+  margin: 0;
+}
+.sync-form .sync-check input {
+  width: auto;
+}
+
+.sync-print-doc pre {
+  max-height: 26rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sync-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 1rem;
+}
+
+@media print {
+  .sync-module button,
+  .sync-module .sync-controls {
+    display: none;
+  }
+  .sync-print-doc pre {
+    max-height: none;
+    overflow: visible;
+  }
+}
+.sync-section-select { display: grid; gap: 6px; max-width: 32rem; }
+.sync-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.sync-tabs [aria-current="page"] { font-weight: 700; border-bottom: 2px solid currentColor; }
+.sync-module pre { white-space: pre-wrap; overflow-wrap: anywhere; }

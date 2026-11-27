@@ -1,0 +1,28 @@
+{
+  "appName": "Escritura Sync",
+  "shortName": "Escritura Sync",
+  "productName": "Escritura Sync",
+  "identifier": "br.com.codisplan.escritura.sync",
+  "packageName": "escritura-sync-ui",
+  "version": "0.5.0",
+  "developer": "Codisplan",
+  "localDataDir": "EscrituraSync",
+  "storagePrefix": "escritura-sync",
+  "assets": {
+    "logoLight": "src/assets/branding/logo-light.png",
+    "logoDark": "src/assets/branding/logo-dark.png",
+    "logoMark": "src/assets/branding/logo-mark.png",
+    "iconPng": "src-tauri/icons/icon.png",
+    "iconIco": "src-tauri/icons/icon.ico",
+    "trayIcon": "src/assets/branding/tray-icon.png"
+  },
+  "mobile": {
+    "enabled": true,
+    "androidPackage": "br.com.codisplan.escritura.sync",
+    "iosBundleIdentifier": "br.com.codisplan.escritura.sync",
+    "localDatabase": "sqlite",
+    "standaloneSupported": true,
+    "restClientSupported": true,
+    "remoteWebView": false
+  }
+}

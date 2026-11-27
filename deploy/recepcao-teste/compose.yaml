@@ -1,0 +1,101 @@
+{
+  "name": "${COMPOSE_PROJECT_NAME:-escritura-recepcao-teste}",
+  "services": {
+    "app": {
+      "image": "${ESCRITURA_IMAGE:?Use a imagem publicada ou o pacote de deploy da release}",
+      "pull_policy": "always",
+      "platform": "linux/amd64",
+      "init": true,
+      "ports": [
+        "${ESCRITURA_BIND:-127.0.0.1}:${ESCRITURA_PORT:-8000}:8000/tcp"
+      ],
+      "environment": {
+        "ESCRITURA_DATA_DIR": "/data",
+        "ESCRITURA_DEMO": "0",
+        "ESCRITURA_COOKIE_SECURE": "${ESCRITURA_COOKIE_SECURE:-0}",
+        "FORWARDED_ALLOW_IPS": "${FORWARDED_ALLOW_IPS:-127.0.0.1}",
+        "ESCRITURA_RECEPTION_VAULT_DIR": "/run/escritura/reception-vault",
+        "ESCRITURA_DATABASE_BACKEND": "postgresql",
+        "ESCRITURA_DATABASE_SCHEMA": "${ESCRITURA_DATABASE_SCHEMA:-public}",
+        "POSTGRES_HOST": "postgres",
+        "POSTGRES_DB": "${POSTGRES_DB:-escritura}",
+        "POSTGRES_USER": "${POSTGRES_USER:-escritura}",
+        "POSTGRES_PASSWORD": "${POSTGRES_PASSWORD:?Defina uma senha PostgreSQL no .env}"
+      },
+      "volumes": [
+        "./data/app:/data",
+        "./data/cofre:/run/escritura/reception-vault"
+      ],
+      "networks": [
+        "application",
+        "internal"
+      ],
+      "read_only": true,
+      "tmpfs": [
+        "/tmp:rw,noexec,nosuid,size=64m"
+      ],
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "restart": "unless-stopped",
+      "stop_grace_period": "30s",
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "python",
+          "-c",
+          "import json,urllib.request; r=json.load(urllib.request.urlopen('http://127.0.0.1:8000/api/health',timeout=3)); assert r.get('status') == 'ok'"
+        ],
+        "interval": "30s",
+        "timeout": "5s",
+        "start_period": "30s",
+        "retries": 3
+      },
+      "depends_on": {
+        "postgres": {
+          "condition": "service_healthy"
+        }
+      }
+    },
+    "postgres": {
+      "image": "${POSTGRES_IMAGE:-ghcr.io/codisplanfiscalai/escritura-integrada-postgres:17.11-bookworm-479e959b5363ce7a}",
+      "pull_policy": "missing",
+      "platform": "linux/amd64",
+      "environment": {
+        "POSTGRES_DB": "${POSTGRES_DB:-escritura}",
+        "POSTGRES_USER": "${POSTGRES_USER:-escritura}",
+        "POSTGRES_PASSWORD": "${POSTGRES_PASSWORD:?Defina uma senha PostgreSQL no .env}"
+      },
+      "volumes": [
+        "./data/postgres:/var/lib/postgresql/data"
+      ],
+      "networks": [
+        "internal"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "restart": "on-failure:3",
+      "stop_grace_period": "60s",
+      "healthcheck": {
+        "test": [
+          "CMD-SHELL",
+          "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""
+        ],
+        "interval": "15s",
+        "timeout": "5s",
+        "start_period": "30s",
+        "retries": 5
+      }
+    }
+  },
+  "networks": {
+    "application": {},
+    "internal": {
+      "internal": true
+    }
+  }
+}

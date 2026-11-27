@@ -53,7 +53,7 @@ class BusinessCore(SharedRegistrationsMixin, ProsoftSettingsMixin, ProsoftFiscal
     def create_document(self,cid,payload,actor):
         payload = dict(payload)
         if str(payload.get('model','')).upper()=='NFSE':
-            raise DomainError('Importe o XML da NFS-e para identificar o estabelecimento e as partes.',409,'service_original_required')
+            raise DomainError('Use Serviços tomados ou Serviços prestados para lançar uma NFS-e manual ou importar seu XML.',409,'service_original_required')
         payload.pop('import_posting', None)  # Only the immutable import flow may set this provenance.
         with self.db.transaction() as conn:
             if payload.get('idempotency_key'):
@@ -179,7 +179,11 @@ class BusinessCore(SharedRegistrationsMixin, ProsoftSettingsMixin, ProsoftFiscal
             if previous:return previous
             doc=self._document(conn,cid,item_id);check_version(doc,payload)
             ensure_open(conn,cid,doc['period'],'fiscal');ensure_unfinalized(conn,cid,doc['period'])
-            if doc['model']=='NFSE': raise DomainError('Registre a correção no livro de serviços para preservar o evento e o estorno.',409,'service_correction_required')
+            if doc['model']=='NFSE':
+                if not doc.get('service_bookkeeping',{}).get('manual') or doc.get('journal_id'):
+                    raise DomainError('Registre a correção no livro de serviços para preservar o evento e o estorno.',409,'service_correction_required')
+                from .reception import ensure_reception_open
+                ensure_reception_open(conn,cid,doc['posting_date'])
             if doc['status']!='booked':raise DomainError('Somente documento escriturado pode ter sua escrituração revertida.',409)
             if day<doc['posting_date']:raise DomainError('Reversão não pode anteceder a escrituração.')
             titles=[self._title(conn,cid,r['id']) for r in conn.execute('SELECT id FROM titles WHERE company_id=? AND document_id=? AND cancelled=0',(cid,item_id))]

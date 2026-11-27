@@ -196,6 +196,11 @@ class ReceptionAutomation:
             request_context.reset(token)
 
     def tick(self):
+        from .reception_posting import run_one
+        # Bound each pass so remote collection and graceful shutdown can proceed.
+        for _ in range(8):
+            if self.stopping.is_set() or not run_one(self.core, self.reception):
+                break
         with self.db.read() as conn:
             candidates = [(r['company_id'], r['key']) for r in conn.execute(
                 'SELECT company_id,key FROM operations WHERE scope=? ORDER BY company_id,key', (SCOPE,))]

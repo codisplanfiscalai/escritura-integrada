@@ -6,6 +6,10 @@ export function compatibleRules(document, rules, tax, company={}) {
   ['regime','state'].every(k=>!r[k]||r[k]===company[k])&&(!r.municipality||r.municipality===company.ibge));
 }
 export function declaredBase(document,tax) {
+ if(tax==='iss'&&document.model==='NFSE'&&document.service_bookkeeping?.values){
+  const base=document.service_bookkeeping.values.base;
+  return base!=null&&/^\d+(\.\d{1,2})?$/.test(String(base))?String(base).replace('.',','):'';
+ }
  const paths={icms:['ICMSTot.vBC'],iss:['ISSQNtot.vBC','ISSQNtot.vBCISS','ISS.vBC'],pis:['PIS.vBC'],cofins:['COFINS.vBC'],ibs:['IBSCBS.vBCIBSCBS'],cbs:['IBSCBS.vBCIBSCBS']}[tax]||[];
  const values=paths.filter(k=>Object.hasOwn(document.taxes||{},k)).map(k=>String(document.taxes[k]).trim());
  if(!values.length)return '';
@@ -15,7 +19,7 @@ export function declaredBase(document,tax) {
  return new Set(normalized).size===1?normalized[0].replace('.',','):'';
 }
 export function prepareEntries(documents,rules,tax,company,period) {
- const docs=documents.filter(d=>d.status==='booked'&&!d.book_cancellation&&d.period===period);
+ const docs=documents.filter(d=>d.status==='booked'&&!d.book_cancellation&&d.period===period&&(!['icms','ipi'].includes(tax)||d.model!=='NFSE')&&(tax!=='iss'||d.model==='NFSE'));
  if(docs.length>1000)throw new Error('Mais de 1.000 documentos na competência. Selecione e confira as bases em grupos antes de registrar a memória.');
  return docs.map(d=>{const compatible=compatibleRules(d,rules,tax,company);return {document_id:d.id,rule_id:compatible.length===1?compatible[0].id:'',effect:'',base:declaredBase(d,tax),reason:'',item_indices:[],selected:true};});
 }

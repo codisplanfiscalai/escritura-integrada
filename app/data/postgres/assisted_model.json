@@ -1,0 +1,294 @@
+{
+  "tables": {
+    "rtc_files": {
+      "columns": [
+        "id",
+        "company_id",
+        "env",
+        "kind",
+        "hash",
+        "origin",
+        "acquired",
+        "raw",
+        "ticket",
+        "actor"
+      ],
+      "identity": "id",
+      "source_sql": "CREATE TABLE rtc_files (\n id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,\n env TEXT NOT NULL, kind TEXT NOT NULL, hash TEXT NOT NULL, origin TEXT NOT NULL,\n acquired TEXT NOT NULL, raw BLOB NOT NULL, ticket TEXT NOT NULL, actor TEXT NOT NULL,\n UNIQUE(company_id,env,kind,hash,origin))"
+    },
+    "rtc_rows": {
+      "columns": [
+        "file_id",
+        "period",
+        "doc",
+        "role",
+        "identity",
+        "changed",
+        "fingerprint",
+        "data"
+      ],
+      "identity": null,
+      "source_sql": "CREATE TABLE rtc_rows (\n file_id INTEGER NOT NULL REFERENCES rtc_files(id) ON DELETE CASCADE, period TEXT NOT NULL,\n doc TEXT NOT NULL, role TEXT NOT NULL, identity TEXT NOT NULL, changed TEXT NOT NULL,\n fingerprint TEXT NOT NULL, data TEXT NOT NULL, UNIQUE(file_id,identity,changed,fingerprint))"
+    },
+    "rtc_receipts": {
+      "columns": [
+        "company_id",
+        "receipt",
+        "issues"
+      ],
+      "identity": null,
+      "source_sql": "CREATE TABLE rtc_receipts (\n company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE, receipt TEXT NOT NULL,\n issues INTEGER NOT NULL, PRIMARY KEY(company_id,receipt))"
+    },
+    "rtc_profiles": {
+      "columns": [
+        "company_id",
+        "env",
+        "base",
+        "version",
+        "secret",
+        "hours",
+        "uid",
+        "next_run"
+      ],
+      "identity": null,
+      "source_sql": "CREATE TABLE rtc_profiles (\n company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE, env TEXT NOT NULL,\n base TEXT NOT NULL,version INTEGER NOT NULL,secret BLOB NOT NULL,hours INTEGER NOT NULL,\n uid INTEGER NOT NULL REFERENCES users(id),next_run REAL NOT NULL,PRIMARY KEY(company_id,env))"
+    },
+    "rtc_requests": {
+      "columns": [
+        "id",
+        "company_id",
+        "base",
+        "env",
+        "kind",
+        "consumer",
+        "credential",
+        "created",
+        "state",
+        "ticket",
+        "next_try",
+        "detail",
+        "actor"
+      ],
+      "identity": "id",
+      "source_sql": "CREATE TABLE rtc_requests (\n id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,\n base TEXT NOT NULL, env TEXT NOT NULL, kind TEXT NOT NULL, consumer TEXT NOT NULL, credential TEXT NOT NULL,\n created TEXT NOT NULL, state TEXT NOT NULL, ticket TEXT, next_try REAL NOT NULL, detail TEXT NOT NULL,\n actor TEXT NOT NULL)"
+    },
+    "rtc_ibs_parts": {
+      "columns": [
+        "company_id",
+        "env",
+        "request_id",
+        "part",
+        "filename",
+        "state",
+        "retry",
+        "detail",
+        "created"
+      ],
+      "identity": null,
+      "source_sql": "CREATE TABLE rtc_ibs_parts (\n company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE, env TEXT NOT NULL,\n request_id TEXT NOT NULL, part TEXT NOT NULL, filename TEXT NOT NULL, state TEXT NOT NULL,\n retry REAL NOT NULL, detail TEXT NOT NULL, created TEXT NOT NULL,\n PRIMARY KEY(company_id,env,request_id,part))"
+    },
+    "intake_batches": {
+      "columns": [
+        "protocol",
+        "company_id",
+        "credential",
+        "establishment",
+        "env",
+        "origin",
+        "created",
+        "sha",
+        "raw",
+        "filename",
+        "state",
+        "detail"
+      ],
+      "identity": null,
+      "source_sql": "CREATE TABLE intake_batches(\n protocol TEXT PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,\n credential TEXT NOT NULL, establishment TEXT NOT NULL, env TEXT NOT NULL, origin TEXT NOT NULL,\n created TEXT NOT NULL, sha TEXT NOT NULL, raw BLOB NOT NULL, filename TEXT NOT NULL,\n state TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',\n UNIQUE(company_id,credential,establishment,env,sha))"
+    },
+    "intake_files": {
+      "columns": [
+        "protocol",
+        "position",
+        "filename",
+        "sha",
+        "raw",
+        "layout",
+        "version",
+        "state",
+        "detail",
+        "competence",
+        "doc"
+      ],
+      "identity": null,
+      "source_sql": "CREATE TABLE intake_files(\n protocol TEXT NOT NULL REFERENCES intake_batches(protocol) ON DELETE CASCADE, position INTEGER NOT NULL,\n filename TEXT NOT NULL, sha TEXT NOT NULL, raw BLOB NOT NULL, layout TEXT NOT NULL, version TEXT NOT NULL,\n state TEXT NOT NULL, detail TEXT NOT NULL, competence TEXT NOT NULL, doc TEXT NOT NULL,\n PRIMARY KEY(protocol,position))"
+    },
+    "intake_models": {
+      "columns": [
+        "family",
+        "revision",
+        "template_id",
+        "start_date",
+        "model"
+      ],
+      "identity": null,
+      "source_sql": "CREATE TABLE intake_models(\n family TEXT NOT NULL, revision INTEGER NOT NULL, template_id INTEGER NOT NULL REFERENCES templates(id),\n start_date TEXT NOT NULL, model TEXT NOT NULL, PRIMARY KEY(family,revision))"
+    },
+    "intake_assignments": {
+      "columns": [
+        "company_id",
+        "family",
+        "revision",
+        "start_date"
+      ],
+      "identity": null,
+      "source_sql": "CREATE TABLE intake_assignments(\n company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE, family TEXT NOT NULL,\n revision INTEGER NOT NULL, start_date TEXT NOT NULL, PRIMARY KEY(company_id,start_date),\n FOREIGN KEY(family,revision) REFERENCES intake_models(family,revision))"
+    },
+    "intake_evaluations": {
+      "columns": [
+        "company_id",
+        "env",
+        "sha",
+        "created",
+        "result"
+      ],
+      "identity": null,
+      "source_sql": "CREATE TABLE intake_evaluations(\n company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE, env TEXT NOT NULL, sha TEXT NOT NULL,\n created TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(company_id,env,sha))"
+    },
+    "intake_layouts": {
+      "columns": [
+        "company_id",
+        "signature",
+        "version",
+        "delimiter",
+        "columns_json"
+      ],
+      "identity": null,
+      "source_sql": "CREATE TABLE intake_layouts(\n company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE, signature TEXT NOT NULL, version TEXT NOT NULL, delimiter TEXT NOT NULL, columns_json TEXT NOT NULL,\n PRIMARY KEY(company_id,signature,version))"
+    },
+    "intake_bindings": {
+      "columns": [
+        "credential",
+        "company_id",
+        "unit_id",
+        "tax_id"
+      ],
+      "identity": null,
+      "source_sql": "CREATE TABLE intake_bindings(\n credential TEXT PRIMARY KEY REFERENCES integration_credentials(id) ON DELETE CASCADE,\n company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,\n unit_id INTEGER NOT NULL REFERENCES masters(id), tax_id TEXT NOT NULL)"
+    },
+    "sync_installations": {
+      "columns": [
+        "credential",
+        "name",
+        "tax_id",
+        "analytics",
+        "last_seen"
+      ],
+      "identity": null,
+      "source_sql": "CREATE TABLE sync_installations (\n credential TEXT PRIMARY KEY REFERENCES integration_credentials(id) ON DELETE CASCADE,\n name TEXT NOT NULL, tax_id TEXT NOT NULL, analytics INTEGER NOT NULL DEFAULT 0,\n last_seen BIGINT NOT NULL DEFAULT 0)"
+    }
+  },
+  "objects": [
+    {
+      "type": "table",
+      "name": "rtc_files",
+      "tbl_name": "rtc_files",
+      "sql": "CREATE TABLE rtc_files (\n id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,\n env TEXT NOT NULL, kind TEXT NOT NULL, hash TEXT NOT NULL, origin TEXT NOT NULL,\n acquired TEXT NOT NULL, raw BLOB NOT NULL, ticket TEXT NOT NULL, actor TEXT NOT NULL,\n UNIQUE(company_id,env,kind,hash,origin))"
+    },
+    {
+      "type": "table",
+      "name": "rtc_rows",
+      "tbl_name": "rtc_rows",
+      "sql": "CREATE TABLE rtc_rows (\n file_id INTEGER NOT NULL REFERENCES rtc_files(id) ON DELETE CASCADE, period TEXT NOT NULL,\n doc TEXT NOT NULL, role TEXT NOT NULL, identity TEXT NOT NULL, changed TEXT NOT NULL,\n fingerprint TEXT NOT NULL, data TEXT NOT NULL, UNIQUE(file_id,identity,changed,fingerprint))"
+    },
+    {
+      "type": "index",
+      "name": "rtc_period",
+      "tbl_name": "rtc_rows",
+      "sql": "CREATE INDEX rtc_period ON rtc_rows(period,file_id,doc)"
+    },
+    {
+      "type": "table",
+      "name": "rtc_receipts",
+      "tbl_name": "rtc_receipts",
+      "sql": "CREATE TABLE rtc_receipts (\n company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE, receipt TEXT NOT NULL,\n issues INTEGER NOT NULL, PRIMARY KEY(company_id,receipt))"
+    },
+    {
+      "type": "table",
+      "name": "rtc_profiles",
+      "tbl_name": "rtc_profiles",
+      "sql": "CREATE TABLE rtc_profiles (\n company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE, env TEXT NOT NULL,\n base TEXT NOT NULL,version INTEGER NOT NULL,secret BLOB NOT NULL,hours INTEGER NOT NULL,\n uid INTEGER NOT NULL REFERENCES users(id),next_run REAL NOT NULL,PRIMARY KEY(company_id,env))"
+    },
+    {
+      "type": "table",
+      "name": "rtc_requests",
+      "tbl_name": "rtc_requests",
+      "sql": "CREATE TABLE rtc_requests (\n id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,\n base TEXT NOT NULL, env TEXT NOT NULL, kind TEXT NOT NULL, consumer TEXT NOT NULL, credential TEXT NOT NULL,\n created TEXT NOT NULL, state TEXT NOT NULL, ticket TEXT, next_try REAL NOT NULL, detail TEXT NOT NULL,\n actor TEXT NOT NULL)"
+    },
+    {
+      "type": "index",
+      "name": "rtc_quota",
+      "tbl_name": "rtc_requests",
+      "sql": "CREATE INDEX rtc_quota ON rtc_requests(credential,kind,created)"
+    },
+    {
+      "type": "table",
+      "name": "rtc_ibs_parts",
+      "tbl_name": "rtc_ibs_parts",
+      "sql": "CREATE TABLE rtc_ibs_parts (\n company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE, env TEXT NOT NULL,\n request_id TEXT NOT NULL, part TEXT NOT NULL, filename TEXT NOT NULL, state TEXT NOT NULL,\n retry REAL NOT NULL, detail TEXT NOT NULL, created TEXT NOT NULL,\n PRIMARY KEY(company_id,env,request_id,part))"
+    },
+    {
+      "type": "table",
+      "name": "intake_batches",
+      "tbl_name": "intake_batches",
+      "sql": "CREATE TABLE intake_batches(\n protocol TEXT PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,\n credential TEXT NOT NULL, establishment TEXT NOT NULL, env TEXT NOT NULL, origin TEXT NOT NULL,\n created TEXT NOT NULL, sha TEXT NOT NULL, raw BLOB NOT NULL, filename TEXT NOT NULL,\n state TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',\n UNIQUE(company_id,credential,establishment,env,sha))"
+    },
+    {
+      "type": "table",
+      "name": "intake_files",
+      "tbl_name": "intake_files",
+      "sql": "CREATE TABLE intake_files(\n protocol TEXT NOT NULL REFERENCES intake_batches(protocol) ON DELETE CASCADE, position INTEGER NOT NULL,\n filename TEXT NOT NULL, sha TEXT NOT NULL, raw BLOB NOT NULL, layout TEXT NOT NULL, version TEXT NOT NULL,\n state TEXT NOT NULL, detail TEXT NOT NULL, competence TEXT NOT NULL, doc TEXT NOT NULL,\n PRIMARY KEY(protocol,position))"
+    },
+    {
+      "type": "index",
+      "name": "intake_pending",
+      "tbl_name": "intake_batches",
+      "sql": "CREATE INDEX intake_pending ON intake_batches(state,created)"
+    },
+    {
+      "type": "table",
+      "name": "intake_models",
+      "tbl_name": "intake_models",
+      "sql": "CREATE TABLE intake_models(\n family TEXT NOT NULL, revision INTEGER NOT NULL, template_id INTEGER NOT NULL REFERENCES templates(id),\n start_date TEXT NOT NULL, model TEXT NOT NULL, PRIMARY KEY(family,revision))"
+    },
+    {
+      "type": "table",
+      "name": "intake_assignments",
+      "tbl_name": "intake_assignments",
+      "sql": "CREATE TABLE intake_assignments(\n company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE, family TEXT NOT NULL,\n revision INTEGER NOT NULL, start_date TEXT NOT NULL, PRIMARY KEY(company_id,start_date),\n FOREIGN KEY(family,revision) REFERENCES intake_models(family,revision))"
+    },
+    {
+      "type": "table",
+      "name": "intake_evaluations",
+      "tbl_name": "intake_evaluations",
+      "sql": "CREATE TABLE intake_evaluations(\n company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE, env TEXT NOT NULL, sha TEXT NOT NULL,\n created TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(company_id,env,sha))"
+    },
+    {
+      "type": "table",
+      "name": "intake_layouts",
+      "tbl_name": "intake_layouts",
+      "sql": "CREATE TABLE intake_layouts(\n company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE, signature TEXT NOT NULL, version TEXT NOT NULL, delimiter TEXT NOT NULL, columns_json TEXT NOT NULL,\n PRIMARY KEY(company_id,signature,version))"
+    },
+    {
+      "type": "table",
+      "name": "intake_bindings",
+      "tbl_name": "intake_bindings",
+      "sql": "CREATE TABLE intake_bindings(\n credential TEXT PRIMARY KEY REFERENCES integration_credentials(id) ON DELETE CASCADE,\n company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,\n unit_id INTEGER NOT NULL REFERENCES masters(id), tax_id TEXT NOT NULL)"
+    },
+    {
+      "type": "table",
+      "name": "sync_installations",
+      "tbl_name": "sync_installations",
+      "sql": "CREATE TABLE sync_installations (\n credential TEXT PRIMARY KEY REFERENCES integration_credentials(id) ON DELETE CASCADE,\n name TEXT NOT NULL, tax_id TEXT NOT NULL, analytics INTEGER NOT NULL DEFAULT 0,\n last_seen BIGINT NOT NULL DEFAULT 0)"
+    }
+  ]
+}

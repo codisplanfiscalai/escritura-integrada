@@ -86,9 +86,10 @@ class ArtifactGatesTests(unittest.TestCase):
         write_json(self.offline.with_suffix('.gz.manifest.json'), dict(common,
                    offline_load_verified=True, load_smoke={'status': 'passed'}, sha256=file_hash(self.offline)))
 
-    def assemble(self, suffix='final'):
+    def assemble(self, suffix='final', *, sync_dir=None):
         return assemble(self.plan, root=self.source, windows_dir=self.windows, reports_dir=self.reports,
-                        deploy_dir=self.deploy, images_manifest=self.images, output_dir=self.root / suffix)
+                        deploy_dir=self.deploy, images_manifest=self.images, output_dir=self.root / suffix,
+                        sync_dir=sync_dir)
 
     def mutate(self, path, **changes):
         value = json.loads(path.read_text(encoding='utf-8'))
@@ -107,6 +108,31 @@ class ArtifactGatesTests(unittest.TestCase):
         asset.write_bytes(asset.read_bytes() + b'modified after assembly')
         with self.assertRaises(ReleaseError):
             validate_assets(self.plan, final)
+
+    def test_release_includes_four_verified_sync_installers_in_its_inventory(self):
+        sync = self.root / 'sync'
+        (self.source / 'agent').mkdir()
+        (self.source / 'agent' / 'VERSION').write_text('0.5.0\n', encoding='utf-8')
+        expected = {}
+        for label, filename in (('Windows-x64', 'windows-x64.exe'), ('macOS-arm64', 'macos-arm64.dmg'),
+                                ('macOS-x64', 'macos-x64.dmg'), ('Linux-amd64', 'linux-amd64.deb')):
+            folder = sync / ('Escritura-Sync-' + label)
+            folder.mkdir(parents=True)
+            input_name = 'Escritura Sync_0.5.0_x64-setup.exe' if label == 'Windows-x64' else filename
+            package = folder / input_name
+            package.write_bytes(label.encode())
+            digest = file_hash(package)
+            (folder / 'SHA256SUMS.txt').write_text(f'{digest}  {input_name}\n', encoding='ascii')
+            expected[self.prefix + 'sync-0.5.0-' + filename] = digest
+
+        result = self.assemble(sync_dir=sync)
+        assets = {asset['name']: asset['sha256'] for asset in result['assets'] if '-sync-' in asset['name']}
+        self.assertEqual(expected, assets)
+        validate_assets(self.plan, self.root / 'final')
+
+        package.write_bytes(b'arquivo alterado')
+        with self.assertRaisesRegex(ValueError, 'Checksum'):
+            self.assemble('checksum-divergente', sync_dir=sync)
 
     def test_wrong_commit_or_missing_gate_prevents_assembly(self):
         windows = self.windows / 'windows-build.json'

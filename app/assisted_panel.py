@@ -6,12 +6,25 @@ from .core import DomainError, now, period
 
 # Latest version per operation; simultaneous, contradictory evidence is explicit.
 POSITIONS = """
- WITH ranked AS (
- SELECT r.*,f.origin,f.hash,f.ticket,f.acquired,
- DENSE_RANK() OVER (PARTITION BY r.role,r.identity ORDER BY r.changed DESC) AS ranking
+ WITH evidence AS (
+ SELECT r.*,f.origin,f.hash,f.ticket,f.acquired,f.kind,
+ CASE WHEN f.kind='xml' AND f.origin='recepção' AND EXISTS (
+    SELECT 1 FROM operations o WHERE o.company_id=f.company_id AND o.key=f.ticket
+    AND o.scope='fiscal-reception-run-v1' AND {provider}='nfe_distribution'
+ ) THEN 'dfe' WHEN f.kind='xml' AND (f.origin='ADN' OR (f.origin='recepção' AND length(r.doc)=50))
+ THEN 'adn' WHEN f.kind='xml' AND EXISTS (
+    SELECT 1 FROM intake_batches b WHERE b.protocol=f.ticket AND b.company_id=f.company_id
+ ) THEN 'client' ELSE 'other' END AS channel
  FROM rtc_files f JOIN rtc_rows r ON r.file_id=f.id
  WHERE f.company_id=? AND f.env=? AND r.period=? AND
  (f.kind='xml' OR f.origin IN ('API RFB','API CGIBS') OR ?='all')
+ ), origins AS (
+ SELECT doc,{any_flag}(channel='dfe') from_dfe,{any_flag}(channel='adn') from_adn,{any_flag}(channel='client') from_client
+ FROM evidence GROUP BY doc
+ ), ranked AS (
+ SELECT evidence.*,
+ DENSE_RANK() OVER (PARTITION BY role,identity ORDER BY changed DESC) AS ranking
+ FROM evidence
  ), current AS (
  SELECT doc,role,identity,min(data) data,COUNT(DISTINCT fingerprint)>1 conflict,
  max(acquired) acquired, {origins} origin
@@ -19,6 +32,10 @@ POSITIONS = """
  ), cancels AS (
  SELECT DISTINCT r.doc FROM rtc_files f JOIN rtc_rows r ON r.file_id=f.id
  WHERE f.company_id=? AND f.env=? AND r.role='cancelamento'
+ ), service_alerts AS (
+ SELECT DISTINCT CASE WHEN {source_kind}='event' THEN {source_key} ELSE {substituted_key} END AS doc
+ FROM operations o WHERE o.company_id=? AND o.scope='service-source-v2' AND {source_env}=?
+ AND ({source_kind}='event' OR ({source_problem}='' AND {substituted_key} IS NOT NULL AND {substituted_key}<>''))
  ), positions AS (
  SELECT current.doc,
  max(CASE WHEN role IN ('emitido','recebido') THEN role END) direction,
@@ -32,18 +49,31 @@ POSITIONS = """
  sum(CASE WHEN role='ibs' THEN {DEBITO_EM_ABERTO} END) ibs_change,
  sum(CASE WHEN role='pagamento' THEN {principal} END) payments,
  sum(CASE WHEN role='recolhimento' THEN {principal} END) collections,
- {any_flag}(role='ibs') has_ibs,{any_flag}(conflict) conflict,
+ {any_flag}(role='debito') has_debit,
+ {any_flag}(role='credito') has_credit,
+ {any_flag}(role='pagamento') has_payment,
+ {any_flag}(role='recolhimento') has_collection,
+ {any_flag}(role='ibs') has_ibs,({any_flag}(conflict) OR count(DISTINCT CASE WHEN role IN ('emitido','recebido') THEN role END)>1) conflict,
  {any_flag}(cancels.doc IS NOT NULL) cancelled,
+ {any_flag}(service_alerts.doc IS NOT NULL) service_event,
  max(acquired) acquired,{origins} origin
- FROM current LEFT JOIN cancels ON current.doc=cancels.doc GROUP BY current.doc
+ FROM current LEFT JOIN cancels ON current.doc=cancels.doc
+ LEFT JOIN service_alerts ON current.doc=service_alerts.doc GROUP BY current.doc
  ), compared AS (
- SELECT *,CASE WHEN conflict THEN 'Conflito de versões' WHEN cancelled THEN 'Cancelamento recebido'
+ SELECT positions.*, origins.from_dfe, origins.from_adn, origins.from_client,
+ EXISTS (SELECT 1 FROM documents d WHERE d.company_id=? AND ?='beta-producao'
+   AND d.key=positions.doc AND d.status='booked'
+   AND coalesce({book_env},'1')='1'
+   AND ((positions.direction='emitido' AND d.direction='outgoing')
+        OR (positions.direction='recebido' AND d.direction='incoming'))) AS already_booked,
+ CASE WHEN conflict THEN 'Conflito de versões' WHEN cancelled THEN 'Cancelamento recebido'
+ WHEN service_event THEN 'Evento de NFS-e em revisão'
  WHEN direction IS NULL THEN 'Somente no extrato' WHEN debit IS NULL AND credit IS NULL THEN 'Aguardando CBS'
  WHEN xml_cbs IS NULL THEN 'Sem destaque comparável'
  WHEN (direction='emitido' AND debit IS NOT NULL AND credit IS NULL) OR
       (direction='recebido' AND credit IS NOT NULL AND debit IS NULL) THEN
  CASE WHEN xml_cbs=coalesce(debit,credit) THEN 'Valores coincidentes' ELSE 'Diferença de valor' END
- ELSE 'Conferir natureza' END AS status FROM positions)
+ ELSE 'Conferir natureza' END AS status FROM positions JOIN origins ON origins.doc=positions.doc)
 """
 
 
@@ -53,16 +83,25 @@ def positions_sql(conn):
         path=json.dumps(key) if '.' in key else key
         pg="(data::jsonb ->> '"+key+"')"
         fields[key.replace('.','_')]=dialect(conn,"json_extract(data,'$."+path+"')",pg if key=='number' else pg+'::bigint')
+    for name, key in (('source_kind','kind'),('source_key','access_key'),('source_env','environment'),
+                      ('source_problem','problem'),('substituted_key','service.substituted_key')):
+        pg = "o.result_json::jsonb #>> '{" + key.replace('.', ',') + "}'"
+        fields[name] = dialect(conn, "json_extract(o.result_json,'$." + key + "')", pg)
     return POSITIONS.format(**fields,origins=dialect(conn,'group_concat(DISTINCT origin)',"string_agg(DISTINCT origin,',')"),
-                            any_flag=dialect(conn,'max','bool_or'))
+        any_flag=dialect(conn,'max','bool_or'),
+        provider=dialect(conn,"json_extract(o.result_json,'$.provider')","o.result_json::jsonb ->> 'provider'"),
+        book_env=dialect(conn,"json_extract(d.extra_json,'$.environment')","d.extra_json::jsonb ->> 'environment'"))
 
 
-def panel(conn, cid, env, pa, page=1, query="", status="", source="api"):
-    if source not in ("api", "all"):
+def panel(conn, cid, env, pa, page=1, query="", status="", source="api", channel="all", direction="", overview=False):
+    if source not in ("api", "all") or channel not in ("all", "dfe", "adn", "client"):
         raise DomainError("Fonte de posição inválida.")
-    params = (cid, environment(env), period(pa), source, cid, env)
+    params = (cid, environment(env), period(pa), source, cid, env, cid, "1" if env == "beta-producao" else "2", cid, env)
+    channel_filter = {"all": "1=1", "dfe": "from_dfe", "adn": "from_adn", "client": "from_client"}[channel]
     if page < 1 or page > 1000000 or len(query) > 120 or len(status) > 40:
         raise DomainError("Filtro inválido.")
+    if direction not in ("", "recebido", "emitido", "indefinido"):
+        raise DomainError("Direção inválida.")
     positions=positions_sql(conn)
     totals = dict(
         conn.execute(
@@ -71,31 +110,62 @@ def panel(conn, cid, env, pa, page=1, query="", status="", source="api"):
       SELECT COUNT(*) documents,
       SUM(CASE WHEN NOT conflict THEN payments END) payments,
       SUM(CASE WHEN NOT conflict THEN collections END) collections,
-      SUM(CASE WHEN NOT cancelled AND NOT conflict AND direction='emitido' THEN xml_cbs END) xml_issued,
-      SUM(CASE WHEN NOT cancelled AND NOT conflict AND direction='recebido' THEN xml_cbs END) xml_received,
-      SUM(CASE WHEN NOT cancelled AND NOT conflict AND direction='emitido' THEN xml_ibs END) ibs_issued,
-      SUM(CASE WHEN NOT cancelled AND NOT conflict AND direction='recebido' THEN xml_ibs END) ibs_received,
+      SUM(CASE WHEN NOT cancelled AND NOT conflict AND NOT service_event AND NOT already_booked AND direction='emitido' THEN xml_cbs END) xml_issued,
+      SUM(CASE WHEN NOT cancelled AND NOT conflict AND NOT service_event AND NOT already_booked AND direction='recebido' THEN xml_cbs END) xml_received,
+      SUM(CASE WHEN NOT cancelled AND NOT conflict AND NOT service_event AND NOT already_booked AND direction='emitido' THEN xml_ibs END) ibs_issued,
+      SUM(CASE WHEN NOT cancelled AND NOT conflict AND NOT service_event AND NOT already_booked AND direction='recebido' THEN xml_ibs END) ibs_received,
       SUM(CASE WHEN NOT conflict THEN due END) due,
       SUM(CASE WHEN NOT conflict THEN appropriated END) appropriated,
       SUM(CASE WHEN NOT conflict THEN ibs_change END) ibs_change,
-      COUNT(CASE WHEN status='Diferença de valor' THEN 1 END) differences FROM compared""",
+      COUNT(CASE WHEN status='Diferença de valor' THEN 1 END) differences,
+      COUNT(CASE WHEN has_debit THEN 1 END) debit_returns,
+      COUNT(CASE WHEN has_credit THEN 1 END) credit_returns,
+      COUNT(CASE WHEN has_payment THEN 1 END) payment_returns,
+      COUNT(CASE WHEN has_collection THEN 1 END) collection_returns,
+      COUNT(CASE WHEN has_ibs THEN 1 END) ibs_returns FROM compared WHERE """ + channel_filter,
             params,
         ).fetchone()
     )
     where = " FROM compared WHERE (instr(doc,?)>0 OR instr(coalesce(number,''),?)>0) AND (?='' OR status=?)"
     if getattr(conn,"backend","")=="postgresql": where=where.replace("instr(","strpos(")
+    where += " AND " + channel_filter
     args = params + (query, query, status, status)
-    count = conn.execute(positions + "SELECT count(*)" + where, args).fetchone()[0]
-    rows = [
-        dict(r)
-        for r in conn.execute(
-            positions
-            + "SELECT *"
-            + where
-            + " ORDER BY acquired DESC,doc LIMIT 50 OFFSET ?",
-            args + ((page - 1) * 50,),
-        )
-    ]
+    if direction == "indefinido":
+        where += " AND direction IS NULL"
+    elif direction:
+        where += " AND direction=?"
+        args += (direction,)
+    summary = {}
+    rows = []
+    if overview:
+        # Both summaries read the same recorte, without querying or enriching a document page.
+        recorte = positions + ", recorte AS (SELECT * FROM compared WHERE " + channel_filter + ")"
+        summary["distribution"] = [
+            dict(r) for r in conn.execute(
+                recorte + " SELECT direction,status,count(*) count FROM recorte GROUP BY direction,status",
+                params,
+            )
+        ]
+        summary["priorities"] = [
+            dict(r) for r in conn.execute(
+                recorte + """
+                SELECT doc,number,direction,status,from_dfe,from_adn,from_client FROM recorte
+                WHERE status IN ('Diferença de valor','Aguardando CBS')
+                ORDER BY CASE WHEN status='Diferença de valor' THEN 0 ELSE 1 END,acquired DESC,doc
+                LIMIT 3""",
+                params,
+            )
+        ]
+        count = totals["documents"]
+    else:
+        count = conn.execute(positions + "SELECT count(*)" + where, args).fetchone()[0]
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                positions + "SELECT *" + where + " ORDER BY acquired DESC,doc LIMIT 50 OFFSET ?",
+                args + ((page - 1) * 50,),
+            )
+        ]
     # Escrituração pode ocorrer em mês diverso da emissão. Exibir o período efetivo.
     if rows:
         keys = [r["doc"] for r in rows]
@@ -105,21 +175,34 @@ def panel(conn, cid, env, pa, page=1, query="", status="", source="api"):
             f"SELECT id,key,period,status,extra_json FROM documents WHERE company_id=? AND key IN ({marks}) ORDER BY id",
             (cid, *keys),
         ):
-            status_book = (
-                "cancelado"
-                if json.loads(d["extra_json"]).get("book_cancellation")
-                else d["status"]
-            )
+            extra = json.loads(d["extra_json"])
+            if extra.get("environment") == "2":
+                continue
+            status_book = "cancelado" if extra.get("book_cancellation") else d["status"]
             booked.setdefault(d["key"], []).append(
                 dict(id=d["id"], period=d["period"], status=status_book)
             )
+        calculated = {}
+        for e in conn.execute(f"""SELECT DISTINCT r.doc,e.sha,e.result FROM rtc_rows r
+            JOIN rtc_files f ON f.id=r.file_id JOIN intake_evaluations e
+            ON e.company_id=f.company_id AND e.env=f.env AND e.sha=f.hash
+            WHERE f.company_id=? AND f.env=? AND r.doc IN ({marks})""",(cid,env,*keys)):
+            calculated.setdefault(e["doc"],[]).append(json.loads(e["result"]))
         for r in rows:
+            versions=calculated.get(r["doc"],[])
+            for tax in ("CBS","IBS"):
+                items=[x["amount"] for x in versions[0] if x["tax"]==tax] if len(versions)==1 else []
+                r["estimated_"+tax.lower()]=sum(items) if items and None not in items and not r["cancelled"] and not r["conflict"] and not r["service_event"] else None
             r["books"] = booked.get(r["doc"], []) if env == "beta-producao" else []
     jobs = [
         dict(r)
         for r in conn.execute(
-            """SELECT id,kind,state,ticket,created,detail FROM rtc_requests
-                  WHERE company_id=? AND env=? ORDER BY id DESC LIMIT 12""",
+            """SELECT r.id,r.kind,r.state,r.ticket,r.created,r.detail,
+                     (SELECT max(f.acquired) FROM rtc_files f
+                       WHERE f.company_id=r.company_id AND f.env=r.env AND f.kind=r.kind
+                         AND f.origin='API RFB' AND f.ticket=r.ticket) AS last_return
+                  FROM rtc_requests r
+                  WHERE r.company_id=? AND r.env=? ORDER BY r.id DESC LIMIT 12""",
             (cid, env),
         )
     ]
@@ -175,6 +258,7 @@ def panel(conn, cid, env, pa, page=1, query="", status="", source="api"):
         jobs=jobs,
         last=last,
         read_at=now(),
+        **summary,
     )
 
 

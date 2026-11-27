@@ -8,7 +8,7 @@ from .assisted_panel import history, panel
 from .cbs_returns import MAX_BYTES
 from .assisted_store import cbs_file, environment, ibs_file, xml_file
 from .assisted_sync import enqueue
-from .core import DomainError, audit, company_row
+from .core import DomainError, audit, company_row, digest
 
 
 async def bounded(request):
@@ -55,6 +55,10 @@ def ingest(conn, cid, env, kind, raw, actor, origin):
 
 
 def register_ingestion(app, db, service, bearer):
+    from .sync_agent import register as register_sync
+    register_sync(app, db, service, bearer)
+    register_batches(app, db, service, bearer)
+
     @app.post("/integrations/v1/companies/{cid}/assisted/xml")
     async def xml(cid: int, env: str, request: Request):
         token = bearer(request)
@@ -65,6 +69,15 @@ def register_ingestion(app, db, service, bearer):
         def save():
             with db.transaction() as conn:
                 cred = service.authenticate(conn, token, cid, "assisted:ingest")
+                from .intake import authorized_unit
+
+                if (
+                    authorized_unit(conn, cid, cred["id"])
+                    != company_row(conn, cid)["tax_id"]
+                ):
+                    raise DomainError(
+                        "Use a recepção por protocolo para este estabelecimento.", 403
+                    )
                 return ingest(
                     conn,
                     cid,
@@ -79,6 +92,8 @@ def register_ingestion(app, db, service, bearer):
 
 
 def register(app, core, actor, check_period):
+    register_inbox(app, core, actor, check_period)
+    register_parameters(app, core.db)
     db = core.db
     route = "/api/companies/{cid}/assisted"
 
@@ -92,10 +107,19 @@ def register(app, core, actor, check_period):
         query: str = "",
         status: str = "",
         source: str = "api",
+        channel: str = "all",
+        direction: str = "",
+        overview: bool = False,
     ):
         check_period(request, period)
         with db.read(snapshot=True) as conn:
-            return panel(conn, cid, env, period, page, query, status, source)
+            return panel(conn, cid, env, period, page, query, status, source, channel, direction, overview)
+
+    @app.get(route + "/service-books")
+    def service_books(cid:int, request:Request, env:str, period:str):
+        from .service_bookkeeping import assessment_basis
+        check_period(request,period)
+        return assessment_basis(core,cid,period,env)
 
     @app.get(route + "/settings")
     def settings(cid: int, env: str):
@@ -231,3 +255,214 @@ def register(app, core, actor, check_period):
                 {"ticket": ticket},
             )
         return {"id": jid}
+
+
+def register_batches(app, db, service, bearer):
+    from . import intake
+
+    path = "/integrations/v1/companies/{cid}/batches"
+
+    @app.get(path + "/binding")
+    def binding(cid: int, request: Request):
+        with db.transaction() as conn:
+            cred = service.authenticate(
+                conn, bearer(request), cid, "assisted:ingest", limited=True
+            )
+            return {
+                "company_id": cid,
+                "establishment": intake.authorized_unit(conn, cid, cred["id"]),
+                "credential": cred["id"],
+            }
+
+    @app.post(path, status_code=202)
+    async def batch(
+        cid: int,
+        request: Request,
+        establishment: str,
+        env: str,
+        filename: str,
+        origin: str = "ERP",
+    ):
+        token = bearer(request)
+        with db.transaction() as conn:
+            service.authenticate(conn, token, cid, "assisted:ingest", limited=True)
+        raw = await bounded(request)
+
+        def save():
+            with db.transaction() as conn:
+                cred = service.authenticate(conn, token, cid, "assisted:ingest")
+                return intake.receive(
+                    conn,
+                    cid,
+                    cred["id"],
+                    establishment,
+                    environment(env),
+                    origin,
+                    filename,
+                    raw,
+                )
+
+        return await run_in_threadpool(save)
+
+    @app.get(path + "/{key}")
+    def progress(cid: int, key: str, request: Request):
+        with db.transaction() as conn:
+            cred = service.authenticate(
+                conn, bearer(request), cid, "assisted:ingest", limited=True
+            )
+            intake.authorized_unit(conn, cid, cred["id"])
+            return intake.status(conn, cid, key, cred["id"])
+
+
+def register_inbox(app, core, actor, check_period):
+    from . import intake
+
+    path = "/api/companies/{cid}/assisted/inbox"
+
+    @app.get(path)
+    def inbox(cid: int, env: str, offset: int = 0):
+        with core.db.read() as conn:
+            rows = conn.execute(
+                """SELECT protocol,filename,created,origin,state,establishment
+              FROM intake_batches WHERE company_id=? AND env IN (?,'documental') ORDER BY created DESC,protocol LIMIT 100 OFFSET ?""",
+                (cid, environment(env), max(0, offset)),
+            )
+            return [dict(r) for r in rows]
+
+    @app.get(path + "/{key}")
+    def files(cid: int, key: str):
+        with core.db.read() as conn:
+            return intake.status(conn, cid, key)
+
+    @app.get(path + "/{key}/original")
+    def download(cid: int, key: str, position: int | None = None):
+        with core.db.read() as conn:
+            if position is None:
+                row = conn.execute(
+                    "SELECT raw,sha FROM intake_batches WHERE company_id=? AND protocol=?",
+                    (cid, key),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    """SELECT f.raw,f.sha,f.layout FROM intake_files f JOIN intake_batches b ON b.protocol=f.protocol
+                    WHERE b.company_id=? AND f.protocol=? AND f.position=?""",
+                    (cid, key, position),
+                ).fetchone()
+            if not row:
+                raise DomainError("Original não encontrado.", 404)
+            raw = bytes(row["raw"])
+            if digest(raw) != row["sha"]:
+                raise DomainError("Integridade do original comprometida.", 409, "file_integrity")
+            xml = position is not None and row["layout"] in intake.VERSIONS
+            extension = "xml" if xml else "bin"
+            return Response(
+                raw,
+                media_type="application/xml" if xml else "application/octet-stream",
+                headers={
+                    "Content-Disposition": f'attachment; filename="{row["sha"]}.{extension}"',
+                    "Cache-Control": "no-store",
+                    "X-Content-Type-Options": "nosniff",
+                },
+            )
+
+    @app.post(path + "/{key}/preview")
+    def preview(cid: int, key: str, request: Request, payload: dict = Body(...)):
+        check_period(request, payload.get("period"))
+        return intake.preview(
+            core,
+            cid,
+            request.state.session["user"]["id"],
+            actor(request),
+            key,
+            payload.get("positions"),
+            payload.get("period"),
+        )
+
+    @app.post(path + "/{key}/reprocess")
+    def reprocess(cid: int, key: str):
+        with core.db.transaction() as conn:
+            intake.status(conn, cid, key)
+            return intake.requeue(conn, key)
+
+
+def register_parameters(app, db):
+    from . import intake_rules
+    from .intake_txt import FIELDS
+    from .core import pack
+    from .permissions import require
+
+    path = "/api/companies/{cid}/assisted/parameters"
+
+    @app.get(path)
+    def parameters(cid: int, request: Request):
+        with db.read() as conn:
+            require(
+                conn,
+                request.state.session["user"]["id"],
+                cid,
+                "fiscal.parameters",
+                "read",
+            )
+            return {
+                "models": [
+                    dict(r)
+                    for r in conn.execute(
+                        "SELECT * FROM intake_models ORDER BY family,revision DESC"
+                    )
+                ],
+                "assignments": [
+                    dict(r)
+                    for r in conn.execute(
+                        "SELECT * FROM intake_assignments WHERE company_id=? ORDER BY start_date DESC",
+                        (cid,),
+                    )
+                ],
+                "layouts": [
+                    dict(r)
+                    for r in conn.execute(
+                        "SELECT signature,version,delimiter,columns_json FROM intake_layouts WHERE company_id=?",
+                        (cid,),
+                    )
+                ],
+            }
+
+    @app.post(path + "/{kind}")
+    def configure(cid: int, kind: str, request: Request, p: dict = Body(...)):
+        uid = request.state.session["user"]["id"]
+        with db.transaction() as conn:
+            if kind == "models":
+                return intake_rules.save_model(conn, cid, uid, p)
+            if kind == "assignments":
+                return intake_rules.assign(conn, cid, uid, p)
+            require(conn, uid, cid, "fiscal.parameters", "edit")
+            if kind != "layouts":
+                raise DomainError("Cadastro inexistente.", 404)
+            sig, ver, sep, cols = (
+                p.get("signature"),
+                p.get("version"),
+                p.get("delimiter"),
+                p.get("columns"),
+            )
+            if (
+                any(
+                    not isinstance(x, str)
+                    or not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", x)
+                    for x in (sig, ver)
+                )
+                or sep not in (";", "|", ",")
+                or not isinstance(cols, dict)
+                or set(cols) != set(FIELDS)
+                or any(
+                    not isinstance(v, str) or not 1 <= len(v) <= 64
+                    for v in cols.values()
+                )
+                or len(set(cols.values())) != len(cols)
+            ):
+                raise DomainError("Mapeamento de colunas inválido.", 422)
+            result = conn.execute(
+                "INSERT INTO intake_layouts VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",
+                (cid, sig, ver, sep, pack(cols)),
+            )
+            if not result.rowcount:
+                raise DomainError("Versão já cadastrada.", 409)
+            return {"signature": sig, "version": ver}

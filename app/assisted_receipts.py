@@ -42,7 +42,11 @@ def backfill(db):
                         entry.get("xml")
                         or read_file(conn, cid, entry["file_id"])["content"]
                     )
-                    xml_file(conn, cid, env, raw, "Recepção fiscal", "recepção", key)
+                    if data["provider"] == "nfse_adn":
+                        xml_file(conn, cid, env, raw, "Recepção fiscal", "ADN", key,
+                                 establishment=data.get("target_tax_id"))
+                    else:
+                        xml_file(conn, cid, env, raw, "Recepção fiscal", "recepção", key)
                 except (KeyError, ValueError, DomainError):
                     issues += 1
         except (KeyError, ValueError, DomainError):

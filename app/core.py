@@ -718,6 +718,14 @@ class Core:
             from .fiscal_sales_accounting import ensure_sales_open
             ensure_sales_open(conn, cid, values["posting_date"][:7], "fiscal")
         if existing:
+            if values['model']=='NFSE':
+                service = payload.get('service_bookkeeping') or {}
+                previous = json.loads(existing['extra_json']).get('service_bookkeeping',{})
+                if service.get('manual') != previous.get('manual') or (service.get('manual') and (
+                    existing['key'] != values['key'] or any(previous.get(k)!=v for k,v in service.items())
+                )):
+                    raise DomainError('Já existe NFS-e equivalente. Confira o registro no livro de serviços ou suas origens.',
+                                      409,'document_conflict')
             if stored_payload_hash(existing) != hashed:
                 raise DomainError("Já existe documento com a mesma identidade e conteúdo diferente. Confira antes de escriturar.", 409, "document_conflict")
             conn.execute('INSERT INTO document_sources(company_id,document_id,source_hash,source_json,created_at) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING', (cid, existing["id"], source_hash, source, now()))
@@ -760,7 +768,7 @@ class Core:
         with self.db.transaction() as conn:
             return self._create_document(conn, cid, payload, actor)
 
-    def update_document(self, cid, item_id, payload, actor, *, _conn=None):
+    def update_document(self, cid, item_id, payload, actor, *, _conn=None, _manual_service=False):
         reason = text(payload.get("reason"), "Motivo da alteração", True, 1000)
         with (nullcontext(_conn) if _conn is not None else self.db.transaction()) as conn:
             old = select_one(conn, "documents", cid, item_id)
@@ -769,7 +777,7 @@ class Core:
                 raise DomainError('Registro cancelado pelo livro é imutável; não converte documentos existentes.', 409, 'document_immutable')
             if hasattr(self, "_validate_document_links"):
                 self._validate_document_links(conn, cid, {**self._document(conn,cid,item_id),**payload}, _existing_document_id=item_id)
-            if old['model']=='NFSE':
+            if old['model']=='NFSE' and not _manual_service:
                 raise DomainError('Revise os valores pelo registro de serviços para preservar o XML.',409,'service_book_only')
             if old["status"] == "booked":
                 if not hasattr(self, '_validate_booked_edit'):
@@ -792,12 +800,16 @@ class Core:
             items = json_value(payload.get("items", json.loads(old["items_json"])), list, "Itens")
             if old['source_hash'] and hasattr(self, '_preserve_import_item_origins'):
                 items = pack(self._preserve_import_item_origins(json.loads(old['items_json']), json.loads(items)))
-            identity = series_business_key(values)
-            other = find_series_document(conn,cid,values,exclude_id=item_id)
+            identity_values = payload | values if _manual_service else values
+            identity = series_business_key(identity_values)
+            other = find_series_document(conn,cid,identity_values,exclude_id=item_id)
             if other:
                 raise DomainError("Já existe outro documento com essa identidade.", 409, "document_conflict")
             extras = json.loads(old["extra_json"])
             extras.setdefault("declared_series",old["series"])
+            if _manual_service:
+                extras.update({k:payload[k] for k in ('issuer','recipient','declared_competence','service_bookkeeping')})
+                extras['declared_series'] = payload['series']
             for key in ("participant_id", "establishment_id", "document_category", "fiscal_treatment", "purchase_destination", "posting_date_confirmed", "posting_group_review", "total_review", "receipt_date"):
                 if key in payload:
                     if key in {'fiscal_treatment', 'posting_group_review', 'total_review'} and payload[key] is None:
@@ -1281,7 +1293,7 @@ class Core:
             from .import_scope import classify
             return classify(conn,cid,parsed,row['period'][:4])
 
-    def preview_import(self, cid, payload, actor, *, service_origin="xml"):
+    def preview_import(self, cid, payload, actor, *, service_origin="xml", intake_options=None):
         from .importers import parse_file
         from .import_scope import classify
         filename = text(payload.get("filename"), "Arquivo", True, 255)
@@ -1294,6 +1306,11 @@ class Core:
             raw = decode_import_content(conn, cid, encoded)
         options = payload.get("options", {})
         json_value(options, dict, "Opções de importação")
+        if any(str(k).startswith("intake_") for k in options):
+            raise DomainError("Os metadados de recepção são definidos pelo servidor.",422)
+        if intake_options is not None:
+            options = options | intake_options
+
         bank_account = text(payload.get("bank_account"), "Conta bancária", False, 200)
         with self.db.read() as conn:
             company = company_row(conn, cid)
@@ -1313,8 +1330,19 @@ class Core:
                 from .permissions import import_access
                 import_access(conn,cid,json.loads(existing["parsed_json"]),"import")
                 return classify(conn,cid,self._import_result(existing),competence[:4])
-        parsed = parse_file(filename, raw, company | {"import_options": options, "service_targets": targets,
-            "_service_sources": lambda name, data: sources.append((name,data))})
+        parser_company = company | {"import_options": options, "service_targets": targets,
+                                    "_service_sources": lambda name, data: sources.append((name, data))}
+        unit = None
+        if intake_options:
+            tax_id = options["intake_establishment"]
+            if tax_id not in targets:
+                raise DomainError("Estabelecimento indisponível para escrituração.", 409)
+            unit = targets[tax_id]
+            parser_company.update(tax_id=tax_id, service_targets={tax_id: unit})
+        parsed = parse_file(filename, raw, parser_company)
+        if unit and isinstance(parsed, dict):
+            for doc in parsed.get("documents", []):
+                doc["establishment_id"] = unit
         if not isinstance(parsed, dict):
             raise DomainError("O leitor não retornou uma prévia válida.", 422, "parser_invalid_result")
         if sources: parsed['service_origin']=service_origin
@@ -1357,9 +1385,16 @@ class Core:
             audit(conn, cid, actor, "preview", "import", iid, {"sha256": digest(raw), "filename": filename, "status": status, "period": competence})
             return self._import_result(select_one(conn, "imports", cid, iid))
 
-    def confirm_import(self, cid, item_id, payload, actor):
+    def confirm_import(self, cid, item_id, payload, actor, *, reception_guard=None):
         expected_hash = text(payload.get("preview_hash"), "Hash da prévia", True, 100)
         with self.db.transaction() as conn:
+            if reception_guard is not None:
+                existing = reception_guard(conn)
+                if existing:
+                    return {'reception_existing': {
+                        'status': 'existing' if existing['status'] == 'booked' else 'review',
+                        'document_id': existing['id'],
+                        'reason': 'Registro fiscal da mesma chave já existente.'}}
             batch = select_one(conn, "imports", cid, item_id)
             from .operational_settings import ensure_import_allowed
             ensure_import_allowed(conn, cid, len(batch["original"]))
@@ -1432,6 +1467,18 @@ class Core:
                         raise DomainError(doc['import_posting']['reason'], 409, 'fiscal_posting_blocked')
             result = {"import_id": item_id, "status": "confirmed", "posting_mode": posting_mode, "documents_booked": 0, "documents_created": 0, "documents_duplicate": 0, "transactions_created": 0, "transactions_duplicate": 0, "document_ids": [], "transaction_ids": [], "master_import_warnings": [], "source_version_warnings": []}
             result.update(create_payables=create_payables, generated_payables=generated_options, titles_created=0, titles_duplicate=0, title_ids=[])
+            intake_key=json.loads(batch["options_json"]).get("intake_protocol")
+            if intake_key:
+                from .reception import ensure_reception_open
+                for doc in parsed["documents"]:
+                    if doc["_selection"] not in selected:continue
+                    day=doc["posting_date"]
+                    ensure_reception_open(conn,cid,day)
+                    if day[:7]!=batch["period"]:raise DomainError("Documento fora da competência da prévia.",409)
+                    if doc.get("key"):
+                        states=conn.execute("""SELECT f.hash,r.role FROM rtc_rows r JOIN rtc_files f ON f.id=r.file_id WHERE f.company_id=? AND f.env='beta-producao' AND f.kind='xml' AND r.doc=?""",(cid,doc["key"])).fetchall()
+                        if any(r["role"]=="cancelamento" for r in states) or len({r["hash"] for r in states})>1:
+                            raise DomainError("Cancelamento ou versão recebida após a prévia. Revise antes de escriturar.",409)
             if parsed.get('reception'):
                 from .reception import ensure_reception_open
                 for source_doc in parsed['documents']:

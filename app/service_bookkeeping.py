@@ -32,6 +32,14 @@ def save(db,cid,uid,actor,payload):
 
 
 def apply(document,profile):
+    stored = document.get('service_bookkeeping',{})
+    if stored.get('manual'):
+        declared = stored['declared']
+        values = {'accounting':declared['gross'], **{field:declared.get(field) for field in FIELDS}}
+        values.update({key:item['value'] for key,item in stored.get('adjustments',{}).items() if key in values})
+        document['service_bookkeeping'] = {**stored,'values':values,
+            'profile':{'version':1,'source':'Valores conferidos no lançamento manual','accounting_only':False}}
+        return document
     if not profile['version']: raise DomainError('Cadastre o perfil de escrituração de serviços desta empresa.',409,'service_profile_required')
     taxes=document['taxes']; values={'accounting':document.get('total') or decimal_text(document['total_cents'])}
     adjustments=document.get('service_bookkeeping',{}).get('adjustments',{})
@@ -92,3 +100,31 @@ def report(core,cid,competence):
                 'issue_date':d['issue_date'],'posting_date':d['posting_date'],'declared_competence':d.get('declared_competence',''),
                 **snapshot.get('values',{}),'profile_version':snapshot.get('profile',{}).get('version')})
         return {'company_id':cid,'period':competence,'rows':rows}
+
+
+def assessment_basis(core, cid, competence, environment):
+    """Summarize the issued and taken service books, one row per fiscal entry."""
+    from .assisted_store import BETA, environment as valid_environment
+    from .core import money, period
+    from .service_register import collect
+    competence = period(competence)
+    if valid_environment(environment) != BETA:
+        return {'rows': [], 'totals': {}}
+    fields = ('accounting','base','iss','iss_withheld')
+    with core.db.read(snapshot=True) as conn:
+        services = collect(core,conn,cid)
+    rows = []
+    for row in services:
+        if row['environment'] != '1' or row['period'] != competence or row['booking'] != 'booked':
+            continue
+        values = {key: money(row['fiscal_values'][key]) if row['fiscal_values'].get(key) is not None else None for key in fields}
+        rows.append({key:row[key] for key in ('document_id','access_key','target','number','direction','partner','situation','problem')}
+                    | {'values': values, 'in_totals': row['situation']=='received' and not row['problem'] and not row['correction']})
+    totals = {}
+    for direction in ('outgoing','incoming'):
+        included = [r['values'] for r in rows if r['direction']==direction and r['in_totals']]
+        totals[direction] = {'documents':len(included)}
+        for field in fields:
+            values = [v[field] for v in included if v[field] is not None]
+            totals[direction][field] = sum(values) if values else None
+    return {'rows': rows, 'totals': totals}

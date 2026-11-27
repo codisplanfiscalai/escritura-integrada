@@ -1,4 +1,4 @@
-"""Manual one-page reception; no automatic booking or fiscal event routes."""
+"""Recepção fiscal, acesso aos originais e preparação da escrituração."""
 import json
 from fastapi import Body, Request
 from starlette.concurrency import run_in_threadpool
@@ -11,9 +11,24 @@ from .reception_service import ReceptionService
 
 
 def register(app,core,actor,check_period):
+    from .certificate_manager import register as register_certificates
+    register_certificates(app,core,actor)
     app.state.reception = ReceptionService(core)
     from .reception_automation import ReceptionAutomation
     app.state.reception_automation = ReceptionAutomation(core, app.state.reception)
+
+    from .nfe_manifestation import Manifestation
+
+    def manifestation():
+        return Manifestation(core,app.state.reception)
+
+    @app.get('/api/companies/{cid}/reception/nfe_distribution/manifestation/{receipt}/{nsu}')
+    def manifestation_status(cid:int,receipt:str,nsu:str,request:Request):
+        return manifestation().status(cid,request.state.session['user']['id'],receipt,nsu)
+
+    @app.post('/api/companies/{cid}/reception/nfe_distribution/manifestation/{receipt}/{nsu}')
+    def manifestation_send(cid:int,receipt:str,nsu:str,request:Request,payload:dict=Body(...)):
+        return manifestation().send(cid,request.state.session['user']['id'],actor(request),receipt,nsu,payload)
 
     def workspace():
         return ReceptionWorkspace(core,app.state.reception)
@@ -46,6 +61,16 @@ def register(app,core,actor,check_period):
             writer.writerow(["'"+v if v.lstrip().startswith(('=','+','-','@')) else v for v in values])
         return Response(out.getvalue().encode('utf-8-sig'),media_type='text/csv; charset=utf-8',headers={'Content-Disposition':'attachment; filename="servicos-'+period+'.csv"','Cache-Control':'no-store'})
 
+    @app.put('/api/companies/{cid}/reception/nfe_distribution/bookkeeping-settings')
+    def dfe_bookkeeping_settings(cid:int,request:Request,payload:dict=Body(...)):
+        from .reception_posting import save
+        return save(core.db,cid,request.state.session['user']['id'],actor(request),payload)
+
+    @app.put('/api/companies/{cid}/reception/nfse_adn/bookkeeping-settings')
+    def adn_bookkeeping_settings(cid:int,request:Request,payload:dict=Body(...)):
+        from .adn_posting import save
+        return save(core,cid,request.state.session['user']['id'],actor(request),payload)
+
     @app.post('/api/companies/{cid}/reception/{provider}/bookkeeping-preview')
     def bookkeeping_preview(cid:int,provider:str,request:Request,payload:dict=Body(...)):
         from .reception_bookkeeping import prepare
@@ -61,16 +86,16 @@ def register(app,core,actor,check_period):
             'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Document-Renderer':renderer})
 
     @app.get('/api/companies/{cid}/reception/{provider}')
-    def overview(cid:int,provider:str,request:Request,year:int,environment:str|None=None,query:str='',offset:int=0,direction:str='',competence:str='',target:str=''):
-        return workspace().overview(cid,request.state.session['user']['id'],provider,environment,year,query,offset,direction,competence,target)
+    def overview(cid:int,provider:str,request:Request,year:int,environment:str|None=None,query:str='',offset:int=0,direction:str='',competence:str='',target:str='',category:str=''):
+        return workspace().overview(cid,request.state.session['user']['id'],provider,environment,year,query,offset,direction,competence,target,category)
 
     @app.get('/api/companies/{cid}/reception/{provider}/receipts')
     def receipt_history(cid:int,provider:str,request:Request,environment:str,year:int,offset:int=0,target:str=''):
         return workspace().receipt_history(cid,request.state.session['user']['id'],provider,environment,year,offset,target)
 
     @app.get('/api/companies/{cid}/reception/{provider}/report')
-    def report(cid:int,provider:str,request:Request,environment:str,year:int,query:str='',direction:str='',competence:str='',view:str='documents',target:str=''):
-        raw=workspace().report(cid,request.state.session['user']['id'],provider,environment,year,query,direction,competence,view,target)
+    def report(cid:int,provider:str,request:Request,environment:str,year:int,query:str='',direction:str='',competence:str='',view:str='documents',target:str='',category:str=''):
+        raw=workspace().report(cid,request.state.session['user']['id'],provider,environment,year,query,direction,competence,view,target,category)
         return Response(raw,media_type='text/csv; charset=utf-8',headers={'Content-Disposition':'attachment; filename="acervo-'+provider+'-'+str(year)+'.csv"'})
 
     @app.get('/api/companies/{cid}/reception/{provider}/documents/{rid}')

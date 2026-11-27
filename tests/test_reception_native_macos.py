@@ -120,6 +120,16 @@ class NativeAppleTests(unittest.TestCase):
                 code,result=self.invoke(self.input(pfx_base64=base64.b64encode(raw).decode()))
                 self.assertNotEqual(0,code);self.assertEqual(expected,result['code'])
 
+    def test_inventory_can_report_an_expired_certificate_without_accepting_it_for_reception(self):
+        raw=self.fixture.make('expired-inventory','otherName:2.16.76.1.3.3;UTF8:'+MATRIX,days='-1')
+        code,result=self.invoke(self.input('metadata',pfx_base64=base64.b64encode(raw).decode()))
+        self.assertEqual(0,code)
+        self.assertEqual(MATRIX,result['holder_tax_id'])
+        self.assertLess(result['not_after'],time.time())
+        with self.assertRaises(DomainError) as failure:
+            self.bridge.load(raw,PASSWORD,MATRIX,'nfse_adn','restricted_production',False)
+        self.assertEqual('reception_certificate_expired',failure.exception.code)
+
     def query_payload(self,**changes):
         inspected=self.bridge._invoke(self.input())
         return self.input('query',target=MATRIX,provider='nfse_adn',environment='restricted_production',allow_procuration=False,

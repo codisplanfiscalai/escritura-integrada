@@ -1,0 +1,10 @@
+{
+  "brand": "escritura-sync",
+  "appName": "Escritura Sync",
+  "productName": "Escritura Sync",
+  "identifier": "br.com.codisplan.escritura.sync",
+  "publisher": "Codisplan",
+  "theme": "default-blue",
+  "transparentAssets": true,
+  "version": "0.5.0"
+}

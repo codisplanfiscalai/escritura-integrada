@@ -10,7 +10,7 @@ from .reception_service import RUN_SCOPE
 from .file_store import read_file
 from .reception import read_nfe_distribution
 from .reception_metadata import classify
-from .reception_archive import project,select,detail,matches,decorate
+from .reception_archive import project,select,detail,matches,decorate,associate_events
 from .reception_vault import CompanyA1Vault,ENVS
 from .reception_configuration import SETTINGS,preferences,configuration,require_configuration,target_company
 
@@ -97,10 +97,11 @@ class ReceptionWorkspace:
                 ON CONFLICT(company_id,scope,key) DO UPDATE SET request_hash=excluded.request_hash,result_json=excluded.result_json''',(cid,SETTINGS,'defaults',digest(result),pack(result),now()))
             audit(conn,cid,actor,'configure','reception-preferences',cid,result)
             return result
-    def validate_filters(self,provider,environment,year,query,offset,direction,competence):
+    def validate_filters(self,provider,environment,year,query,offset,direction,competence,category=''):
         if provider not in ENVS or environment not in ENVS[provider]:raise DomainError('Serviço/ambiente inválido.')
         if type(year) is not int or not 1900<=year<=2199 or type(offset) is not int or not 0<=offset<=100000 or not isinstance(query,str) or len(query)>120:raise DomainError('Filtro ou página inválidos.')
-        if direction not in {'','issued','received','both','unknown'} or not isinstance(competence,str) or competence and (len(competence)!=7 or competence[4]!='-' or not competence.replace('-','').isdigit() or not 1<=int(competence[5:])<=12):
+        if category not in {'','documents','events','other'}:raise DomainError('Categoria de acervo inválida.')
+        if direction not in {'','issued','received','both','unknown','intermediary'} or not isinstance(competence,str) or competence and (len(competence)!=7 or competence[4]!='-' or not competence.replace('-','').isdigit() or not 1<=int(competence[5:])<=12):
             raise DomainError('Direção ou competência declarada inválidas.')
     def rows(self,conn,cid,provider,environment,year=None):
         patterns=['%"provider":"'+provider+'",%','%"environment":"'+environment+'",%']
@@ -110,17 +111,17 @@ class ReceptionWorkspace:
             result=json.loads(row['result_json'])
             if result.get('provider')==provider and result.get('environment')==environment and (year is None or str(result.get('period',''))[:4]==str(year)):
                 yield row,result
-    def occurrences(self,conn,cid,provider,environment,target):
+    def occurrences(self,conn,cid,provider,environment,target,*,stored_metadata=False):
         cache={}
         for row,result in self.rows(conn,cid,provider,environment):
             if (result.get('target_tax_id') or company_row(conn,cid)['tax_id'])!=target: continue
-            for entry in self.local_entries(conn,cid,result,target,cache):
-                safe={k:entry[k] for k in ('nsu','schema','kind','document_type','access_key','generation_time','bytes','direction','company_roles','issuer_name','issuer_tax_id','issue_date','declared_competence','number','xml_access_key','sha256','content_verified') if k in entry}
+            for entry in self.local_entries(conn,cid,result,target,cache,stored_metadata=stored_metadata):
+                safe={k:entry[k] for k in ('nsu','schema','kind','document_type','access_key','generation_time','bytes','direction','company_roles','issuer_name','issuer_tax_id','issue_date','declared_competence','number','xml_access_key','sha256','content_verified','event_type','event_document_key','event_code') if k in entry}
                 yield safe|{'receipt_key':row['key'],'received_at':row['created_at'],'reference_period':result['period'],
                     'target_tax_id':result.get('target_tax_id'),'state':result['state'],
                     'available':bool(entry.get('file_id') or provider=='nfe_distribution' and result.get('file_id'))}
-    def archive(self,conn,cid,provider,environment,target):
-        return project(cid,provider,environment,self.occurrences(conn,cid,provider,environment,target))
+    def archive(self,conn,cid,provider,environment,target,*,stored_metadata=False):
+        return project(cid,provider,environment,self.occurrences(conn,cid,provider,environment,target,stored_metadata=stored_metadata))
     def versions(self,cid,uid,provider,environment,year,rid,offset=0,target=None):
         self.validate_filters(provider,environment,year,'',offset,'','')
         if not re.fullmatch('[a-f0-9]{64}',rid):raise DomainError('Documento local inválido.')
@@ -129,35 +130,51 @@ class ReceptionWorkspace:
             for group in self.archive(conn,cid,provider,environment,target_company(conn,cid,target)['tax_id']):
                 if group['record_id']==rid and select(group,year):return detail(group,offset)|{'provider':provider,'environment':environment}
         raise DomainError('Documento não localizado neste acervo.',404,'not_found')
-    def overview(self,cid,uid,provider,environment,year,query='',offset=0,direction='',competence='',target=None):
+    def overview(self,cid,uid,provider,environment,year,query='',offset=0,direction='',competence='',target=None,category=''):
         with self.db.read(snapshot=True) as conn:
             company=self.reception._access(conn,uid,cid)
             prefs=self.preferences(conn,cid)
             company=target_company(conn,cid,target)
             selected=configuration(conn,cid,provider,self.reception.credentials,company['tax_id'])
             environment=selected['environment'] if environment is None else environment
-            self.validate_filters(provider,environment,year,query,offset,direction,competence)
+            self.validate_filters(provider,environment,year,query,offset,direction,competence,category)
             state=self.reception._state(conn,cid,provider+':'+environment+':'+company['tax_id'])
-            groups=self.archive(conn,cid,provider,environment,company['tax_id'])
-            documents=[item for group in groups if (item:=select(group,year,query,direction,competence)) is not None]
+            groups=self.archive(conn,cid,provider,environment,company['tax_id'],stored_metadata=True)
+            if category == 'events':
+                associate_events(groups,year)
+            documents=[item for group in groups if (item:=select(group,year,query,direction,competence,category)) is not None]
             receipts=[]
             for row,result in self.rows(conn,cid,provider,environment,year):
                 if (result.get('target_tax_id') or company_row(conn,cid)['tax_id'])!=company['tax_id']: continue
                 receipts.append({k:result[k] for k in ('state','period','cursor_before','cursor_after','error_codes','code') if k in result}|{'receipt_key':row['key'],'created_at':row['created_at'],'count':len(result.get('entries',[])),'has_original':bool(result.get('file_id'))})
                 if len(receipts)==20:break
             from .service_register import establishments
-            for item in documents[offset:offset+20]:
+            page = documents[offset:offset+20]
+            from . import adn_posting, reception_posting
+            service = provider == 'nfse_adn'
+            policy = adn_posting if service else reception_posting
+            posting = policy.public(policy.settings(conn, cid))
+            for item in page:
                 key=item.get('xml_access_key') or item.get('access_key')
-                if not key or item.get('kind') in ('summary','event') or item.get('document_type')=='EVENTO': continue
-                for d in conn.execute('SELECT id,model,status,extra_json,period,direction FROM documents WHERE company_id=? AND key=?',(cid,key)):
-                    extra=json.loads(d['extra_json'])
-                    env='1' if environment=='production' else '2'
-                    if extra.get('environment') not in (None,env): continue
-                    if d['model']=='NFSE' and company['tax_id'] not in (extra.get('issuer',{}).get('tax_id'),extra.get('recipient',{}).get('tax_id')): continue
-                    item.update(document_id=d['id'],booking=d['status'],booking_period=d['period'],booking_direction=d['direction'])
+                eligible = item.get('document_type') == 'NFSE' if service else item.get('kind') == 'full_xml'
+                if not eligible:
+                    continue
+                if environment == 'production':
+                    reference = item['receipt_key'] + ':' + item['nsu']
+                    item['automatic_posting'] = reception_posting.job_status(conn, cid, reference)
+                direction = {'issued': 'outgoing', 'received': 'incoming'}.get(item.get('direction'))
+                if not key or not direction:
+                    continue
+                if service:
+                    d = adn_posting.existing_document(conn, cid, key, direction, company['tax_id'],
+                                                      '1' if environment == 'production' else '2')
+                else:
+                    d = reception_posting.existing_document(conn, cid, key, direction, company['tax_id']) if environment == 'production' else None
+                if d:
+                    item.update(document_id=d['id'],booking=d['status'],booking_period=d['period'],booking_direction=direction)
             return {'target':company['tax_id'],'targets':list(establishments(conn,cid)),'preferences':prefs,'configuration':selected,'provider':provider,'environment':environment,
                 'state':{'cursor':state['cursor'],'last_receipt':state.get('last_receipt'),'active_receipt':state.get('active_receipt'),'next_allowed_at':state['next_allowed_at'],'busy':state['lease_until']>self.reception.clock()},
-                'documents':documents[offset:offset+20],'offset':offset,'has_more':len(documents)>offset+20,'receipts':receipts,
+                'bookkeeping':posting,'documents':page,'total':len(documents),'offset':offset,'has_more':len(documents)>offset+20,'receipts':receipts,
                 'capabilities':CAPABILITIES[provider]|{'automation_available':True,'a1_cnpj_only':True}}
     def receipt_history(self,cid,uid,provider,environment,year,offset=0,target=None):
         """Page the audit history without opening or decompressing original XMLs."""
@@ -174,12 +191,22 @@ class ReceptionWorkspace:
             return {'provider':provider,'environment':environment,'receipts':items[:20],
                     'offset':offset,'has_more':len(items)>20}
 
-    def local_entries(self,conn,cid,result,target,cache=None):
+    def local_entries(self,conn,cid,result,target,cache=None,*,stored_metadata=False):
         cache={} if cache is None else cache
         files=cache.setdefault('files',{});metadata_cache=cache.setdefault('metadata',{})
         entries=result.get('entries',[])
         packets={}
         if result.get('provider')=='nfe_distribution' and entries and result.get('file_id'):
+            if stored_metadata and result.get('target_tax_id') == target and all(
+                'catalog' in entry and (entry.get('kind') != 'event' or 'event_document_key' in entry['catalog'])
+                and (entry.get('kind') != 'summary' or 'xml_access_key' in entry['catalog'])
+                for entry in entries
+            ):
+                # New receipts were classified during validated acquisition. Read
+                # originals on download, audit export and explicit version review.
+                for entry in entries:
+                    yield entry | entry['catalog'] | {'content_verified': True}
+                return
             original=read_file(conn,cid,result['file_id'])
             if original['sha256']!=result['sha256']:raise DomainError('Original divergente. Confira a integridade do acervo.',409,'file_integrity')
             packets={p['nsu']:p for p in read_nfe_distribution(original['content'])['entries']}
@@ -205,22 +232,26 @@ class ReceptionWorkspace:
             else:metadata={'direction':'unknown','company_roles':[]}
             yield entry|metadata|{'content_verified':raw is not None}
 
-    def report(self,cid,uid,provider,environment,year,query='',direction='',competence='',view='documents',target=None):
+    def report(self,cid,uid,provider,environment,year,query='',direction='',competence='',view='documents',target=None,category=''):
         if view not in {'documents','occurrences'}:raise DomainError('Tipo de relatório local inválido.')
-        self.validate_filters(provider,environment,year,query,0,direction,competence)
+        self.validate_filters(provider,environment,year,query,0,direction,competence,category)
         output=io.StringIO(newline='')
         writer=csv.writer(output,delimiter=';')
         fields=['environment','reference_period','declared_competence','direction','nsu','access_key','xml_access_key','number','issuer_tax_id','issuer_name','issue_date','received_at','receipt_key','sha256','record_id','version_count','occurrence_count','versions_pending_review','first_sha256']
+        if category=='events':fields.extend(['event_code','event_type','event_document_key','linked_record_id'])
         writer.writerow(fields)
         # One read snapshot: concurrent arrivals cannot shift pages or duplicate rows.
         with self.db.read(snapshot=True) as conn:
             require(conn,uid,cid,'fiscal.imports','export')
             company=self.reception._access(conn,uid,cid)
             count=0
-            for group in self.archive(conn,cid,provider,environment,target_company(conn,cid,target)['tax_id']):
-                selected=select(group,year,query,direction,competence)
+            groups=self.archive(conn,cid,provider,environment,target_company(conn,cid,target)['tax_id'])
+            if category == 'events':
+                associate_events(groups,year)
+            for group in groups:
+                selected=select(group,year,query,direction,competence,category)
                 if selected is None:continue
-                items=[selected] if view=='documents' else (decorate(group,i) for i in group['occurrences'] if matches(i,year,query,direction,competence))
+                items=[selected] if view=='documents' else (decorate(group,i) for i in group['occurrences'] if matches(i,year,query,direction,competence,category))
                 for item in items:
                     count+=1
                     if count>100000:raise DomainError('Relatório local excede a proteção técnica. Reduza os filtros.',413,'report_size')

@@ -18,18 +18,18 @@ export function receiptDiagnostic(receipt){
 export function createReception({state,api,can,scope,provider}){
  if(!services[provider])throw new Error('Serviço inválido.');
  const defaults=()=>Object.keys(services[provider].environments)[0];
- const m=reactive({provider,environment:defaults(),configuration:null,data:null,applied:'',receipt:null,history:null,historyLoading:false,document:null,documentLoading:false,query:'',direction:'',competence:'',error:'',check:null,loading:false,busy:false,collecting:false,pages:0,downloaded:0,intent:null});
+ const m=reactive({provider,environment:defaults(),configuration:null,data:null,applied:'',receipt:null,history:null,historyLoading:false,document:null,documentLoading:false,query:'',direction:'',competence:'',category:'documents',error:'',check:null,loading:false,busy:false,collecting:false,pages:0,downloaded:0,intent:null});
  let active=false,version=0,reader=null,owner=null,receiptVersion=0,documentVersion=0,historyVersion=0;
  const context=()=>({companyId:state.companyId,period:state.period,year:state.period.slice(0,4),module:state.module,uid:state.session?.user?.id});
  const same=c=>c.companyId===state.companyId&&c.period===state.period&&c.module===state.module&&c.uid===state.session?.user?.id;
  const readable=()=>!!state.companyId&&state.module==='fiscal'&&!!state.session?.user&&can('fiscal.imports','read');
  const valid=(c,v)=>active&&version===v&&same(c)&&readable();
  function release(key){if(state.editor?.owner===key)state.editor=null;if(owner===key)owner=null;}
- function invalidate(clear){m.collecting=false;version++;receiptVersion++;documentVersion++;historyVersion++;reader?.abort();reader=null;if(owner)release(owner);Object.assign(m,{configuration:null,data:null,applied:'',receipt:null,history:null,historyLoading:false,document:null,documentLoading:false,check:null,error:'',loading:false,busy:false});if(clear){m.intent=null;m.target='';m.environment=defaults();m.query='';m.direction='';m.competence='';}}
+ function invalidate(clear){m.collecting=false;version++;receiptVersion++;documentVersion++;historyVersion++;reader?.abort();reader=null;if(owner)release(owner);Object.assign(m,{configuration:null,data:null,applied:'',receipt:null,history:null,historyLoading:false,document:null,documentLoading:false,check:null,error:'',loading:false,busy:false});if(clear){m.intent=null;m.target='';m.environment=defaults();m.query='';m.direction='';m.competence='';m.category='documents';}}
  function reset(){invalidate(true);if(active&&readable())load();}
  function activate(){if(active)return;active=true;if(readable())load();}
  function deactivate(){active=false;invalidate(false);}
- function params(offset=0){return new URLSearchParams({year:state.period.slice(0,4),...(m.target?{target:m.target}:{}),query:m.query,direction:m.direction,competence:m.competence,offset:String(offset)});}
+ function params(offset=0){return new URLSearchParams({year:state.period.slice(0,4),...(m.target?{target:m.target}:{}),query:m.query,category:m.category,direction:m.category==='documents'?m.direction:'',competence:m.category==='documents'?m.competence:'',offset:String(offset)});}
  async function load(offset=0){
   if(!active||!readable())return;
   reader?.abort();const abort=new AbortController();reader=abort;const c=context(),v=version,filters=params(offset).toString();m.loading=true;m.error='';

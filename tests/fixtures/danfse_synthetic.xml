@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse">
+  <infNFSe Id="NFS00000000000000000000000000000000000000000000000701">
+    <xLocEmi>Salvador</xLocEmi>
+    <nNFSe>701</nNFSe>
+    <cStat>100</cStat>
+    <emit><CNPJ>11222333000181</CNPJ><xNome>PRESTADOR SINTÉTICO</xNome></emit>
+    <valores><vBC>100.00</vBC><vISSQN>2.00</vISSQN><vLiq>98.00</vLiq></valores>
+    <DPS><infDPS>
+      <tpAmb>2</tpAmb><tpEmit>1</tpEmit><cLocEmi>2927408</cLocEmi>
+      <dCompet>2026-11-01</dCompet><dhEmi>2026-11-03T12:00:00-03:00</dhEmi>
+      <prest><CNPJ>11222333000181</CNPJ></prest>
+      <toma><CNPJ>11222333000262</CNPJ><xNome>TOMADOR SINTÉTICO</xNome></toma>
+      <serv><cServ><xDescServ>Descrição sintética do serviço prestado em homologação.</xDescServ></cServ></serv>
+      <valores><vServPrest><vServ>100.00</vServ></vServPrest></valores>
+    </infDPS></DPS>
+  </infNFSe>
+</NFSe>

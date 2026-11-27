@@ -1,0 +1,10 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "features": [
+      "mobile"
+    ]
+  },
+  "identifier": "br.com.codisplan.escritura.sync",
+  "productName": "Escritura Sync"
+}

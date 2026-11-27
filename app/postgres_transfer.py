@@ -14,19 +14,20 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from psycopg import sql
 from .postgres_backend import PostgresDatabase, PostgresSettings
-from .postgres_operational import ACCOUNTING_RESPONSIBILITY_TABLES, ASSISTED_TABLES, MODEL, migrations, reset_sequences, tables_at
+from .postgres_intake_history import align_intake_history, backup_plan, intake_tables_at, matches_prefix
+from .postgres_operational import DATA, MODEL, migrations, reset_sequences, tables_at
 from .migration_checkpoint import copy_consistent, readonly, encode_cell, decode_cell, canonical
 
 FORMAT='escritura-postgresql-operational-1'
 MAX_BYTES=512*1024*1024
 
 
-def native_schema(conn, versions=None):
+def native_schema(conn, versions=None, *, plan=None):
     conn.execute('SELECT pg_advisory_xact_lock(1163084626,hashtext(current_schema()))')
     if conn.execute('SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() LIMIT 1').fetchone():
         raise ValueError('Destino não vazio. Nenhum dado existente será substituído.')
     conn.execute('CREATE TABLE _escritura_migrations(version integer PRIMARY KEY,name text NOT NULL,checksum text NOT NULL,applied_at timestamptz NOT NULL DEFAULT now())')
-    for m in migrations()[:versions]:
+    for m in (plan if plan is not None else migrations())[:versions]:
         for statement in m.statements: conn.execute(statement)
         conn.execute('INSERT INTO _escritura_migrations(version,name,checksum) VALUES(%s,%s,%s)',(m.version,m.name,m.checksum))
 
@@ -82,7 +83,7 @@ def migrate_sqlite(settings, source, *, isolated=False):
             if src.execute('PRAGMA integrity_check').fetchone()[0]!='ok' or src.execute('PRAGMA foreign_key_check').fetchone():
                 raise ValueError('Origem inconsistente; importação recusada.')
             known={(o['type'],o['name']) for o in MODEL['objects']}
-            known.update(('table', name) for name in (*ASSISTED_TABLES, *ACCOUNTING_RESPONSIBILITY_TABLES))
+            known.update(('table', name) for name in MODEL['tables'])
             known.update({('index','rtc_quota'),('index','rtc_period')})
             objects={(r['type'],r['name']) for r in src.execute("SELECT type,name FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'")}
             if objects-known:
@@ -216,10 +217,17 @@ def restore_new(database,archive_path, *, verify_only=False):
             raise ValueError('Conteúdo/tamanho de backup inválido.')
         manifest=json.loads(archive.read('manifest.json'))
         history=manifest.get('migration_checksums',[])
-        if not isinstance(history,list) or not history or manifest.get('format')!=FORMAT or history!=[m.checksum for m in migrations()[:len(history)]]:
+        if manifest.get('format') != FORMAT or not isinstance(history, list) or not history:
             raise ValueError('Backup/schema incompatível.')
-        version=migrations()[len(history)-1].version
-        tables=tables_at(version)
+        available = migrations()
+        plan = available
+        legacy = not matches_prefix(history, available)
+        if legacy:
+            plan = backup_plan(history, available, DATA)
+            if plan is None:
+                raise ValueError('Backup/schema incompatível.')
+        version = len(history)
+        tables = intake_tables_at(version, plan, tables_at) if legacy else tables_at(version)
         if names!={t+'.jsonl' for t in tables}|{'manifest.json'} or set(manifest.get('tables',{}))!=set(tables):
             raise ValueError('Conjunto de tabelas do backup incompatível.')
         # CREATE SCHEMA and all contents commit atomically. Random destination is
@@ -227,7 +235,7 @@ def restore_new(database,archive_path, *, verify_only=False):
         with PostgresDatabase(database.settings).transaction() as conn:
             conn.execute(sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(schema)))
             conn.execute(sql.SQL('SET LOCAL search_path TO {}, pg_catalog').format(sql.Identifier(schema)))
-            native_schema(conn,len(history));conn.execute('SET CONSTRAINTS ALL DEFERRED');suppress_events(conn,False)
+            native_schema(conn,len(history),plan=plan);conn.execute('SET CONSTRAINTS ALL DEFERRED');suppress_events(conn,False)
             for table in tables:
                 def rows():
                     with archive.open(table+'.jsonl') as stream:
@@ -237,16 +245,22 @@ def restore_new(database,archive_path, *, verify_only=False):
                             yield values
                 insert_rows(conn,table,rows())
                 if data_digest(pg_rows(conn,table))!=manifest['tables'][table]:raise ValueError('Restauração divergente: '+table)
-            reset_sequences(conn,manifest['sequences'],version);conn.execute('SET CONSTRAINTS ALL IMMEDIATE');suppress_events(conn,True)
+            conn.execute('SET CONSTRAINTS ALL IMMEDIATE')
+            if legacy or version < len(available):
+                reset_sequences(conn,manifest['sequences'],tables=tables)
+            suppress_events(conn,True)
             imported=manifest.get('sqlite_import',[])
             if imported:
                 if len(imported)!=1 or not isinstance(imported[0].get('source_sha256'),str) or len(imported[0]['source_sha256'])!=64:
                     raise ValueError('Marcador de migração inválido.')
                 conn.execute('CREATE TABLE _escritura_import(source_sha256 text NOT NULL,imported_at timestamptz NOT NULL DEFAULT now())')
                 conn.execute('INSERT INTO _escritura_import VALUES(%s,%s)',(imported[0]['source_sha256'],imported[0]['imported_at']))
-            for m in migrations()[len(history):]:
+            if legacy:
+                version = align_intake_history(conn, version, available, plan)
+            for m in available[version:]:
                 for statement in m.statements: conn.execute(statement)
                 conn.execute('INSERT INTO _escritura_migrations(version,name,checksum) VALUES(%s,%s,%s)',(m.version,m.name,m.checksum))
+            reset_sequences(conn,manifest['sequences'])
             # Authentication sessions are invalidated only after exact reconciliation.
             for table in ('session_contexts','sessions','login_attempts'):
                 conn.execute(sql.SQL('DELETE FROM {}').format(sql.Identifier(table)))

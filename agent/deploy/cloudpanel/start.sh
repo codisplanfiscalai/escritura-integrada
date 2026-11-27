@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PID_FILE="$APP_DIR/template-app.pid"
+LOG_DIR="$APP_DIR/logs"
+LOG_FILE="$LOG_DIR/template-app.log"
+ENV_FILE="$APP_DIR/.env"
+
+mkdir -p "$LOG_DIR" "$APP_DIR/data"
+
+set -a
+[[ -f "$ENV_FILE" ]] && source "$ENV_FILE"
+set +a
+
+bool_true() {
+  case "${1:-}" in
+    1|true|TRUE|yes|YES|sim|SIM|on|ON) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+BIN_PATH="${TEMPLATE_APP_BINARY:-$APP_DIR/bin/template_app_tauri}"
+if [[ "$BIN_PATH" != /* ]]; then
+  BIN_PATH="$APP_DIR/${BIN_PATH#./}"
+fi
+
+if [[ -f "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
+  echo "Template App já está em execução. PID: $(cat "$PID_FILE")"
+  exit 0
+fi
+
+if [[ ! -x "$BIN_PATH" ]]; then
+  echo "Binário não encontrado ou sem permissão de execução: $BIN_PATH"
+  echo "Execute: chmod +x $APP_DIR/bin/template_app_tauri"
+  exit 1
+fi
+
+PUBLISH_ALL_PORTS="${TEMPLATE_APP_PUBLISH_ALL_PORTS:-false}"
+START_ALL_PORTS="${TEMPLATE_APP_START_ALL_PORTS:-false}"
+RESPECT_CLOUDPANEL_PORT="${TEMPLATE_APP_RESPECT_CLOUDPANEL_PORT:-true}"
+PUBLIC_BIND_HOST="${TEMPLATE_APP_PUBLIC_BIND_HOST:-0.0.0.0}"
+
+if bool_true "$PUBLISH_ALL_PORTS"; then
+  export TEMPLATE_APP_API_HOST="${TEMPLATE_APP_API_HOST:-$PUBLIC_BIND_HOST}"
+  export TEMPLATE_APP_WEB_HOST="${TEMPLATE_APP_WEB_HOST:-$PUBLIC_BIND_HOST}"
+  export TEMPLATE_APP_WEBHOOK_HOST="${TEMPLATE_APP_WEBHOOK_HOST:-$PUBLIC_BIND_HOST}"
+  export TEMPLATE_APP_WEBSOCKET_HOST="${TEMPLATE_APP_WEBSOCKET_HOST:-$PUBLIC_BIND_HOST}"
+  export TEMPLATE_APP_API_ALLOW_PUBLIC_NETWORK="${TEMPLATE_APP_API_ALLOW_PUBLIC_NETWORK:-true}"
+  export TEMPLATE_APP_API_CORS="${TEMPLATE_APP_API_CORS:-true}"
+  export TEMPLATE_APP_WEB_BIND_LAN="${TEMPLATE_APP_WEB_BIND_LAN:-true}"
+  export TEMPLATE_APP_WEBHOOK_ALLOW_LAN="${TEMPLATE_APP_WEBHOOK_ALLOW_LAN:-true}"
+  export TEMPLATE_APP_WEBHOOK_ALLOW_EXTERNAL="${TEMPLATE_APP_WEBHOOK_ALLOW_EXTERNAL:-true}"
+  export TEMPLATE_APP_WEBSOCKET_ALLOW_LAN="${TEMPLATE_APP_WEBSOCKET_ALLOW_LAN:-true}"
+  export TEMPLATE_APP_WEBSOCKET_ALLOW_EXTERNAL="${TEMPLATE_APP_WEBSOCKET_ALLOW_EXTERNAL:-true}"
+fi
+
+if bool_true "$START_ALL_PORTS"; then
+  export TEMPLATE_APP_WEBHOOK_ENABLED=true
+  export TEMPLATE_APP_WEBHOOK_AUTO_START=true
+  export TEMPLATE_APP_WEBSOCKET_ENABLED=true
+  export TEMPLATE_APP_WEBSOCKET_AUTO_START=true
+  export TEMPLATE_APP_SERVICES_AUTO_START=true
+fi
+
+export TEMPLATE_APP_ENV_FILE="${TEMPLATE_APP_ENV_FILE:-$ENV_FILE}"
+export TEMPLATE_APP_WEB_DIST_DIR="${TEMPLATE_APP_WEB_DIST_DIR:-$APP_DIR/dist}"
+export TEMPLATE_APP_DATA_DIR="${TEMPLATE_APP_DATA_DIR:-$APP_DIR/data}"
+export TEMPLATE_APP_LOGS_DIR="${TEMPLATE_APP_LOGS_DIR:-$LOG_DIR}"
+export TEMPLATE_APP_API_HOST="${TEMPLATE_APP_API_HOST:-127.0.0.1}"
+export TEMPLATE_APP_API_PORT="${TEMPLATE_APP_API_PORT:-61001}"
+export TEMPLATE_APP_WEB_HOST="${TEMPLATE_APP_WEB_HOST:-127.0.0.1}"
+
+if bool_true "$RESPECT_CLOUDPANEL_PORT" && [[ -n "${PORT:-}" ]]; then
+  export TEMPLATE_APP_WEB_PORT="$PORT"
+else
+  export TEMPLATE_APP_WEB_PORT="${TEMPLATE_APP_WEB_PORT:-61002}"
+fi
+
+export TEMPLATE_APP_WEB_ENABLED="${TEMPLATE_APP_WEB_ENABLED:-true}"
+export TEMPLATE_APP_WEB_AUTO_START="${TEMPLATE_APP_WEB_AUTO_START:-true}"
+export TEMPLATE_APP_SERVICES_AUTO_START="${TEMPLATE_APP_SERVICES_AUTO_START:-true}"
+export TEMPLATE_APP_WEBHOOK_HOST="${TEMPLATE_APP_WEBHOOK_HOST:-127.0.0.1}"
+export TEMPLATE_APP_WEBHOOK_PORT="${TEMPLATE_APP_WEBHOOK_PORT:-61003}"
+export TEMPLATE_APP_WEBSOCKET_HOST="${TEMPLATE_APP_WEBSOCKET_HOST:-127.0.0.1}"
+export TEMPLATE_APP_WEBSOCKET_PORT="${TEMPLATE_APP_WEBSOCKET_PORT:-61004}"
+
+ARGS=(
+  --mode=headless-api
+  --host "$TEMPLATE_APP_API_HOST"
+  --port "$TEMPLATE_APP_API_PORT"
+  --data-dir "$TEMPLATE_APP_DATA_DIR"
+  --start-web-proxy
+  --start-services
+)
+
+if [[ "${TEMPLATE_APP_WEBHOOK_ENABLED:-false}" == "true" ]]; then
+  ARGS+=(--start-webhook)
+fi
+
+if [[ "${TEMPLATE_APP_WEBSOCKET_ENABLED:-false}" == "true" ]]; then
+  ARGS+=(--start-websocket)
+fi
+
+cd "$APP_DIR"
+nohup "$BIN_PATH" "${ARGS[@]}" >> "$LOG_FILE" 2>&1 &
+
+echo $! > "$PID_FILE"
+echo "Template App iniciado. PID: $(cat "$PID_FILE")"
+echo "WebPort:  http://$TEMPLATE_APP_WEB_HOST:$TEMPLATE_APP_WEB_PORT"
+echo "API:      http://$TEMPLATE_APP_API_HOST:$TEMPLATE_APP_API_PORT"
+echo "Webhook:  http://$TEMPLATE_APP_WEBHOOK_HOST:$TEMPLATE_APP_WEBHOOK_PORT${TEMPLATE_APP_WEBHOOK_BASE_PATH:-/webhooks} (${TEMPLATE_APP_WEBHOOK_ENABLED:-false})"
+echo "WebSocket: ws://$TEMPLATE_APP_WEBSOCKET_HOST:$TEMPLATE_APP_WEBSOCKET_PORT${TEMPLATE_APP_WEBSOCKET_PATH:-/ws} (${TEMPLATE_APP_WEBSOCKET_ENABLED:-false})"
+echo "Logs:     $LOG_FILE"
