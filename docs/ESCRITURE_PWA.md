@@ -1,0 +1,11 @@
+# Escriture: identidade visual e instalação como PWA
+
+**Mudança de apresentação.** Escriture é o nome visível na abertura, no login, na navegação principal e na instalação como aplicativo. A paleta e os ícones são da identidade Margem Viva. O repositório, o domínio atual, o caminho da API, a sessão, a edição, os dados e os links operacionais do Escritura Integrada permanecem os mesmos.
+
+**Instalação.** Em um domínio com HTTPS, abra a tela inicial e use **Instalar Escriture** quando a opção estiver disponível. No Chrome/Edge, o menu do navegador também pode oferecer a instalação. No Safari do iPhone/iPad, use **Compartilhar → Adicionar à Tela de Início**. O localhost é adequado para testar. Em HTTP de rede sem TLS, continue usando o site como antes. O ícone pode levar algum tempo para atualizar em instalações já existentes.
+
+**Offline é informativo, não operacional.** O service worker guarda somente `/offline.html`, uma página pública independente. GET de navegação da raiz tenta a rede primeiro e cai nessa página só se não houver resposta de rede. APIs, cookies, autenticação, XML/PDF, arquivos e mutações não são interceptados nem colocados no cache do service worker. Não há envio offline ou sincronização de documentos em segundo plano. Nenhum armazenamento local de dados fiscais foi introduzido.
+
+**Entrega.** O Docker/build existente serve o manifesto, os ícones e o worker do frontend compilado. O backend serve explicitamente `application/manifest+json`, JavaScript e HTML para essas três rotas, com revalidação. O CSP conserva as proteções e explicita a origem permitida para manifesto e worker. Para homologar: confirmar o ícone e a instalação, entrar com usuário de teste, ficar offline e ver apenas o aviso, voltar online e confirmar que a sessão e as permissões continuam funcionando.
+
+**Reverter**: se o patch já estiver publicado e for necessário desligar o PWA, publique antes uma versão de `/sw.js` que remova somente caches com prefixo `escriture-public-offline-` e cancele seu próprio registro; mantenha o mesmo endereço do worker durante a transição. Não limpe armazenamento do sistema inteiro nem sessões do usuário. Os arquivos da marca podem ser revertidos independentemente.

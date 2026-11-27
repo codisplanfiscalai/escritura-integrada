@@ -290,7 +290,15 @@ class Core:
                 conn.execute("INSERT INTO login_attempts VALUES(?,?,?) ON CONFLICT(attempt_key) DO UPDATE SET failures=excluded.failures,locked_until=excluded.locked_until", (key, failures, time.time() + 300 if failures >= 5 else 0))
             raise DomainError("Usuário ou senha inválidos.", 401, "invalid_credentials")
         with self.db.transaction() as conn:
+            current = conn.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
+            if (not current or not current["active"] or current["version"] != user["version"]
+                    or current["password_hash"] != user["password_hash"]):
+                raise DomainError("Usuário ou senha inválidos.", 401, "invalid_credentials")
             conn.execute("DELETE FROM login_attempts WHERE attempt_key=?", (key,))
+            from .web_mfa import WebMFA
+            mfa = WebMFA(self)
+            if mfa.factor(conn, user["id"]):
+                return mfa.start_login(conn, current)
             return self._new_session(conn, user["id"])
 
     def demo_login(self):
@@ -303,6 +311,9 @@ class Core:
                 uid = insert_id(conn,"INSERT INTO users(username,password_hash,created_at) VALUES(?,?,?)",("demonstracao", self._password_hash(secrets.token_urlsafe(40)), now()))
             else:
                 uid = user["id"]
+            from .web_mfa import WebMFA
+            if WebMFA.factor(conn, uid):
+                raise DomainError("Entre com sua senha e verificação em duas etapas.", 403, "mfa_required")
             return self._new_session(conn, uid)
 
     def logout(self, token):

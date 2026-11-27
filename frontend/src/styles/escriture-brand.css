@@ -1,0 +1,27 @@
+:root {
+  --primary:#245ad4;
+  --primary-hover:#1949b7;
+  --accent:#245ad4;
+  --bg:#f4f7fb;
+  --muted:#506577;
+  --line:#dce5ef;
+  color:#132b3d;
+  background:var(--bg);
+}
+.boot-screen h1,.view h1 { color:#132b3d }
+.brand img.brand-wordmark { width:144px;height:auto;object-fit:contain;flex-shrink:0 }
+.login-intro .brand img.brand-wordmark { width:186px;height:auto }
+.login-intro { background:var(--installation-secondary,#0b1b29) }
+
+.sidebar nav button.selected { background:color-mix(in srgb,var(--primary) 10%,white);color:var(--primary) }
+.sidebar nav button.selected svg { color:var(--primary) }
+.pwa-install { margin-top:12px }
+.sidebar .pwa-install { margin:4px 0 10px }
+.pwa-install-help { margin-top:6px;font-size:11px;line-height:1.4;color:#506577 }
+
+.installation-brand{display:flex;gap:8px;align-items:center;min-width:0}
+.installation-brand strong,.office-sign strong,.office-sign small{overflow-wrap:anywhere}
+.installation-brand img{width:35px;height:35px;object-fit:contain}
+.login-intro .installation-brand strong{color:#fff}
+.office-monogram{flex-shrink:0;overflow:hidden}
+.office-monogram img{width:100%;height:100%;object-fit:contain}

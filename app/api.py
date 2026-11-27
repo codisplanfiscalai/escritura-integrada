@@ -18,6 +18,7 @@ from . import __version__
 from .business import BusinessCore as Core
 from .core import DomainError, digest, iso_date, period, select_one
 from .db import ContextConflict, configured_database, request_context
+from .web_mfa import ACCOUNT_ROUTES, LOGIN as MFA_LOGIN, PATH as MFA_ACCOUNT, WebMFA
 
 COOKIE = "escritura_session"
 
@@ -26,6 +27,7 @@ def create_app(data_dir=None, demo=False):
     demo = bool(demo or os.environ.get("ESCRITURA_DEMO") == "1")
     database = configured_database(data_dir)
     core = Core(database, demo)
+    web_mfa = WebMFA(core)
     from .auditor import AuditorWorker
     from contextlib import asynccontextmanager
     import asyncio
@@ -125,6 +127,8 @@ def create_app(data_dir=None, demo=False):
     from .nfstock import register as register_nfstock
     register_nfstock(application, database)
     frontend = Path(__file__).resolve().parents[1] / "frontend" / "dist"
+    from .installation_identity import register as register_installation_identity, branded_html
+    register_installation_identity(application, database, frontend, demo)
 
     @application.exception_handler(DomainError)
     async def domain_error(request, exc):
@@ -159,7 +163,7 @@ def create_app(data_dir=None, demo=False):
     async def session_and_security(request: Request, call_next):
         path, method = request.url.path, request.method
         mutating = method in {"POST", "PUT", "PATCH", "DELETE"}
-        public = {"/api/health", "/api/session", "/api/setup", "/api/login", "/api/demo-login"}
+        public = {"/api/health", "/api/session", "/api/setup", "/api/login", "/api/demo-login", "/api/installation-identity", MFA_LOGIN}
         ctx_token = None
         if path.startswith(vendor_consoles.ROOT):
             session = await run_in_threadpool(vendor_consoles.app_session, core, request)
@@ -184,7 +188,9 @@ def create_app(data_dir=None, demo=False):
         if path.startswith("/api/"):
             if mutating:
                 content_length = request.headers.get("content-length")
-                if content_length and (not content_length.isdigit() or int(content_length) > (180_000_000 if re.fullmatch(r"/api/companies/\d+/(imports/preview|module-imports/preview)", path) else 30_000_000)):
+                if path.startswith("/api/system/installation-identity/assets/") and method == "POST" and not content_length:
+                    return JSONResponse({"detail":"Envie o arquivo com tamanho informado.", "code":"length_required"}, 411)
+                if content_length and (not content_length.isdigit() or int(content_length) > (1_200_000 if path.startswith("/api/system/installation-identity") else 180_000_000 if re.fullmatch(r"/api/companies/\d+/(imports/preview|module-imports/preview)", path) else 30_000_000)):
                     return JSONResponse({"detail": "Requisição excede o limite de tamanho.", "code": "request_too_large"}, 413)
                 origin = request.headers.get("origin")
                 if origin and urlsplit(origin).netloc != request.headers.get("host"):
@@ -218,7 +224,7 @@ def create_app(data_dir=None, demo=False):
                 if routine and permission_cid is None and not (routine=='lookup' and session['user']['role']=='admin'):
                     return JSONResponse({'detail':'Ative uma empresa antes de acessar esta rotina.','code':'no_company'},409)
                 from .tool_access import read_only_route
-                writing = mutating and path not in {'/api/context', '/api/logout'} and not read_only_route(path, method)
+                writing = mutating and path not in {'/api/context', '/api/logout'} and path not in ACCOUNT_ROUTES and not read_only_route(path, method)
                 try:
                     await run_in_threadpool(core.authorize, session['user'], permission_cid, writing, privileged, routine, action or 'read')
                 except DomainError as exc:
@@ -257,7 +263,7 @@ def create_app(data_dir=None, demo=False):
             and response.headers.get('content-disposition', '').startswith('inline;'))
         response.headers["X-Frame-Options"] = "SAMEORIGIN" if audit_pdf else "DENY"
         ancestors = "'self'" if audit_pdf else "'none'"
-        response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors " + ancestors
+        response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors " + ancestors
         if path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
         return response
@@ -293,7 +299,10 @@ def create_app(data_dir=None, demo=False):
         old = request.cookies.get(COOKIE)
         if old and old != token:
             core.logout(old)
-        response = JSONResponse(core.session(token))
+        return session_cookie(request, token, core.session(token))
+
+    def session_cookie(request, token, data):
+        response = JSONResponse(data)
         response.set_cookie(COOKIE, token, max_age=43200, httponly=True, secure=request.url.scheme == "https" or os.environ.get("ESCRITURA_COOKIE_SECURE") == "1", samesite="strict", path="/")
         return response
 
@@ -314,7 +323,38 @@ def create_app(data_dir=None, demo=False):
     @application.post("/api/login")
     def login(request: Request, payload: dict[str, Any] = Body(...)):
         remote = request.client.host if request.client else "local"
-        return login_response(request, core.login(payload, remote))
+        result = core.login(payload, remote)
+        if isinstance(result, dict):
+            # Do not carry an unrelated, pre-existing session through a new login.
+            old = request.cookies.get(COOKIE)
+            if old:
+                core.logout(old)
+            response = JSONResponse(result, status_code=202)
+            response.delete_cookie(COOKIE, path="/", httponly=True, samesite="strict")
+            return response
+        return login_response(request, result)
+
+    @application.post(MFA_LOGIN)
+    def verify_login_mfa(request: Request, payload: dict[str, Any] = Body(...)):
+        return login_response(request, web_mfa.finish_login(payload))
+
+    @application.get(MFA_ACCOUNT)
+    def account_mfa(request: Request):
+        return web_mfa.status(request.state.session["user"]["id"])
+
+    @application.post(MFA_ACCOUNT + "/enroll")
+    def enroll_mfa(request: Request, payload: dict[str, Any] = Body(...)):
+        return web_mfa.enroll(request.state.session["user"]["id"], request.state.token, payload)
+
+    @application.post(MFA_ACCOUNT + "/confirm")
+    def confirm_mfa(request: Request, payload: dict[str, Any] = Body(...)):
+        token, data = web_mfa.confirm(request.state.session["user"]["id"], request.state.token, payload)
+        return session_cookie(request, token, data)
+
+    @application.post(MFA_ACCOUNT + "/disable")
+    def disable_mfa(request: Request, payload: dict[str, Any] = Body(...)):
+        token, data = web_mfa.disable(request.state.session["user"]["id"], request.state.token, payload)
+        return session_cookie(request, token, data)
 
     @application.post("/api/demo-login")
     def demo_login(request: Request):
@@ -594,12 +634,15 @@ def create_app(data_dir=None, demo=False):
             return JSONResponse({"detail": "Recurso não encontrado.", "code": "not_found"}, status_code=404)
         target = (frontend / resource_path).resolve()
         if target.is_relative_to(frontend.resolve()) and target.is_file():
+            pwa_type = {"manifest.webmanifest": "application/manifest+json", "sw.js": "text/javascript", "offline.html": "text/html"}.get(resource_path)
+            if pwa_type:
+                return FileResponse(target, media_type=pwa_type, headers={"Cache-Control": "no-cache"})
             return FileResponse(target)
         if resource_path and Path(resource_path).suffix:
             return JSONResponse({"detail": "Arquivo não encontrado."}, status_code=404)
         index = frontend / "index.html"
         if index.is_file():
-            return FileResponse(index, headers={"Cache-Control": "no-cache"})
+            return branded_html(index, database)
         return JSONResponse({"detail": "Interface ainda não compilada. Execute o build do frontend conforme README.", "version": __version__}, status_code=503)
 
     return application
