@@ -148,8 +148,13 @@ class InstallerTests(unittest.TestCase):
         with patch.object(installers,'publish_to_minio',new_callable=AsyncMock):
             with TestClient(app) as client:
                 self.assertEqual(401,client.post('/api/downloads/retention').status_code)
-                self.assertEqual(200,client.post('/api/setup',json={'username':'fixture','password':'Retencao-fixture-123!'}).status_code)
-                report=client.post('/api/downloads/retention').json()
+                login=client.post('/api/setup',json={'username':'fixture','password':'Retencao-fixture-123!'})
+                self.assertEqual(200,login.status_code,login.text)
+                self.assertEqual(403,client.post('/api/downloads/retention').status_code)
+                client.headers['X-CSRF-Token']=login.json()['csrf_token']
+                cleaned=client.post('/api/downloads/retention')
+                self.assertEqual(200,cleaned.status_code,cleaned.text)
+                report=cleaned.json()
                 self.assertEqual(0,report['removable'])
                 self.assertEqual(2*len(raw),report['history'][0]['bytes'])
                 previous=client.get('/api/downloads/EscrituraSync-0.6.0-windows-x64.exe')
@@ -157,8 +162,10 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual(b'0.7.0',client.get('/api/downloads/EscrituraSync-0.7.0-windows-x64.exe').content)
                 user=client.post('/api/users',json={'username':'reader','password':'Leitura-fixture-123!','role':'viewer'})
                 self.assertLess(user.status_code,300,user.text)
-                client.post('/api/logout')
-                self.assertEqual(200,client.post('/api/login',json={'username':'reader','password':'Leitura-fixture-123!'}).status_code)
+                self.assertEqual(200,client.post('/api/logout').status_code)
+                reader=client.post('/api/login',json={'username':'reader','password':'Leitura-fixture-123!'})
+                self.assertEqual(200,reader.status_code,reader.text)
+                client.headers['X-CSRF-Token']=reader.json()['csrf_token']
                 self.assertEqual(200,client.get('/api/downloads').status_code)
                 self.assertEqual(403,client.get('/api/downloads/retention').status_code)
                 self.assertEqual(403,client.post('/api/downloads/retention').status_code)

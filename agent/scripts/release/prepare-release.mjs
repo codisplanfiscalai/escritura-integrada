@@ -15,8 +15,8 @@ function writeJson(filePath, data) {
 `);
 }
 
-function updatePackageJson() {
-  const filePath = path.join(root, 'package.json');
+function updateVersionJson(relativePath) {
+  const filePath = path.join(root, relativePath);
   const data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
   data.version = version;
   writeJson(filePath, data);
@@ -32,13 +32,6 @@ function updatePackageLock() {
   if (data.packages && data.packages['']) {
     data.packages[''].version = version;
   }
-  writeJson(filePath, data);
-}
-
-function updateTauriConf() {
-  const filePath = path.join(root, 'src-tauri', 'tauri.conf.json');
-  const data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-  data.version = version;
   writeJson(filePath, data);
 }
 
@@ -119,9 +112,12 @@ function updateCargoLock() {
 
 fs.writeFileSync(path.join(root, 'VERSION'), `${version}
 `);
-updatePackageJson();
+updateVersionJson('package.json');
+updateVersionJson('src-tauri/tauri.conf.json');
+for (const manifest of ['app.manifest.json', 'src/assets/branding/brand.json', 'src-tauri/mobile/mobile.config.json']) {
+  if (fs.existsSync(path.join(root, manifest))) updateVersionJson(manifest);
+}
 updatePackageLock();
-updateTauriConf();
 updateCargoToml();
 updateCargoLock();
 updateProjectConfig();

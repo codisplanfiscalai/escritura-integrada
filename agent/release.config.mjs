@@ -22,6 +22,9 @@ const config = {
         'src-tauri/Cargo.lock',
         'src-tauri/tauri.conf.json',
         'src/config/projectConfig.ts',
+        'app.manifest.json',
+        'src/assets/branding/brand.json',
+        'src-tauri/mobile/mobile.config.json',
         'CHANGELOG.md'
       ],
       message: 'chore(release): ${nextRelease.version} [skip ci]\n\n${nextRelease.notes}'

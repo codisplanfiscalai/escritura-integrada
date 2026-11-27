@@ -47,6 +47,9 @@ test('prepare-release sincroniza e valida o Cargo.lock antes da tag', () => {
     'export const projectConfig = { version: "1.0.0" };\n',
   );
 
+  const manifests = ['app.manifest.json', 'src/assets/branding/brand.json', 'src-tauri/mobile/mobile.config.json'];
+  for (const file of manifests) writeJson(path.join(fixture, file), { version: '1.0.0' });
+
   const result = spawnSync(
     process.execPath,
     [path.join(repositoryRoot, 'scripts', 'release', 'prepare-release.mjs'), '2.0.0'],
@@ -60,6 +63,7 @@ test('prepare-release sincroniza e valida o Cargo.lock antes da tag', () => {
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   assert.match(fs.readFileSync(path.join(fixture, 'src-tauri', 'Cargo.lock'), 'utf8'), /version = "2\.0\.0"/);
   assert.equal(JSON.parse(fs.readFileSync(path.join(fixture, 'package.json'))).version, '2.0.0');
+  for (const file of manifests) assert.equal(JSON.parse(fs.readFileSync(path.join(fixture, file))).version, '2.0.0');
   assert.match(fs.readFileSync(cargoLog, 'utf8'), /metadata --manifest-path src-tauri\/Cargo\.toml --locked --format-version 1/);
 });
 
@@ -426,7 +430,7 @@ test('contrato mobile mantém frontend local, features isoladas e IPA real sem c
   assert.match(releaseWorkflow, /pod --version/);
   assert.match(routerSource, /Rota exclusiva do runtime desktop bloqueada no mobile nativo/);
   assert.match(routerSource, /desktopOnly: true/);
-  assert.match(navigationSource, /Parâmetros.*, desktopOnly: true/);
+  assert.match(navigationSource, /\{[^}]*route: "\/configuracoes"[^}]*desktopOnly: true[^}]*\}/);
   assert.match(ipaScript, /Payload/);
   assert.match(ipaScript, /CFBundleExecutable/);
   assert.match(ipaScript, /platform IOSSIMULATOR/);
