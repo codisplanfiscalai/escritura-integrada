@@ -1,0 +1,49 @@
+/* Desktop navigation shares the same authorized links as the mobile drawer. */
+.sidebar { position: relative; }
+.sidebar .brand { position: relative; }
+.sidebar-toggle {
+  position: absolute; right: -13px; top: 50%; transform: translateY(-50%); z-index: 2;
+  display: grid; place-items: center; width: 26px; height: 26px; padding: 0;
+  border: 1px solid var(--line); border-radius: 50%; background: white; color: var(--muted);
+}
+.sidebar-toggle:hover, .sidebar-toggle:focus-visible { color: var(--primary); border-color: var(--primary); }
+.nav-items { display: grid; }
+.sidebar nav .nav-items > :is(a,button) { width: 100%; }
+@media screen and (min-width: 761px) {
+  .sidebar-compact { width: 64px; }
+  .sidebar-compact .brand { padding: 0; height: 79px; justify-content: center; flex-shrink: 0; }
+  .sidebar-compact .rail-brand { width: 32px; height: 32px; object-fit: contain; }
+  .sidebar-compact nav { padding: 8px; gap: 4px; }
+  .sidebar-compact nav > button, .sidebar-compact nav details summary {
+    display: grid; place-items: center; padding: 0; min-height: 40px; width: 100%; border-radius: 7px; color: var(--muted);
+  }
+  .sidebar-compact details summary::-webkit-details-marker { display: none; }
+  .sidebar-compact nav details :is(.rail-current,summary:hover), .sidebar-compact nav details[open] summary {
+    color: var(--primary); background: color-mix(in srgb,var(--primary) 9%,white);
+  }
+  .sidebar-compact .nav-items {
+    position: fixed; left: 64px; z-index: 30; width: min(265px, 50vw);
+    max-height: min(63vh, calc(100dvh - 20px - var(--rail-top))); overflow: auto;
+    overscroll-behavior: contain; padding: 7px; background: white; border: 1px solid var(--line);
+    border-radius: 9px; box-shadow: 0 8px 25px #17334921;
+  }
+  .rail-heading { padding: 8px 12px; font-size: 13px; }
+  .sidebar-compact .connection .sr-only { position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%); }
+  .sidebar-compact .sidebar-bottom { padding: 12px 8px; }
+  .sidebar-compact .office-sign, .sidebar-compact .connection { justify-content: center; padding: 4px; }
+  .sidebar-compact .pwa-install { text-align: center; }
+  .sidebar-compact .pwa-install-help { position: absolute; left: 62px; bottom: 38px; width: 218px; padding: 12px; text-align: left; background: white; border: 1px solid var(--line); border-radius: 8px; }
+}
+@media (max-width: 760px) { .sidebar-toggle { display: none; } .app-shell .sidebar { position: fixed; } }
+@media print { .sidebar-toggle { display: none; } }
+
+/* Shared page rhythm for forms, listings and workspaces. */
+.view-heading { flex-wrap: wrap; gap: 10px 16px; }
+.view-heading > div, .view .form-grid > *, .view .toolbar > label { min-width: 0; }
+.view-heading > .actions { flex-wrap: wrap; }
+:where(.view) .panel.panel-body { padding: clamp(12px,1.25vw,20px); }
+.view .table-scroll { overscroll-behavior-x: contain; }
+@media (max-width: 760px) {
+  .view-heading { align-items: flex-start; margin-bottom: 14px; }
+  .view-heading > .actions { margin-left: 0; }
+}

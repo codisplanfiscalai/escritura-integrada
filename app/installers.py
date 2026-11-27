@@ -5,11 +5,15 @@ import json
 from pathlib import Path
 import re
 from types import SimpleNamespace
+from threading import Lock
+import logging
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse
 
-from .core import DomainError
+from .core import DomainError, audit
+from .installer_retention import inventory, plan
+from .minio_manager import MinioManager
 
 BUNDLE = Path(__file__).parent / 'data' / 'downloads'
 NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,139}\.(?:exe|pkg|dmg|deb|zip)')
@@ -51,21 +55,21 @@ def target_for(store, row):
 
 def verified(store, target, row):
     try:
-        with store.request('HEAD', bucket=target.bucket, key=target.key) as reply:
+        with store.request('HEAD', **store.object_args(target)) as reply:
             return (reply.getheader('x-amz-meta-sha256') == row['sha256']
                     and reply.getheader('Content-Length') == str(row['size']))
     except DomainError:
         return False
 
 
-def mirror(root=None):
-    from .minio_manager import MinioManager
-    store = MinioManager.from_env(operational=True)
-    if store is None or not store.protected_bucket:
-        return
-    root = BUNDLE if root is None else root
-    for row in catalog(root):
+def upload_missing(store, root, rows, existing):
+    published = {copy.row['name'] for copy in existing if copy.latest}
+    changed = False
+    for row in rows:
         target = target_for(store, row)
+        if row['name'] in published:
+            continue
+        changed = True
         if verified(store, target, row):
             continue
         with (root / row['name']).open('rb') as source:
@@ -81,44 +85,121 @@ def mirror(root=None):
             except DomainError:
                 if not verified(store, target, row):
                     raise
+    return changed
 
 
-async def publish_to_minio():
+class Distribution:
+    def __init__(self, db=None):
+        self.db = db
+        self.lock = Lock()
+        self.published = {}
+
+    def refresh(self, root, *, publish=False, clean=False, actor='sistema'):
+        store = MinioManager.from_env(operational=True)
+        if not store or not store.protected_bucket:
+            return {'configured': False}
+        rows = catalog(root)
+        with self.lock:
+            try:
+                copies = inventory(store)
+            except DomainError:
+                # An installation with a write-only publisher still gets its bundled files.
+                if publish:
+                    upload_missing(store, root, rows, [])
+                raise
+            if publish and upload_missing(store, root, rows, copies):
+                copies = inventory(store)
+            retained, obsolete, report = plan(copies, rows)
+            self.published = {copy.row['name']: copy for copy in retained} if report['ready'] else {}
+            if clean and report['ready'] and obsolete:
+                removed = []
+                try:
+                    for copy in sorted(obsolete, key=lambda obj: obj.latest):
+                        store.delete(copy.target(store))
+                        removed.append(copy)
+                finally:
+                    if self.db:
+                        with self.db.transaction() as conn:
+                            audit(conn, None, actor, 'limpeza', 'installer_retention', store.protected_bucket, {
+                                'removed': len(removed), 'bytes': sum(c.row['size'] for c in removed),
+                                'versions': sorted({c.row['product']+' '+c.row['version'] for c in removed}),
+                                'complete': len(removed) == len(obsolete)})
+                _, _, report = plan(inventory(store), rows)
+            return {'configured': True, **report}
+
+    def files(self, local):
+        result = {r['name']: r for r in local}
+        result.update({name: copy.row for name, copy in self.published.items()})
+        return list(result.values())
+
+
+def mirror(root=None):
+    return Distribution().refresh(BUNDLE if root is None else root, publish=True, clean=True)
+
+
+async def publish_to_minio(distribution):
     if not (BUNDLE / 'index.json').is_file():
         return
     for attempt in range(5):
         try:
-            await asyncio.to_thread(mirror)
+            await asyncio.to_thread(distribution.refresh, BUNDLE, publish=True, clean=True)
             return
-        except (OSError, DomainError, ValueError):
+        except (OSError, DomainError, ValueError) as exc:
             if attempt == 4:
-                import logging
-                logging.getLogger(__name__).warning('A cópia dos instaladores para o MinIO ficou indisponível.')
+                logging.getLogger(__name__).warning('Publicação ou retenção dos instaladores indisponível: %s', exc)
             else:
                 await asyncio.sleep(15 * (attempt + 1))
 
 
 def register(application):
     router = APIRouter(prefix='/api/downloads')
+    db = application.state.db
+    distribution = Distribution(db)
+    application.state.distribution = distribution
 
     @router.get('')
     def list_downloads():
-        return {'files': [] if application.state.demo else catalog()}
+        local = [] if application.state.demo else catalog()
+        return {'files': distribution.files(local), 'bundled': [item['name'] for item in local]}
+
+    def audit_report(clean, request):
+        if application.state.demo:
+            return {'configured': False, 'history': []}
+        result = distribution.refresh(BUNDLE, clean=clean, actor=request.state.session['user']['username'])
+        with db.read() as conn:
+            entries = conn.execute("SELECT actor,created_at,details_json FROM audit "
+                "WHERE entity='installer_retention' ORDER BY id DESC LIMIT 30").fetchall()
+        result['history'] = [{'actor': row['actor'], 'date': row['created_at'], **json.loads(row['details_json'])}
+                             for row in entries]
+        return result
+
+    @router.get('/retention')
+    def audit_downloads(request: Request):
+        return audit_report(False, request)
+
+    @router.post('/retention')
+    def cleanup_downloads(request: Request):
+        return audit_report(True, request)
 
     @router.get('/{filename}')
-    def download(filename: str):
-        from .minio_manager import MinioManager
-        row = next((item for item in catalog() if item['name'] == filename), None) if not application.state.demo else None
+    def download(filename: str, sha256: str | None = None):
+        local = next((item for item in catalog() if item['name'] == filename), None) if not application.state.demo else None
+        published = distribution.published.get(filename)
+        row = published.row if published else local
         if row is None:
             raise DomainError('Instalador indisponível.', 404)
+        if sha256 and sha256 != row['sha256']:
+            raise DomainError('O catálogo mudou. Atualize a lista de downloads.', 409)
         store = MinioManager.from_env(operational=True)
         if store and store.protected_bucket:
-            target = target_for(store, row)
+            target = published.target(store) if published else target_for(store, row)
             if verified(store, target, row):
                 try:
                     return store.download(target)
                 except DomainError:
                     pass
-        return FileResponse(BUNDLE / row['name'], media_type='application/octet-stream', filename=row['name'])
+        if local and local['sha256'] == row['sha256']:
+            return FileResponse(BUNDLE / row['name'], media_type='application/octet-stream', filename=row['name'])
+        raise DomainError('O instalador está no MinIO. Tente novamente quando o armazenamento estiver disponível.', 503)
 
     application.include_router(router)

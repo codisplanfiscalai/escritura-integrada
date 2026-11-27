@@ -1,6 +1,7 @@
 """Interface compilada em Chromium, com IPC Tauri sintético e duas empresas descartáveis."""
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import json
 import os
 import re
 from pathlib import Path
@@ -41,13 +42,16 @@ window.__TAURI_INTERNALS__ = {
      case 'app_service_start': running = true; return {installed:true,running,status:'Em execução',account:'TESTE\\sync'};
      case 'app_service_status': return {installed:true,running,status:running?'Em execução':'Parado',account:'TESTE\\sync'};
      case 'status': return {heartbeat:1800000000,origins:[{origin:'API local',captured:1,delivered:1,pending:0,errors:0}],
-       version:'0.5.0',company_name:companies[0].nome, config:bound ? config : null,
+       version:__SYNC_VERSION__,company_name:companies[0].nome, config:bound ? config : null,
        local_analytics:bound, counts:{pending:0,total:1,delivered:1,error:0},files:[file],folders:[],daily:[]};
      case 'verify_binding':
        if(args.companyId!==1 || args.config.token!=='token-fixture') throw 'O CNPJ autorizado pelo token difere do estabelecimento selecionado.';
        return {company_id:45,establishment:config.est,company_name:companies[0].nome};
      case 'configure': if(args.companyId!==1) throw 'Empresa inválida'; bound=true; return;
-     case 'list_files': return {files:[file],page:0,total:1};
+     case 'list_files': {
+       const rows = ['pending','error'].includes(args.filter) ? [] : [file];
+       return {files:rows,page:0,total:rows.length};
+     }
      case 'fiscal_overview': window.fiscalPeriods.push(args.period); return {counts:{valid:1,review:0,partial:0,pending:0},recent:[file]};
      case 'inspect_file': return {name:args.name || file.name,kind:'NFS-e',size:225,
        structure:{root:'NFSe',namespace:'urn:fixture',version:'1.00',elements:6,groups:{emit:1}},
@@ -77,7 +81,7 @@ def main():
             page = browser.new_page(viewport={"width":1450,"height":950}, locale="pt-BR",
                 user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/145.0 Safari/537.36")
             page.set_default_timeout(10000)
-            page.add_init_script(IPC)
+            page.add_init_script(IPC.replace('__SYNC_VERSION__', json.dumps((ROOT / 'VERSION').read_text().strip())))
             page.route("https://cdn.jsdelivr.net/**", lambda route: route.fulfill(
                 content_type="application/javascript", body="window.Scalar={createApiReference(){}}"))
             base = f"http://127.0.0.1:{server.server_port}/#"
@@ -110,6 +114,11 @@ def main():
             expect(page).to_have_url(re.compile("situacao=valid"))
             page.goto(base + "/fila?situacao=delivered")
             expect(page).to_have_url(re.compile(r"#/sincronizacao\?"))
+            repair = page.get_by_role("button", name=re.compile("Reenvio ou correção"))
+            repair.click()
+            expect(repair).to_have_attribute("aria-pressed","true")
+            expect(page.get_by_text("servico.xml",exact=True)).to_have_count(0)
+            page.get_by_role("button",name="Limpar filtros").click()
             expect(page.get_by_text("servico.xml",exact=True)).to_be_visible()
             page.get_by_role("button",name="Detalhes",exact=True).click()
             expect(page.get_by_text("Raiz do XML",exact=True)).to_be_visible()
