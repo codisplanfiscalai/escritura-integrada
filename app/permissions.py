@@ -130,12 +130,17 @@ def route_policy(path, method, query, payload, session):
     action = {'POST': 'create', 'PUT': 'edit', 'PATCH': 'edit', 'DELETE': 'delete'}.get(method, 'read')
     if not write and (path == '/api/downloads' or path.startswith('/api/downloads/')):
         return None, None, False
+    if path == '/api/system/installation-identity' or path.startswith('/api/system/installation-identity/assets/'):
+        return None, None, True
     if path == '/api/sped/obligations' and method == 'GET':
         # Global metadata only; authentication remains enforced by middleware.
         return None, None, False
     if re.match(r'^/api/(postgres-manager|minio-manager)(/|$)', path):
         from .tool_access import read_only_route
         return None, None, write and not read_only_route(path, method)
+    from .web_mfa import ACCOUNT_ROUTES
+    if path in ACCOUNT_ROUTES:
+        return None, None, False
     if path in {'/api/context', '/api/logout', '/api/permissions/me', '/api/permissions/catalog'}:
         return None, None, False
     if re.match(r'^/api/(minio-admin|sqlite-manager|local-storage-manager)(/|$)', path):

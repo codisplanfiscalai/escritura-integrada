@@ -1,0 +1,17 @@
+{
+  "id": "/",
+  "name": "Escriture",
+  "short_name": "Escriture",
+  "description": "Organização de documentos e rotinas fiscais, contábeis e financeiras.",
+  "lang": "pt-BR",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#0B1B29",
+  "background_color": "#F4F7FB",
+  "icons": [
+    {"src": "/icons/escriture-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "/icons/escriture-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "/icons/escriture-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}
