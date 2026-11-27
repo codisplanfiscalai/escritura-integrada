@@ -9,6 +9,10 @@ from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'artifacts' / 'ux-inventory'
+SHARED_VIEWS = {
+    'masters', 'local-parties', 'histories', 'catalogs', 'settings', 'audit',
+    'fiscal-reports', 'reports', 'financial-reports', 'accounting-imports', 'title-imports',
+}
 
 
 def sidebar_checks(page, navigation, output=OUT):
@@ -62,11 +66,16 @@ def inspect(page, navigation, entry, mobile):
     group = button.locator('xpath=ancestor::details')
     if group.count() and group.get_attribute('open') is None:
         group.locator('summary').click()
+    label = button.inner_text().strip()
     button.click()
     pane = page.locator('main')
     expect(pane).to_have_attribute('aria-labelledby', 'workspace-tab-' + entry)
     heading = pane.locator('h1,h2,h3').first
     expect(heading).to_be_visible()
+    if entry in SHARED_VIEWS:
+        expect(pane.get_by_role('heading', level=1)).to_have_text(label)
+    if entry in ('catalogs', 'audit'):
+        expect(pane.get_by_text('regras em rascunho', exact=True)).to_have_count(0)
     page.evaluate('() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
     if mobile and entry == 'nfstock':
         page.screenshot(path=OUT / 'nfstock-celular.png', animations='disabled')

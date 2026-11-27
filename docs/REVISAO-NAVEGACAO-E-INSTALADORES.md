@@ -5,6 +5,7 @@
 | Área | Como usar |
 | --- | --- |
 | Navegação | No desktop, o botão na borda do menu alterna entre a lateral completa e a barra de ícones. Cada ícone abre os itens autorizados do grupo. Esc fecha o grupo e devolve o foco. O navegador guarda a preferência por usuário. No celular, o botão no cabeçalho abre o menu. |
+| Cadastros, importações e relatórios | Onze entradas que reutilizam componentes exibem o nome da rotina aberta no menu. Auditoria carrega somente o histórico da empresa. Classificações fiscais consulta seu catálogo. Os indicadores de regras aparecem na parametrização fiscal. |
 | NF-Stock | A guia Sincronização mostra a conta efetiva, a situação, o agendamento e o último NSU confirmado. Pendências reúne os protocolos para revisão. Histórico lista as execuções. Os parâmetros do escritório ficam no cabeçalho. Nos parâmetros da empresa é possível usar outra credencial, ajustar o intervalo, selecionar os CNPJs e pausar a coleta. |
 | Apuração assistida | Os filtros do período podem ser recolhidos. O resumo mantém o recorte visível. A pesquisa da Conferência aguarda a pausa na digitação e a atualização periódica pausa durante a leitura do documento selecionado. |
 | Sync 0.5.1 | Na fila do estabelecimento, os totais por situação abrem o respectivo filtro. Os arquivos retidos aparecem em revisão. O painel acompanha as mudanças da fila. O retorno de uma consulta iniciada no vínculo anterior é descartado ao trocar de empresa. |

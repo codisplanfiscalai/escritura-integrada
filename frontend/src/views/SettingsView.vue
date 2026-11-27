@@ -10,18 +10,28 @@ import {state,company,api,scope,useResource,rows,notify,ask,changed} from '../li
 import {can,allowedApi,writable} from '../lib/workspace';
 import {money,date,dateTime,amount,periodDate,normalized,uid} from '../lib/format';
 
-const props=defineProps({initialSection:{type:String,default:'catalogs'}});
+const props=defineProps({initialSection:{type:String,default:'catalogs'},pageTitle:{type:String,default:'Parâmetros e rastreabilidade'}});
 const sections=[{id:'catalogs',name:'Cadastros fiscais',icon:'book'},{id:'rules',name:'Regras e vigência',icon:'settings'},{id:'templates',name:'Modelos',icon:'layers'},{id:'audit',name:'Auditoria',icon:'shield'}].filter(s=>props.initialSection==='rules'?['rules','templates'].includes(s.id):s.id===props.initialSection);
 const catalogKinds=[{id:'cfop',name:'CFOP',singular:'CFOP',length:4},{id:'ncm',name:'NCM',singular:'NCM',length:8},{id:'revenue',name:'Códigos de receita',singular:'código de receita'},{id:'service',name:'Códigos de serviço',singular:'código de serviço'}];
 const section=ref(props.initialSection),catalogKind=ref('cfop'),query=ref(''),catalogStatus=ref('active'),ruleStatus=ref('active'),direction=ref(''),auditEntity=ref(''),auditLimit=ref(100);
 const modal=ref(''),form=ref({}),selected=ref(null),context=ref({}),busy=ref(false),error=ref(''),detailLoading=ref(false),versions=ref([]),versionSelected=ref(null),simulation=ref(null),selectionQuery=ref('');
+const showsRules = ['rules', 'templates'].includes(props.initialSection);
 const owner=`settings-${uid()}`;
 let baseline='',requestSequence=0;
 const {data,loading,error:loadError,reload}=useResource(async()=>{
-  if(!state.companyId)return {catalogs:[],rules:[],templates:[],audit:[]};
-  const cid=state.companyId;
-  const [catalogs,rules,templates,audit]=await Promise.all([allowedApi('fiscal.masters',scope('/catalogs',cid)),allowedApi('fiscal.parameters',scope('/rules',cid)),allowedApi('fiscal.parameters','/templates'),allowedApi('system.audit',scope(`/audit?limit=${auditLimit.value}`,cid))]);
-  return {catalogs:rows(catalogs),rules:rows(rules),templates:rows(templates),audit:rows(audit)};
+  const cid = state.companyId;
+  const empty = {catalogs: [], rules: [], templates: [], audit: []};
+  if (!cid) return empty;
+  if (props.initialSection === 'audit') {
+    const audit = await allowedApi('system.audit', scope(`/audit?limit=${auditLimit.value}`, cid));
+    return {...empty, audit: rows(audit)};
+  }
+  const [catalogs, rules, templates] = await Promise.all([
+    allowedApi('fiscal.masters', scope('/catalogs', cid)),
+    showsRules ? allowedApi('fiscal.parameters', scope('/rules', cid)) : [],
+    showsRules ? allowedApi('fiscal.parameters', '/templates') : [],
+  ]);
+  return {...empty, catalogs: rows(catalogs), rules: rows(rules), templates: rows(templates)};
 },{catalogs:[],rules:[],templates:[],audit:[]});
 watch(section,()=>{query.value='';});
 watch(auditLimit,reload);
@@ -91,7 +101,13 @@ onUnmounted(()=>{requestSequence++;releaseEditor();});
 <template>
   <div class="view">
     <header class="view-heading">
-      <div><div class="eyebrow">CONFIGURAÇÃO DO ESCRITÓRIO</div><h1>Parâmetros e rastreabilidade</h1><p>Cadastros por empresa, regras com vigência e modelos sujeitos à conferência.</p></div>
+      <div>
+        <div class="eyebrow">{{section === 'audit' ? 'SISTEMA' : 'FISCAL'}}</div>
+        <h1>{{pageTitle}}</h1>
+        <p v-if="section === 'audit'">Histórico de ações da empresa, com data e responsável.</p>
+        <p v-else-if="showsRules">Regras por vigência e modelos de parametrização da empresa.</p>
+        <p v-else>Consulte os códigos fiscais e suas fontes de referência.</p>
+      </div>
       <button v-if="section!=='audit'" class="button primary" :disabled="loading||busy||!!loadError" v-allow="[section==='catalogs'?'fiscal.masters':'fiscal.parameters','create']" @click="newRecord"><Icon name="plus"/>{{section==='catalogs'?`Novo ${kindInfo.singular}`:section==='rules'?'Nova regra':'Novo modelo'}}</button>
       <button v-else class="button outline" :disabled="loading||busy" @click="reload"><Icon :name="loading?'loading':'refresh'"/>Atualizar histórico</button>
     </header>
@@ -103,8 +119,8 @@ onUnmounted(()=>{requestSequence++;releaseEditor();});
     </div>
     <div class="summary-strip">
       <div><Icon name="building"/><span>Empresa:</span><strong>{{company?.code}} · {{company?.trade_name||company?.name}}</strong></div>
-      <div><span class="dot amber"></span><strong>{{loading||loadError?'—':data.rules.filter(r=>r.active&&r.status==='draft').length}}</strong><span>regras em rascunho</span></div>
-      <div><span class="dot green"></span><strong>{{loading||loadError?'—':data.rules.filter(r=>r.active&&r.status==='validated').length}}</strong><span>conferidas pelo escritório</span></div>
+      <div v-if="showsRules"><span class="dot amber"></span><strong>{{loading||loadError?'—':data.rules.filter(r=>r.active&&r.status==='draft').length}}</strong><span>regras em rascunho</span></div>
+      <div v-if="showsRules"><span class="dot green"></span><strong>{{loading||loadError?'—':data.rules.filter(r=>r.active&&r.status==='validated').length}}</strong><span>conferidas pelo escritório</span></div>
     </div>
     <div v-if="loadError" class="message error" role="alert">{{loadError}} <button class="text-button" @click="reload">Tentar novamente</button></div>
     <section class="panel">
