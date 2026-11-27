@@ -1,17 +1,19 @@
 """Conferência da cadeia de entrega com instaladores sintéticos."""
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
 from app import installers
 from app.api import create_app
-from app.minio_manager import BucketAction, MinioManager
+from app.minio_manager import BucketAction, MinioManager, Object, Versioning
+from app.installer_retention import Copy, artifact, inventory, plan
 from scripts.ci.stage_downloads import prepare, SYNC
 
 
@@ -76,6 +78,93 @@ class InstallerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Checksum'):
             prepare(self.source, self.bundle, '0.5.0')
         self.assertEqual(installers.catalog(), [])
+
+    def synthetic_bundle(self, version, raw):
+        name = f'EscrituraSync-{version}-windows-x64.exe'
+        self.bundle.mkdir(exist_ok=True)
+        (self.bundle / name).write_bytes(raw)
+        row = dict(product='sync',name=name,version=version,platform='windows-x64',
+                   sha256=sha256(raw).hexdigest(),size=len(raw))
+        (self.bundle / 'index.json').write_text(json.dumps([row]))
+        return row
+
+    def test_plan_never_deletes_on_empty_partial_or_rolled_back_publication(self):
+        def obj(version, data):
+            row = self.synthetic_bundle(version,data)
+            key = installers.target_for(type('Store',(),{'protected_bucket':'fixture'}),row).key
+            return Copy(key,None,True,'',row)
+        copies = [obj(v,v.encode()) for v in ('0.5.0','0.6.2','0.6.10','0.6.11-dev.2','0.6.11-dev.10')]
+        active = copies[-1].row
+        retained,obsolete,report = plan(copies,[active])
+        self.assertTrue(report['ready'])
+        self.assertEqual({'0.6.11-dev.10','0.6.11-dev.2'},{c.row['version'] for c in retained})
+        self.assertEqual(3,len(obsolete))
+        self.assertFalse(plan(copies,[])[2]['ready'])
+        self.assertFalse(plan(copies,[copies[0].row])[2]['ready'])
+        self.assertFalse(plan(copies,[active,active|{'name':'missing.exe'}])[2]['ready'])
+        self.assertIsNone(artifact(copies[0].key.replace('distribution/','companies/')))
+        self.assertIsNone(artifact(copies[0].key.replace('.exe','.xml')))
+
+    @unittest.skipUnless(os.getenv('ESCRITURA_MINIO_TEST_ENDPOINT'), 'Requer MinIO de teste')
+    def test_retention_two_versions_same_version_rebuild_and_retired_objects_in_versioned_bucket(self):
+        bucket = 'retencao-' + uuid4().hex[:12]
+        self.enterContext(patch.dict(os.environ, {
+            'ESCRITURA_MINIO_ENDPOINT': os.environ['ESCRITURA_MINIO_TEST_ENDPOINT'],
+            'ESCRITURA_MINIO_ACCESS_KEY': os.environ['ESCRITURA_MINIO_TEST_KEY'],
+            'ESCRITURA_MINIO_SECRET_KEY': os.environ['ESCRITURA_MINIO_TEST_SECRET'],
+            'ESCRITURA_MINIO_BUCKET': bucket,
+        }))
+        store=MinioManager.from_env(operational=True)
+        store.bucket_action(BucketAction(bucket=bucket,action='create'))
+        def cleanup():
+            root=store.xml(bucket=bucket,query={'versions':''})
+            for node in root:
+                if node.tag in ('Version','DeleteMarker'):
+                    store.delete(Object(bucket=bucket,key=node.findtext('Key'),version_id=node.findtext('VersionId')))
+            store.bucket_action(BucketAction(bucket=bucket,action='delete'))
+        self.addCleanup(cleanup)
+        store.set_versioning(Versioning(bucket=bucket,status='Enabled'))
+        dist=installers.Distribution()
+        for version in ('0.5.0','0.6.0','0.7.0'):
+            self.synthetic_bundle(version,version.encode())
+            dist.refresh(self.bundle,publish=True,clean=True)
+        self.synthetic_bundle('0.7.0',b'different compilation of the same version')
+        dist.refresh(self.bundle,publish=True,clean=True)
+        self.assertEqual(2,len(inventory(store)))
+        self.assertEqual({'0.6.0','0.7.0'},{c.row['version'] for c in dist.published.values()})
+        raw=b'retired desktop installer'
+        digest=sha256(raw).hexdigest()
+        retired=f'distribution/escritura/0.9.1/{digest}/EscrituraIntegrada-0.9.1-windows-x64.zip'
+        tax=Object(bucket=bucket,key='companies/1/2026/originals/'+digest)
+        unknown=Object(bucket=bucket,key='distribution/custom/attachment.zip')
+        for obj in (tax,unknown):
+            store.put(obj,raw)
+        for _ in range(2):
+            with store.request('PUT',bucket=bucket,key=retired,body=raw,extra={'x-amz-meta-sha256':digest}):
+                pass
+        self.assertEqual(2,dist.refresh(self.bundle)['removable'])
+        app=create_app(str(self.root/'data'))
+        # Drive the manual action before the next lifespan publication.
+        with patch.object(installers,'publish_to_minio',new_callable=AsyncMock):
+            with TestClient(app) as client:
+                self.assertEqual(401,client.post('/api/downloads/retention').status_code)
+                self.assertEqual(200,client.post('/api/setup',json={'username':'fixture','password':'Retencao-fixture-123!'}).status_code)
+                report=client.post('/api/downloads/retention').json()
+                self.assertEqual(0,report['removable'])
+                self.assertEqual(2*len(raw),report['history'][0]['bytes'])
+                previous=client.get('/api/downloads/EscrituraSync-0.6.0-windows-x64.exe')
+                self.assertEqual(b'0.6.0',previous.content)
+                self.assertEqual(b'0.7.0',client.get('/api/downloads/EscrituraSync-0.7.0-windows-x64.exe').content)
+                user=client.post('/api/users',json={'username':'reader','password':'Leitura-fixture-123!','role':'viewer'})
+                self.assertLess(user.status_code,300,user.text)
+                client.post('/api/logout')
+                self.assertEqual(200,client.post('/api/login',json={'username':'reader','password':'Leitura-fixture-123!'}).status_code)
+                self.assertEqual(200,client.get('/api/downloads').status_code)
+                self.assertEqual(403,client.get('/api/downloads/retention').status_code)
+                self.assertEqual(403,client.post('/api/downloads/retention').status_code)
+        self.assertEqual(len(raw),store.metadata(tax)['size'])
+        self.assertEqual(len(raw),store.metadata(unknown)['size'])
+        self.assertFalse(any(n.findtext('Key')==retired for n in store.xml(bucket=bucket,query={'versions':''})))
 
     @unittest.skipUnless(os.getenv('ESCRITURA_MINIO_TEST_ENDPOINT'), 'Requer MinIO de teste')
     def test_mirror_is_private_idempotent_and_serves_the_exact_payload(self):

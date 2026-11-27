@@ -36,7 +36,7 @@ def create_app(data_dir=None, demo=False):
     @asynccontextmanager
     async def lifespan(application):
         worker.recover()
-        installer_task = asyncio.create_task(installers.publish_to_minio()) if not demo else None
+        installer_task = asyncio.create_task(installers.publish_to_minio(application.state.distribution)) if not demo else None
         if not demo:
             application.state.backups.start()
         from .import_package_cleanup import scheduler

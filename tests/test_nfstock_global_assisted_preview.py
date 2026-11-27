@@ -179,6 +179,44 @@ class NFStockGlobalTests(unittest.TestCase):
         with self.core.db.read() as conn:
             self.assertEqual('revisao',conn.execute("SELECT state FROM intake_batches WHERE origin='NF-Stock'").fetchone()[0])
 
+    def test_company_override_restores_cursor_and_preserves_other_company_and_account_backoff(self):
+        self.global_settings()
+        self.link()
+        other = self.create_company('NFSTOCKOWN','000000000007')
+        self.link(other)
+        self.activate(self.cid)
+        url = self.scope('/integrations/nfstock/settings')
+        def configure(mode='office', **kw):
+            data = {'credential_mode':mode, 'enabled':True, 'targets':[self.target], **kw}
+            response = self.client.post(url,json=data)
+            self.assertEqual(200,response.status_code,response.text)
+            return response.json()
+        self.responses.append(self.page(1,1,1,31))
+        self.sync.collect(self.cid,self.uid,self.target)
+        data = configure(interval_override=0)
+        self.assertEqual(('office',0,31),(data['credential_mode'],data['interval_minutes'],self.cursor()))
+        self.assertEqual([other['id']],[task[0] for task in self.sync.due()])
+        data = configure('company',crm='99',token='own-fixture',interval_override=10)
+        self.assertEqual(0,self.cursor())
+        self.assertNotIn('own-fixture',str(data))
+        def own_fetch(crm,target,token,cursor,page,xml=True):
+            self.assertEqual(('000099',self.target,'own-fixture'),(crm,target,token))
+            return self.page(1,1,1,15)
+        self.sync.fetch = own_fetch
+        self.sync.collect(self.cid,self.uid,self.target)
+        self.assertEqual(15,self.cursor())
+        self.assertEqual(31,configure(interval_override=None)['states'][self.target]['cursor'])
+        self.assertEqual(15,configure('company',crm='99',token='')['states'][self.target]['cursor'])
+        limited = DomainError('Limite',429,'nfstock_rate_limit')
+        limited.wait = 120
+        def reject(*args,**kwargs):
+            raise limited
+        self.sync.fetch=reject
+        self.sync.collect(self.cid,self.uid,self.target)
+        self.assertEqual([other['id']], [task[0] for task in self.sync.due()])
+        self.assertEqual(10,self.sync.public(other['id'],self.uid)['interval_minutes'])
+        self.assertEqual(409,self.client.post(url,json={'revision':['antiga',''], 'targets':[]}).status_code)
+
     def test_global_rotation_and_conflict(self):
         saved=self.global_settings()
         self.link()

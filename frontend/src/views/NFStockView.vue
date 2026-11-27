@@ -1,5 +1,8 @@
 <script setup>
 import {computed, onActivated, onDeactivated, ref, watch} from 'vue';
+import SectionTabs from '../components/SectionTabs.vue';
+import BaseModal from '../components/BaseModal.vue';
+import Icon from '../components/Icon.vue';
 import {api, can, company, scope, state} from '../lib/workspace';
 import {dateTime,taxId} from '../lib/format';
 
@@ -22,13 +25,22 @@ async function requestGlobal(save=false) {
     if(id!==globalSequence || !active) return;
     globalConfig.value=data; globalCrm.value=data.crm; globalInterval.value=data.interval_minutes;
     globalEnabled.value=data.configured ? data.enabled : true; defaultActive.value=data.default_active;
-    if(save) {globalToken.value=''; await request('');}
+    if(save) {closeDialog(); await request(''); message.value='Parâmetros do escritório salvos.';}
   } catch(e) {if(id===globalSequence) globalError.value=e.message;}
   finally {if(id===globalSequence) globalBusy.value=false;}
 }
+const tab = ref('operation'), dialog = ref(''), mode = ref('office'), cadence = ref(null);
+const tabs = [{id:'operation',label:'Sincronização'},{id:'review',label:'Pendências'},{id:'history',label:'Histórico'}];
+function closeDialog() { dialog.value=''; token.value=''; globalToken.value=''; }
+function openCompany() { display(config.value); dialog.value='company'; }
+function openOffice() { dialog.value='office'; requestGlobal(); }
 function saveCompany() {
-  return request('settings',config.value.global_mode ? {targets:selected.value,enabled:enabled.value}
-    : {crm:crm.value,token:token.value,targets:selected.value,interval_minutes:interval.value});
+  const data=config.value;
+  const body={targets:selected.value,enabled:enabled.value,credential_mode:mode.value,revision:data.revision};
+  if(data.global_mode) body.interval_override=cadence.value;
+  else body.interval_minutes=interval.value;
+  if(mode.value==='company') Object.assign(body,{crm:crm.value,token:token.value});
+  return request('settings',body);
 }
 const manage=computed(()=>can('system.integrations','create'));
 const runAllowed=computed(()=>manage.value && can('fiscal.imports','import'));
@@ -37,7 +49,7 @@ let sequence=0, active=false;
 function display(data) {
   config.value=data;
   crm.value=data.crm;
-  interval.value=data.interval_minutes;
+  interval.value=data.interval_minutes; mode.value=data.credential_mode; cadence.value=data.interval_override;
   selected.value=[...data.targets];
   enabled.value=data.company_enabled;
   if(data.global_mode && !data.company_linked && data.default_active) {
@@ -58,7 +70,7 @@ async function request(action, body) {
     if(!current()) return;
     if(!action || action==='settings') {
       display(response);
-      if(action) { token.value=''; message.value='Configuração salva.'; }
+      if(action) { closeDialog(); message.value='Parâmetros da empresa salvos.'; }
     } else if(action==='check') {
       message.value=`Conexão autorizada. ${response.available} registro(s) informado(s) pelo NF-Stock.`;
     } else {
@@ -74,116 +86,130 @@ async function request(action, body) {
 }
 
 function reset() {
-  ++sequence;
+  ++sequence;closeDialog();tab.value='operation';
   config.value=null;target.value='';token.value='';message.value='';error.value='';busy.value=false;
   if(active) request('');
 }
-onActivated(()=>{if(!active){active=true;reset();requestGlobal();}});
+onActivated(()=>{if(!active){active=true;reset();}});
 onDeactivated(()=>{active=false;reset();++globalSequence;globalBusy.value=false;globalConfig.value=null;globalToken.value='';});
-watch(()=>state.session?.user?.id,()=>{++globalSequence;globalBusy.value=false;globalConfig.value=null;globalToken.value='';requestGlobal();});
-watch(()=>[state.companyId,state.session?.user?.id],reset);
+watch(()=>state.session?.user?.id,()=>{++globalSequence;globalBusy.value=false;globalConfig.value=null;globalToken.value='';});
+watch(()=>[state.companyId,state.session?.user?.id,state.contextBusy],reset);
 const labels={completed:'Concluída',partial:'Parcial',failed:'Falhou'};
 </script>
 
 <template>
-  <div class="view">
+  <div class="view nfstock">
     <header class="view-heading">
       <div><h1>NF-Stock</h1><p v-if="company">{{ company.code }} · {{ company.name }}</p></div>
-      <button class="button" :disabled="busy || !config" @click="request('')">Atualizar</button>
+      <div class="actions">
+        <button class="button" :disabled="busy || !state.companyId" @click="request('')"><Icon name="refresh" :size="15"/>Atualizar</button>
+        <button v-if="admin" class="button" @click="openOffice"><Icon name="gear" :size="15"/>Parâmetros do escritório</button>
+      </div>
     </header>
-    <section v-if="admin" class="panel nfstock-panel">
-      <h2>Conexão global com a Alterdata</h2>
-      <p>Um Código CRM e um token para o escritório. Cada empresa controla quais CNPJs serão consultados.</p>
-      <p v-if="globalError" class="message error" role="alert">{{ globalError }} <button type="button" @click="requestGlobal()">Atualizar parâmetros</button></p>
-      <form v-if="globalConfig" @submit.prevent="requestGlobal(true)">
-        <div class="form-grid">
-          <label>Código CRM <input v-model.trim="globalCrm" inputmode="numeric" maxlength="6" pattern="[0-9]{1,6}" required :disabled="globalBusy"></label>
-          <label>Token da conta NF-Stock <input v-model="globalToken" type="password" autocomplete="new-password" :disabled="globalBusy" :required="!globalConfig.configured" :placeholder="globalConfig.configured ? '•••••••• · Token protegido' : 'Token da Alterdata'"></label>
-          <label>Intervalo global
-            <select v-model.number="globalInterval" :disabled="globalBusy">
-              <option v-for="(label,value) in intervals" :key="value" :value="Number(value)">{{ label }}</option>
-            </select>
-          </label>
-        </div>
-        <fieldset :disabled="globalBusy" class="plain-fieldset">
-          <label class="choice-card"><input type="checkbox" v-model="globalEnabled"> Ativar integração global</label>
-          <label class="choice-card"><input type="checkbox" v-model="defaultActive"> Pré-marcar habilitação nos vínculos por empresa</label>
-        </fieldset>
-        <p class="hint">Novos vínculos só sincronizam após salvar os CNPJs. Consulta em leitura, sem enviar documentos ao NF-Stock.</p>
-        <button :disabled="globalBusy" type="submit" class="button primary">Salvar parâmetros globais</button>
-        <span v-if="globalConfig.configured" class="hint" role="status"> {{ globalConfig.enabled ? 'Conexão global habilitada' : 'Conexão global pausada' }}</span>
-      </form>
-    </section>
-    <p v-if="!state.companyId" class="message warning">Selecione uma empresa com F8 para configurar seus estabelecimentos.</p>
-    <p v-if="error" class="message error" role="alert">{{ error }}</p>
+    <SectionTabs v-if="state.companyId" id="nfstock" v-model="tab" label="NF-Stock" :tabs="tabs"/>
+    <p v-if="!state.companyId" class="message info">Selecione uma empresa com F8 para consultar a integração.</p>
+    <p v-if="error && dialog!=='company'" class="message error" role="alert">{{ error }}</p>
     <p v-if="message" class="message info" role="status">{{ message }}</p>
-    <template v-if="config">
-      <section class="panel nfstock-panel">
-        <h2>{{ config.global_mode ? 'Vínculo da empresa' : 'Conexão legada da empresa' }}</h2>
-        <form @submit.prevent="saveCompany">
-          <div v-if="!config.global_mode" class="form-grid">
-            <label>Código CRM <input v-model.trim="crm" inputmode="numeric" maxlength="6" pattern="[0-9]{1,6}" required :disabled="busy || !manage"></label>
-            <label>Token do NF-Stock <input type="password" v-model="token" autocomplete="new-password" :placeholder="config.token_configured ? '•••••••• · Token protegido' : 'Token do MS-Exportação'" :disabled="busy || !manage"></label>
-            <label>Sincronização agendada
-              <select v-model.number="interval" :disabled="busy || !manage">
-                <option :value="0">Somente manual</option><option :value="60">A cada hora</option>
-                <option :value="360">A cada 6 horas</option><option :value="1440">A cada 24 horas</option>
-              </select>
-            </label>
-          </div>
-          <label v-if="config.global_mode" class="choice-card"><input type="checkbox" v-model="enabled" :disabled="busy || !manage"> Habilitar NF-Stock para esta empresa</label>
-          <p v-if="config.global_mode && !config.company_linked" class="hint">Revise os CNPJs e salve o vínculo para começar a sincronizar.</p>
-          <p v-if="config.global_mode" class="hint">Intervalo herdado: {{ intervals[config.interval_minutes] }}. {{ config.global_enabled ? '' : 'Conexão global pausada.' }}</p>
-          <fieldset class="plain-fieldset"><legend>Estabelecimentos autorizados</legend>
-            <label v-for="cnpj in config.establishments" :key="cnpj" class="choice-card">
-              <input type="checkbox" v-model="selected" :value="cnpj" :disabled="busy || !manage"> {{ taxId(cnpj) }}
-            </label>
-          </fieldset>
-          <button v-if="manage" class="button primary" type="submit" :disabled="busy || (!selected.length && (!config.global_mode || enabled))">{{ config.global_mode ? 'Salvar vínculo' : 'Salvar conexão' }}</button>
-        </form>
-      </section>
-      <section v-if="config.token_configured && (!config.global_mode || (config.global_enabled && config.company_enabled))" class="panel nfstock-panel">
-        <h2>Sincronização</h2>
-        <label>Estabelecimento
-          <select v-model="target" :disabled="busy"><option v-for="cnpj in config.targets" :key="cnpj" :value="cnpj">{{ taxId(cnpj) }}</option></select>
-        </label>
-        <p v-if="target">Último NSU confirmado <strong>{{ config.states[target]?.cursor_text || '0' }}</strong></p>
-        <p>Os XMLs de NF-e, NFC-e, CT-e e NFS-e Padrão Nacional ficam na recepção de integrações para conferência. Para períodos fora da cobertura incremental, importe uma exportação XML/ZIP.</p>
-        <div class="actions" v-if="runAllowed">
-          <button class="button" :disabled="busy || !target" @click="request('check',{target})">Testar conexão</button>
-          <button class="button primary" :disabled="busy || !target" @click="request('sync',{target})">Sincronizar ou retomar</button>
+    <div v-if="config" :id="'nfstock-panel-'+tab" role="tabpanel" :aria-labelledby="'nfstock-tab-'+tab">
+      <section v-if="tab==='operation'" class="panel panel-body">
+        <div class="nfstock-heading"><h2>Conexão da empresa</h2>
+          <button v-if="manage" class="button" @click="openCompany"><Icon name="settings" :size="15"/>Parâmetros da empresa</button>
         </div>
+        <dl class="nfstock-summary">
+          <div><dt>Conta</dt><dd>{{ config.credential_mode==='office' ? 'Escritório' : config.token_configured ? 'Própria da empresa' : 'A configurar' }}</dd></div>
+          <div><dt>Situação</dt><dd>{{ !config.company_linked ? 'Aguardando configuração' : !config.company_enabled ? 'Empresa pausada' : config.global_mode && !config.global_enabled ? 'Escritório pausado' : 'Habilitada' }}</dd></div>
+          <div><dt>Agendamento</dt><dd>{{ intervals[config.interval_minutes] }}</dd></div>
+          <div><dt>Última execução</dt><dd>{{ config.history[0] ? dateTime(config.history[0].started_at) : 'Sem execução' }}</dd></div>
+        </dl>
+        <p v-if="!config.company_linked" class="hint">Revise os CNPJs nos parâmetros da empresa e salve para iniciar.</p>
+        <div v-if="config.targets.length" class="nfstock-operation">
+          <label>Estabelecimento<select v-model="target" :disabled="busy">
+            <option v-for="cnpj in config.targets" :key="cnpj" :value="cnpj">{{ taxId(cnpj) }}</option>
+          </select></label>
+          <div><small>Último NSU confirmado</small><strong>{{ config.states[target]?.cursor_text || '0' }}</strong></div>
+          <div class="actions" v-if="runAllowed && config.company_enabled && (!config.global_mode || config.global_enabled)">
+            <button class="button" :disabled="busy || !target" @click="request('check',{target})">Testar conexão</button>
+            <button class="button primary" :disabled="busy || !target" @click="request('sync',{target})">Sincronizar ou retomar</button>
+          </div>
+        </div>
+        <p class="hint">Os XMLs recebidos ficam disponíveis na recepção de integrações para conferência.</p>
       </section>
-      <section v-if="config.review.length" class="panel nfstock-panel">
+      <section v-else-if="tab==='review'" class="panel panel-body">
         <h2>Protocolos para revisar</h2>
-        <ul>
+        <p v-if="!config.review.length">Nenhum protocolo pendente de revisão.</p>
+        <ul v-else class="nfstock-review">
           <li v-for="batch in config.review" :key="batch.protocol">
-            {{ batch.filename }} · {{ taxId(batch.establishment) }} · {{ dateTime(batch.created) }}
+            <div><strong>{{ batch.filename }}</strong><small>{{ taxId(batch.establishment) }} · {{ dateTime(batch.created) }}</small></div>
             <button v-if="runAllowed && config.targets.includes(batch.establishment)" class="button small" :disabled="busy"
               @click="request('reprocess',{protocol:batch.protocol})">Reprocessar</button>
           </li>
         </ul>
       </section>
-      <section class="panel nfstock-panel">
+      <section v-else class="panel panel-body">
         <h2>Histórico recente</h2>
-        <div class="table-scroll"><table>
+        <div class="table-scroll" v-if="config.history.length"><table>
           <thead><tr><th>Execução</th><th>Estabelecimento</th><th>Situação</th><th>XMLs na fila</th><th>NSU confirmado</th></tr></thead>
-          <tbody>
-            <tr v-for="entry in config.history" :key="entry.id">
-              <td>{{ dateTime(entry.started_at) }}</td><td>{{ taxId(entry.target) }}</td>
-              <td>{{ labels[entry.state] }}<small v-if="entry.detail" class="cell-secondary">{{ entry.detail }}</small></td>
-              <td>{{ entry.queued }}</td><td>{{ entry.cursor_after_text || entry.cursor_after }}</td>
-            </tr>
-            <tr v-if="!config.history.length"><td colspan="5">Nenhuma sincronização registrada.</td></tr>
-          </tbody>
+          <tbody><tr v-for="entry in config.history" :key="entry.id">
+            <td>{{ dateTime(entry.started_at) }}</td><td>{{ taxId(entry.target) }}</td>
+            <td>{{ labels[entry.state] || entry.state }}<small v-if="entry.detail" class="cell-secondary">{{ entry.detail }}</small></td>
+            <td>{{ entry.queued }}</td><td>{{ entry.cursor_after_text || entry.cursor_after }}</td>
+          </tr></tbody>
         </table></div>
+        <p v-else>Nenhuma sincronização registrada.</p>
       </section>
-    </template>
+    </div>
+    <p v-else-if="busy" role="status">Consultando integração…</p>
+    <BaseModal v-if="dialog==='office' && admin" title="Parâmetros do escritório" subtitle="Conexão global com a Alterdata" @close="closeDialog">
+      <p v-if="globalError" class="message error" role="alert">{{ globalError }} <button type="button" @click="requestGlobal()">Atualizar parâmetros</button></p>
+      <form v-if="globalConfig" id="nfstock-office-form" class="nfstock-form" @submit.prevent="requestGlobal(true)">
+        <div class="form-grid">
+          <label>Código CRM<input v-model.trim="globalCrm" inputmode="numeric" maxlength="6" pattern="[0-9]{1,6}" required></label>
+          <label>Token da conta NF-Stock<input v-model="globalToken" type="password" autocomplete="new-password" :required="!globalConfig.configured" :placeholder="globalConfig.configured ? 'Token cadastrado' : 'Token da Alterdata'"></label>
+          <label>Intervalo do escritório<select v-model.number="globalInterval">
+            <option v-for="(label,value) in intervals" :key="value" :value="Number(value)">{{ label }}</option>
+          </select></label>
+        </div>
+        <label class="inline-choice"><input type="checkbox" v-model="globalEnabled">Ativar integração do escritório</label>
+        <label class="inline-choice"><input type="checkbox" v-model="defaultActive">Pré-marcar novos vínculos por empresa</label>
+      </form>
+      <p v-else-if="globalBusy" role="status">Carregando parâmetros…</p>
+      <template #footer><button class="button" @click="closeDialog">Fechar</button><button class="button primary" form="nfstock-office-form" :disabled="globalBusy || !globalConfig" type="submit">Salvar parâmetros</button></template>
+    </BaseModal>
+    <BaseModal v-if="dialog==='company' && manage && config" title="Parâmetros da empresa" :subtitle="company?.name" @close="closeDialog">
+      <p v-if="error" class="message error" role="alert">{{ error }}</p>
+      <form id="nfstock-company-form" class="nfstock-form" @submit.prevent="saveCompany">
+        <div class="form-grid">
+          <label v-if="config.global_mode">Credencial<select v-model="mode"><option value="office">Usar conta do escritório</option><option value="company">Usar conta da empresa</option></select></label>
+          <label v-if="config.global_mode">Agendamento<select v-model="cadence"><option :value="null">Usar intervalo do escritório · {{ intervals[config.office_interval] }}</option>
+            <option v-for="(label,value) in intervals" :key="value" :value="Number(value)">{{ label }}</option></select></label>
+          <template v-if="mode==='company'">
+            <label>Código CRM<input v-model.trim="crm" inputmode="numeric" maxlength="6" pattern="[0-9]{1,6}" required></label>
+            <label>Token da empresa<input v-model="token" type="password" autocomplete="new-password" :required="!config.local_token_configured" :placeholder="config.local_token_configured ? 'Token cadastrado' : 'Token da Alterdata'"></label>
+          </template>
+          <label v-if="!config.global_mode">Agendamento<select v-model.number="interval"><option v-for="(label,value) in intervals" :key="value" :value="Number(value)">{{ label }}</option></select></label>
+        </div>
+        <fieldset class="plain-fieldset"><legend>Estabelecimentos autorizados</legend>
+          <label v-for="cnpj in config.establishments" :key="cnpj" class="inline-choice"><input type="checkbox" v-model="selected" :value="cnpj">{{ taxId(cnpj) }}</label>
+        </fieldset>
+        <label class="inline-choice"><input type="checkbox" v-model="enabled">Habilitar sincronização desta empresa</label>
+      </form>
+      <template #footer><button class="button" @click="closeDialog">Cancelar</button><button type="submit" class="button primary" form="nfstock-company-form" :disabled="busy || (enabled && !selected.length)">Salvar vínculo</button></template>
+    </BaseModal>
   </div>
 </template>
 
 <style scoped>
-.nfstock-panel{padding:16px;margin-block:12px}
-.nfstock-panel fieldset{margin-block:12px}
-.nfstock-panel .choice-card{display:inline-flex;margin:4px}
+.nfstock h2 { margin: 0; }
+.nfstock-heading,.nfstock-review li,.nfstock-operation { display:flex;align-items:center;gap:12px;flex-wrap:wrap; }
+.nfstock-heading,.nfstock-review li { justify-content:space-between; }
+.nfstock-summary { display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:16px;margin:20px 0; }
+.nfstock-summary dt,.nfstock-operation small,.nfstock-review small { color:var(--muted);font-size:12px; }
+.nfstock-summary dd,.nfstock-operation strong,.nfstock-review small { display:block;margin:4px 0; }
+.nfstock-summary dd { font-weight:600; }
+.nfstock-operation { border-top:1px solid var(--line);padding-top:14px;align-items:end; }
+.nfstock-operation .actions { margin-inline-start:auto;flex-wrap:wrap; }
+.nfstock .hint { margin-top:12px; }
+.nfstock-review { padding:0;list-style:none; }
+.nfstock-review li { padding:10px 0;border-bottom:1px solid var(--line); }
+.nfstock-form { display:grid;gap:12px; }
 </style>

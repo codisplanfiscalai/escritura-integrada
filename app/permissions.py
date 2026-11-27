@@ -128,6 +128,8 @@ def route_policy(path, method, query, payload, session):
     """Toda rota de dados recebe rotina/ação explícitas; novas rotas falham fechadas."""
     write = method not in {'GET', 'HEAD', 'OPTIONS'}
     action = {'POST': 'create', 'PUT': 'edit', 'PATCH': 'edit', 'DELETE': 'delete'}.get(method, 'read')
+    if path == '/api/downloads/retention':
+        return None, None, True
     if not write and (path == '/api/downloads' or path.startswith('/api/downloads/')):
         return None, None, False
     if path == '/api/system/installation-identity' or path.startswith('/api/system/installation-identity/assets/'):

@@ -29,7 +29,13 @@ const filter = ref('all'),
   total = ref(0),
   items = ref<Entry[]>([]),
   selected = ref<Entry | null>(null),
-  error = ref('')
+  error = ref(''), acting = ref(false), feedback = ref(''), loading = ref(false)
+const shortcuts = [
+  { id: 'all', label: 'Todos', key: 'total' },
+  { id: 'pending', label: 'Na fila', key: 'pending' },
+  { id: 'error', label: 'Reenvio ou correção', key: 'error' },
+  { id: 'delivered', label: 'Recebidos pelo Escritura', key: 'delivered' },
+] as const
 let generation = 0,
   delay: number | undefined,
   active = true
@@ -55,6 +61,7 @@ const rows = computed(() =>
 async function load() {
   if (!active) return
   const rev = ++generation
+  loading.value = true
   try {
     const r = await invoke<{ files: Entry[]; total: number; page: number }>(
       'list_files',
@@ -66,13 +73,16 @@ async function load() {
     page.value = r.page
     if (selected.value)
       selected.value =
-        r.files.find((e) => e.id === selected.value?.id) ?? selected.value
+        r.files.find((e) => e.id === selected.value?.id) ?? null
     error.value = ''
   } catch (e) {
     if (rev === generation) error.value = String(e)
+  } finally {
+    if (rev === generation) loading.value = false
   }
 }
 function schedule() {
+  if (!active) return
   generation++
   window.clearTimeout(delay)
   delay = window.setTimeout(load, 180)
@@ -101,6 +111,11 @@ watch([filter, term, period], () => {
   schedule()
 })
 watch(page, schedule)
+const binding = computed(() => [user.value?.login, snapshot.value?.config?.company, snapshot.value?.config?.est].join('/'))
+watch(binding, () => {
+  items.value = []; selected.value = null; total.value = 0; page.value = 0
+  feedback.value = ''; error.value = ''; schedule()
+}, {flush:'sync'})
 watch(snapshot, schedule, { immediate: true })
 onActivated(() => {
   active = true
@@ -108,26 +123,39 @@ onActivated(() => {
 })
 onDeactivated(() => {
   active = false
+  generation++
   selected.value = null
   window.clearTimeout(delay)
 })
-onBeforeUnmount(() => window.clearTimeout(delay))
+onBeforeUnmount(() => { active=false; generation++; window.clearTimeout(delay) })
 async function act() {
-  if (!selected.value) return
+  const entry = selected.value, scope = binding.value
+  if (!entry || acting.value || !user.value?.admin) return
+  acting.value = true
+  feedback.value = ''; error.value = ''
   try {
-    await command(
-      selected.value.receipt ? 'receipt' : 'retry',
-      selected.value.id,
-    )
-    await load()
+    await command(entry.receipt ? 'receipt' : 'retry', entry.id)
+    if (active && scope === binding.value) {
+      feedback.value = entry.receipt ? 'Consulta do protocolo agendada.' : 'Nova tentativa agendada para o monitor.'
+      await load()
+    }
   } catch (e) {
-    error.value = String(e)
-  }
+    if (active && scope === binding.value) error.value = String(e)
+  } finally { acting.value = false }
 }
 </script>
 <template>
-  <section class="sync-module" aria-label="Arquivos e histórico"
-    ><div class="card sync-controls">
+  <section class="sync-module" aria-label="Arquivos e histórico">
+    <div v-if="snapshot?.counts" class="card queue-summary">
+      <h2>Fila do estabelecimento</h2>
+      <div class="queue-shortcuts" aria-label="Filtrar por situação">
+        <button v-for="item in shortcuts" :key="item.id" type="button" class="secondary"
+          :aria-pressed="filter===item.id" @click="filter=item.id">
+          <span>{{ item.label }}</span><strong>{{ snapshot.counts[item.key] }}</strong>
+        </button>
+      </div>
+    </div>
+    <div class="card sync-controls">
       <label
         >Pesquisar<input
           v-model="term"
@@ -147,16 +175,19 @@ async function act() {
         </select></label
       >
       <label>Competência fiscal<input v-model="period" type="month" /></label>
+      <button v-if="filter!=='all' || term || period" class="secondary" type="button"
+        @click="filter='all'; term=''; period=''">Limpar filtros</button>
     </div>
-    <p v-if="error" role="alert">{{ error }}</p>
+    <p v-if="error && !selected" role="alert" class="alert error">{{ error }}</p>
+    <p v-if="feedback && !selected" role="status">{{ feedback }}</p>
     <BaseDataGrid
-      :rows="rows"
+       :aria-busy="loading" :rows="rows"
       :columns="columns"
       empty-text="Nenhum arquivo corresponde ao filtro."
       ><template #actions="{ row }"
         ><button
           class="secondary"
-          @click="selected = items.find((f) => f.id === row.id) ?? null"
+          @click="feedback=''; selected = items.find((f) => f.id === row.id) ?? null"
         >
           Detalhes
         </button></template
@@ -191,7 +222,7 @@ async function act() {
           <dd v-if="origins(selected).length">
             <ul><li v-for="source in origins(selected)" :key="source">{{ pathLabel(source) }}</li></ul>
           </dd>
-          <dd v-else>Origem legada</dd>
+          <dd v-else>Origem não registrada</dd>
           <dt>Identificação local</dt>
           <dd>
             {{ selected.kind || '—' }} ·
@@ -217,7 +248,9 @@ async function act() {
           </dd>
         </dl>
         <FileInspection v-if="selected" :sha="selected.id" />
-        <button v-if="user?.admin" class="primary" @click="act">
+        <p v-if="error" role="alert" class="alert error">{{ error }}</p>
+        <p v-if="feedback" role="status">{{ feedback }}</p>
+        <button v-if="user?.admin" class="primary" :disabled="acting" @click="act">
           {{
             selected.receipt
               ? 'Atualizar situação pelo protocolo'
@@ -228,3 +261,12 @@ async function act() {
     ></section
   >
 </template>
+
+<style scoped>
+.queue-summary { display:grid;gap:12px;padding:16px; }
+.queue-summary h2 { font-size:1rem;margin:0; }
+.queue-shortcuts { display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:8px; }
+.queue-shortcuts button { display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left; }
+.queue-shortcuts button[aria-pressed="true"] { border-color:var(--primary);box-shadow:inset 0 -2px var(--primary); }
+.queue-shortcuts strong { font-variant-numeric:tabular-nums; }
+</style>

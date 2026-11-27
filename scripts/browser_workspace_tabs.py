@@ -16,6 +16,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
+from browser_view_inventory import sidebar_checks
+
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'artifacts' / 'browser-workspace-tabs'
 
@@ -360,6 +362,8 @@ def main():
                     expect(page.get_by_role('heading', name='Visão geral', exact=True)).to_be_visible()
                     report['checks'].append('Limpar empresa mantém Visão geral/EmptyState e selecionar novamente restaura o contexto')
                     check_fiscal_and_admin_views(page, url, report)
+                    sidebar_checks(page, page.get_by_role('navigation', name='Navegação principal'), OUT)
+                    report['checks'].append('Menu recolhível, teclado, preferência persistida e parâmetros do NF-Stock')
                     assert not report['console_errors'], report['console_errors']
                     browser.close()
                     report['ok'] = True

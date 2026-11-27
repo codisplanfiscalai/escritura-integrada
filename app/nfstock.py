@@ -202,31 +202,33 @@ class NFStock:
 
     @staticmethod
     def effective(local, global_cfg):
-        if not global_cfg:
-            return local
-        compatible = local.get('crm') == global_cfg['crm']
-        linked = compatible and local.get('global_link') == global_cfg['connection']
-        enabled = linked and local.get('enabled', False) and bool(local.get('targets'))
+        personal = not global_cfg or (local.get('credential_mode') == 'company' and local.get('office_reviewed'))
+        compatible = personal or local.get('crm') == global_cfg['crm']
+        linked = bool(local.get('protected')) if personal else (
+            compatible and local.get('global_link') == global_cfg['connection'])
+        enabled = linked and local.get('enabled', True) and bool(local.get('targets'))
+        override = local.get('interval_override')
+        interval = local.get('interval', 0) if not global_cfg else (
+            global_cfg['interval'] if override is None else override)
         return {
-            'connection':local.get('connection') if compatible else global_cfg['connection'],
-            'crm':global_cfg['crm'], 'global':global_cfg, 'interval':global_cfg['interval'],
-            'targets':local.get('targets',[]) if compatible else [],
-            'owner':local.get('owner') if compatible else None,
-            'enabled':enabled and global_cfg['enabled'],
-            'company_linked':linked, 'company_enabled':enabled,
-            'revision':(local.get('revision'),global_cfg['revision']),
+            **(local if compatible else {}),
+            'connection': local.get('connection') if compatible else global_cfg['connection'],
+            'crm': local.get('crm', '') if personal else global_cfg['crm'],
+            'global': global_cfg, 'credential_mode': 'company' if personal else 'office',
+            'interval': interval, 'interval_override': override,
+            'targets': local.get('targets', []) if compatible else [],
+            'enabled': enabled and global_cfg.get('enabled', True),
+            'company_linked': linked, 'company_enabled': enabled,
+            'revision': [local.get('revision', ''), global_cfg.get('revision', '')],
         }
 
     def remote(self,config,target,cursor,page,*,xml=True):
-        global_cfg = config.get('global')
-        if not global_cfg:
-            return self.fetch(config['crm'],target,self.token(config['cid'],config),cursor,page,xml=xml)
         with self.db.transaction() as conn:
             conn.execute('UPDATE meta SET value=value WHERE key=?',(GLOBAL,))
             current = self.effective(record(conn,config['cid'],CONFIG,'integration'),metadata(conn,GLOBAL))
             if current.get('revision') != config['revision'] or not current.get('enabled'):
                 raise DomainError('Conexão global alterada. Retome a sincronização.',409,'nfstock_race')
-            key = RATE + ':' + global_cfg['crm']
+            key = RATE + ':' + config['crm']
             budget = metadata(conn,key)
             t = self.clock()
             entries = [v for v in budget.get('requests',[]) if v > t-60]
@@ -237,7 +239,9 @@ class NFStock:
                 raise error
             write_metadata(conn,key,budget|{'requests':entries+[t]})
         try:
-            return self.fetch(config['crm'],target,self.token('global',global_cfg),cursor,page,xml=xml)
+            personal = config['credential_mode'] == 'company'
+            token = self.token(config['cid'], config) if personal else self.token('global', config['global'])
+            return self.fetch(config['crm'], target, token, cursor, page, xml=xml)
         except DomainError as error:
             if error.status == 429:
                 with self.db.transaction() as conn:
@@ -251,12 +255,12 @@ class NFStock:
         if write and target:
             require(conn,uid,cid,'fiscal.imports','import')
         config = self.effective(record(conn,cid,CONFIG,'integration'),metadata(conn,GLOBAL))
-        if require_enabled and config.get('global') and not config['enabled']:
-            raise DomainError('Ative o NF-Stock global e o vínculo da empresa.',409,'nfstock_disabled')
         if target:
             target_company(conn,cid,target)
             if target not in config.get('targets',[]):
                 raise DomainError('Estabelecimento fora da conexão NF-Stock.',403,'nfstock_target')
+        if require_enabled and not config['enabled']:
+            raise DomainError('Revise os CNPJs e habilite a conexão da empresa.',409,'nfstock_disabled')
         return config|{'cid':cid}
 
     def public(self,cid,uid):
@@ -274,6 +278,9 @@ class NFStock:
                 (cid,HISTORY))]
         return {'crm':config.get('crm',''), 'targets':config.get('targets',[]), 'establishments':targets,
                 'token_configured':bool(config.get('protected') or config.get('global')),
+                'credential_mode':config['credential_mode'], 'interval_override':config['interval_override'],
+                'local_token_configured':bool(config.get('protected')), 'revision':config['revision'],
+                'office_interval':config['global'].get('interval',60),
                 'global_mode':bool(config.get('global')), 'global_enabled':config.get('global',{}).get('enabled',False),
                 'company_linked':config.get('company_linked',False),
                 'company_enabled':config.get('company_enabled',False),
@@ -287,66 +294,57 @@ class NFStock:
             require(conn,uid,cid,'system.integrations','create')
             conn.execute('UPDATE meta SET value=value WHERE key=?',(GLOBAL,))
             global_cfg = metadata(conn,GLOBAL)
-            if global_cfg:
-                if 'crm' in payload or 'token' in payload or 'interval_minutes' in payload:
-                    raise DomainError('As credenciais e o intervalo são definidos no NF-Stock global.',409,'nfstock_global')
-                targets, enabled = payload.get('targets'),payload.get('enabled')
-                if (type(enabled) is not bool or not isinstance(targets,list) or len(targets)>100
-                        or (enabled and not targets) or any(not isinstance(t,str) or not re.fullmatch(r'[0-9A-Z]{12}[0-9]{2}',t) for t in targets)
-                        or len(set(targets))!=len(targets)):
-                    raise DomainError('Selecione os estabelecimentos autorizados.')
-                if enabled:
-                    require(conn,uid,cid,'fiscal.imports','import')
-                for target in targets:
-                    target_company(conn,cid,target)
-                old = record(conn,cid,CONFIG,'integration')
-                if old and old.get('crm')!=global_cfg['crm']:
-                    remember(conn,cid,CONFIG,'legacy-crm:'+old['crm'],old)
-                if old.get('crm') != global_cfg['crm']:
-                    archived = record(conn,cid,CONFIG,'legacy-crm:'+global_cfg['crm'])
-                    if archived:
-                        old = archived
-                matched = old.get('crm') == global_cfg['crm']
-                local = (old if matched else {})|{'connection':old['connection'] if matched else global_cfg['connection'],
-                        'crm':global_cfg['crm'],'targets':targets,'enabled':enabled,'owner':uid,
-                        'global_link':global_cfg['connection'],
-                        'interval':old.get('interval',0) if matched else 0,'revision':secrets.token_hex(16)}
-                remember(conn,cid,CONFIG,'integration',local)
-                audit(conn,cid,str(uid),'configure','nfstock',local['connection'],{'targets':targets,'enabled':enabled})
-        if global_cfg:
-            return self.public(cid,uid)
-        return self.save_legacy(cid,uid,payload)
-
-    def save_legacy(self,cid,uid,payload):
-        crm, targets, interval, raw = (payload.get(k) for k in ('crm','targets','interval_minutes','token'))
-        if not isinstance(crm,str) or not re.fullmatch(r'[0-9]{1,6}',crm):
-            raise DomainError('Informe o código CRM de até seis dígitos.')
-        if (not isinstance(targets,list) or not 1<=len(targets)<=100
-                or any(not isinstance(t,str) or not re.fullmatch(r'[0-9A-Z]{12}[0-9]{2}',t) for t in targets)
-                or len(set(targets))!=len(targets)):
-            raise DomainError('Selecione os estabelecimentos autorizados.')
-        if type(interval) is not int or interval not in {0,60,360,1440}:
-            raise DomainError('Intervalo de sincronização inválido.')
-        if raw is not None and (not isinstance(raw,str) or not re.fullmatch(r'[!-~]{0,4096}',raw)):
-            raise DomainError('Token NF-Stock inválido.')
-        crm = crm.zfill(6)
-        with self.db.transaction() as conn:
-            old = self.access(conn,cid,uid,write=True)
-            if old.get('global'):
-                raise DomainError('Use os parâmetros globais do NF-Stock.',409,'nfstock_global')
-            if interval:
-                require(conn,uid,cid,'fiscal.imports','import')
+            old = record(conn,cid,CONFIG,'integration')
+            effective = self.effective(old, global_cfg)
+            if 'revision' in payload and payload['revision'] != effective['revision']:
+                raise DomainError('Os parâmetros mudaram. Atualize antes de salvar.',409,'stale_version')
+            mode = payload.get('credential_mode', effective['credential_mode'])
+            if mode not in ('office','company') or (mode == 'office' and not global_cfg):
+                raise DomainError('Selecione uma conexão disponível.')
+            targets = payload.get('targets')
+            enabled = payload.get('enabled', True if not global_cfg else None)
+            if (type(enabled) is not bool or not isinstance(targets,list) or len(targets)>100
+                    or (enabled and not targets)
+                    or any(not isinstance(t,str) or not re.fullmatch(r'[0-9A-Z]{12}[0-9]{2}',t) for t in targets)
+                    or len(set(targets))!=len(targets)):
+                raise DomainError('Selecione os estabelecimentos autorizados.')
             for target in targets:
                 target_company(conn,cid,target)
-            change_account = crm != old.get('crm')
-            if (change_account or not old.get('protected')) and not raw:
-                raise DomainError('Informe o token correspondente ao código CRM.')
-            config = {'connection':secrets.token_hex(16) if change_account else old['connection'],
-                      'crm':crm,'targets':targets,'interval':interval,'owner':uid,
-                      'revision':secrets.token_hex(16)}
-            config['protected'] = self.token(cid,config,raw) if raw else old['protected']
-            remember(conn,cid,CONFIG,'integration',config)
-            audit(conn,cid,str(uid),'configure','nfstock',config['connection'],{'crm':crm,'targets':targets,'interval':interval})
+            override = payload.get('interval_override', old.get('interval_override'))
+            if override is not None and (type(override) is not int or override not in INTERVALS):
+                raise DomainError('Intervalo da empresa inválido.')
+            if global_cfg:
+                if 'interval_minutes' in payload or (mode == 'office' and ('crm' in payload or 'token' in payload)):
+                    raise DomainError('Use os parâmetros do escritório ou selecione uma conexão própria.',409,'nfstock_global')
+                interval = global_cfg['interval'] if override is None else override
+            else:
+                interval = payload.get('interval_minutes')
+                if type(interval) is not int or interval not in INTERVALS:
+                    raise DomainError('Intervalo de sincronização inválido.')
+            if enabled and (global_cfg or interval):
+                require(conn,uid,cid,'fiscal.imports','import')
+            crm = global_cfg['crm'] if mode == 'office' else payload.get('crm')
+            if not isinstance(crm,str) or not re.fullmatch(r'[0-9]{1,6}',crm):
+                raise DomainError('Informe o código CRM de até seis dígitos.')
+            crm = crm.zfill(6)
+            if old and old.get('crm') != crm:
+                remember(conn,cid,CONFIG,'legacy-crm:'+old['crm'],old)
+                old = record(conn,cid,CONFIG,'legacy-crm:'+crm)
+            connection = old.get('connection') or (global_cfg['connection'] if mode == 'office' else secrets.token_hex(16))
+            local = old | {'connection':connection,'crm':crm,'credential_mode':mode,'targets':targets,
+                           'enabled':enabled,'owner':uid,'office_reviewed':bool(global_cfg),'global_link':global_cfg.get('connection') if mode=='office' else None,
+                           'interval':interval,'interval_override':override,'revision':secrets.token_hex(16)}
+            if mode == 'company':
+                raw = payload.get('token', '')
+                if not isinstance(raw,str) or not re.fullmatch(r'[!-~]{0,4096}',raw):
+                    raise DomainError('Token NF-Stock inválido.')
+                if raw:
+                    local['protected'] = self.token(cid,local,raw)
+                elif not local.get('protected'):
+                    raise DomainError('Informe o token correspondente ao código CRM.')
+            remember(conn,cid,CONFIG,'integration',local)
+            audit(conn,cid,str(uid),'configure','nfstock',connection,
+                  {'targets':targets,'enabled':enabled,'mode':mode,'interval':interval,'crm':crm})
         return self.public(cid,uid)
 
     def check(self,cid,uid,target):
@@ -464,17 +462,21 @@ class NFStock:
         with self.db.read(snapshot=True) as conn:
             tasks = []
             global_cfg = metadata(conn,GLOBAL)
-            if global_cfg and metadata(conn,RATE+':'+global_cfg['crm']).get('retry_at',0)>self.clock():
-                return tasks
+            cooldowns = {}
             for row in conn.execute("SELECT company_id,result_json FROM operations WHERE scope=? AND key='integration'",(CONFIG,)):
                 config = self.effective(json.loads(row['result_json']),global_cfg)
                 if not config['interval'] or not config.get('enabled',True):
+                    continue
+                crm = config['crm']
+                if crm not in cooldowns:
+                    cooldowns[crm] = metadata(conn,RATE+':'+crm).get('retry_at',0)
+                if cooldowns[crm] > self.clock():
                     continue
                 cid = row['company_id']
                 for target in config['targets']:
                     status = record(conn,cid,CURSOR,f'{config["connection"]}:{target}')
                     next_at = status.get('next_at',0)
-                    if global_cfg and 'last_attempt_at' in status and not status.get('failed'):
+                    if 'last_attempt_at' in status and not status.get('failed'):
                         next_at = status['last_attempt_at'] + config['interval']*60
                     if max(next_at,status.get('lease_until',0))<=self.clock():
                         tasks.append((cid,config['owner'],target))
