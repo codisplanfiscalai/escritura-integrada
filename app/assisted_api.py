@@ -5,6 +5,9 @@ from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 
 from .assisted_panel import history, panel
+from .auxiliary import render_danfe
+from .importers import _xml_tree
+from .permissions import effect
 from .cbs_returns import MAX_BYTES
 from .assisted_store import cbs_file, environment, ibs_file, xml_file
 from .assisted_sync import enqueue
@@ -168,6 +171,56 @@ def register(app, core, actor, check_period):
     def evidence(cid: int, env: str, doc: str):
         with db.read() as conn:
             return history(conn, cid, env, doc)
+
+    @app.get(route + "/document-auxiliary")
+    def preview_auxiliary(cid: int, env: str, doc: str):
+        from .intake import xml_environment
+
+        env = environment(env)
+        with db.read(snapshot=True) as conn:
+            effect(conn,cid,'fiscal.assessments','read')
+            effect(conn,cid,'fiscal.assessments','export')
+            items = history(conn,cid,env,doc)
+            originals = {item['hash']:item['id'] for item in items
+                         if item['kind']=='xml' and item['role'] in ('emitido','recebido')}
+            if not originals:
+                raise DomainError('Sem XML completo para visualização neste recorte.',422,'source_unavailable')
+            if len(originals)!=1:
+                raise DomainError('Há versões diferentes do XML. Resolva o conflito antes de visualizar.',409,'source_conflict')
+            sha,fid = next(iter(originals.items()))
+            item = conn.execute('SELECT raw FROM rtc_files WHERE company_id=? AND env=? AND id=?',
+                                (cid,env,fid)).fetchone()
+            raw = bytes(item['raw']) if item else b''
+        if not raw or digest(raw)!=sha:
+            raise DomainError('O XML original não está íntegro ou disponível.',422,'source_unavailable')
+        try:
+            root = _xml_tree(raw)
+        except ValueError:
+            raise DomainError('XML original inválido.',422,'source_unavailable') from None
+        if xml_environment(root) != env:
+            raise DomainError('O ambiente do XML original diverge do recorte selecionado.',422,'source_unavailable')
+        nfe = '{http://www.portalfiscal.inf.br/nfe}'
+        cte = '{http://www.portalfiscal.inf.br/cte}'
+        nfse = '{http://www.sped.fazenda.gov.br/nfse}'
+        if root.tag == nfe+'nfeProc':
+            info = root.find(f'{nfe}NFe/{nfe}infNFe')
+            valid = info is not None and info.get('Id')=='NFe'+doc and info.get('versao')=='4.00' and info.findtext(f'{nfe}ide/{nfe}mod') in {'55','65'}
+        elif root.tag == cte+'cteProc':
+            info = root.find(f'{cte}CTe/{cte}infCte')
+            valid = info is not None and info.get('Id')=='CTe'+doc and info.get('versao')=='4.00' and info.findtext(f'{cte}ide/{cte}mod')=='57'
+        elif root.tag == nfse+'NFSe':
+            info = root.find(nfse+'infNFSe')
+            valid = info is not None and info.get('Id')=='NFS'+doc and root.get('versao') in {'1.00','1.01'}
+        else:
+            valid = False
+        if not valid:
+            raise DomainError('Modelo, versão ou chave do XML sem prévia fiscal compatível.',422,'renderer_not_validated')
+        pdf,renderer = render_danfe(raw,document_preview=True)
+        return Response(pdf,media_type='application/pdf',headers={
+            'Content-Disposition': 'inline; filename="documento-fiscal.pdf"',
+            'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
+            'X-Document-Renderer':renderer,'X-Source-SHA256':sha,
+        })
 
     @app.get(route + "/files/{fid}/original")
     def original(cid: int, fid: int):

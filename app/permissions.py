@@ -142,6 +142,8 @@ def route_policy(path, method, query, payload, session):
         return None, None, True
     if re.match(r'^/api/(certificates|users|groups|access-audit|storage|docker-updates|backups|accounting-offices)(/|$)', path):
         return None, None, True
+    if path == '/api/nfstock-global':
+        return None, None, True
     if path == '/api/companies':
         return None, None, write
     if path.startswith('/api/lookups/'):
@@ -182,7 +184,7 @@ def route_policy(path, method, query, payload, session):
     if root == 'assisted' and '/inbox' in tail:
         return 'fiscal.imports', 'export' if tail.endswith('/original') else 'import' if write else 'read', False
     if root == 'assisted':
-        return 'fiscal.assessments', ('export' if tail.endswith('/original') else 'create' if write else 'read'), False
+        return 'fiscal.assessments', ('export' if tail.endswith(('/original','/document-auxiliary')) else 'create' if write else 'read'), False
     if root == 'reception':
         if tail.startswith('/reception/nfe_distribution/manifestation/'):
             return 'fiscal.imports', 'manifest', False

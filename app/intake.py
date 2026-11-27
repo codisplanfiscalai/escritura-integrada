@@ -334,7 +334,7 @@ def process(db):
                 from .service_register import capture_source
                 capture_source(db, conn, batch['company_id'], content, name, info[4], batch['credential'],
                                'client', f"{batch['protocol']}:{pos}", selected=batch['establishment'])
-                if xml_environment(_xml_tree(content)) == BETA:
+                if batch['origin'] != 'NF-Stock' and xml_environment(_xml_tree(content)) == BETA:
                     from .adn_posting import enqueue as enqueue_service
                     enqueue_service(conn, batch['company_id'], batch['protocol'], pos, batch['establishment'], client=True)
 
