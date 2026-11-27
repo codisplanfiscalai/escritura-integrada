@@ -11,7 +11,6 @@ from playwright.sync_api import expect, sync_playwright
 import uvicorn
 
 from scripts.browser_assisted_v2 import open_view
-from tests.test_document_preview import synthetic_xml
 
 OUT = Path('artifacts/browser-assisted-v2/nfstock-previa')
 
@@ -78,6 +77,7 @@ def main():
         with patch.dict(os.environ, {'ESCRITURA_DATA_DIR':folder,'ESCRITURA_DATABASE_BACKEND':'sqlite','ESCRITURA_DEMO':'1'}):
             from app.api import create_app
             from app.assisted_store import BETA, xml_file
+            from tests.test_document_preview import synthetic_xml
             app = create_app(data_dir=folder,demo=True)
         with app.state.db.transaction() as conn:
             company = conn.execute('SELECT id,tax_id FROM companies ORDER BY code').fetchone()
