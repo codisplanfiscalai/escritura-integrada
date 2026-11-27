@@ -3,6 +3,7 @@ import asyncio
 from base64 import b64decode, b64encode
 import json
 import logging
+from math import ceil
 import re
 import secrets
 import time
@@ -23,10 +24,13 @@ from .service_register import establishments
 
 HOST = 'https://ms-exportacao-nfstock.pack.alterdata.com.br'
 CONFIG, CURSOR, HISTORY = 'nfstock-config-v1', 'nfstock-cursor-v1', 'nfstock-history-v1'
+GLOBAL = 'nfstock-global-v1'
+RATE = 'nfstock-rate-v1'
+INTERVALS = {0, 10, 15, 30, 60, 360, 1440}
 PAGE_SIZE, MAX_PAGES = 25, 40
 LIMIT, LEASE = 24 * 1024 * 1024, 15 * 60
-MODELS = {'55', '65', '57', 'NFE', 'NFCE', 'CTE'}
-ROOTS = {'{http://www.portalfiscal.inf.br/nfe}nfeProc',
+MODELS = {'55', '65', '57', 'NFE', 'NFCE', 'CTE', 'NFSE'}
+ROOTS = {'{http://www.sped.fazenda.gov.br/nfse}NFSe','{http://www.portalfiscal.inf.br/nfe}nfeProc',
          '{http://www.portalfiscal.inf.br/nfe}procEventoNFe',
          '{http://www.portalfiscal.inf.br/cte}cteProc',
          '{http://www.portalfiscal.inf.br/cte}procEventoCTe'}
@@ -51,11 +55,11 @@ def fetch_page(crm, target, token, cursor, page, *, xml=True):
             from email.utils import parsedate_to_datetime
             wait = exc.headers.get('Retry-After', '')
             try:
-                seconds = int(wait) if wait.isdigit() else int(parsedate_to_datetime(wait).timestamp()-time.time())
+                seconds = int(wait) if wait.isdigit() else ceil(parsedate_to_datetime(wait).timestamp()-time.time())
             except (ValueError, TypeError, OverflowError):
                 seconds = 60
             error = DomainError('Limite de consultas do NF-Stock. Aguarde antes de retomar.',429,'nfstock_rate_limit')
-            error.wait = max(1, min(seconds, 86400))
+            error.wait = max(1, min(seconds, 253402300799))
             raise error from None
         if exc.code in (401,403):
             raise DomainError('NF-Stock recusou o token ou o acesso ao estabelecimento.',422,'nfstock_access') from None
@@ -101,8 +105,10 @@ def original(item, cursor):
     except (ValueError, UnicodeError):
         raise DomainError('XML inválido no lote do NF-Stock; a coleta pode ser retomada.',502,'nfstock_invalid_xml') from None
     if root.tag not in ROOTS:
+        if model == 'NFSE':
+            return nsu, raw  # Preserva XML municipal; a fila classifica leiautes sem suporte como revisão.
         if model in MODELS:
-            raise DomainError('Leiaute NF-e, NFC-e ou CT-e incompatível no lote.',502,'nfstock_invalid_xml')
+            raise DomainError('Leiaute de documento fiscal incompatível no lote.',502,'nfstock_invalid_xml')
         return nsu, NO_XML
     return nsu, raw
 
@@ -118,6 +124,16 @@ def remember(conn,cid,scope,key,data):
         VALUES(?,?,?,?,?,?) ON CONFLICT(company_id,scope,key)
         DO UPDATE SET request_hash=excluded.request_hash,result_json=excluded.result_json""",
         (cid,scope,key,digest(data),pack(data),now()))
+
+
+def metadata(conn, key):
+    row = conn.execute('SELECT value FROM meta WHERE key=?', (key,)).fetchone()
+    return json.loads(row[0]) if row else {}
+
+
+def write_metadata(conn, key, data):
+    conn.execute('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+                 (key,pack(data)))
 
 
 class NFStock:
@@ -145,16 +161,103 @@ class NFStock:
         except (ValueError, KeyError):
             raise DomainError('Token NF-Stock indisponível no cofre desta instalação.',503,'nfstock_token') from None
 
-    def access(self,conn,cid,uid,target=None,write=False):
+    def global_public(self,uid):
+        with self.db.read() as conn:
+            require(conn,uid,None,admin=True)
+            return self.global_fields(metadata(conn,GLOBAL))
+
+    @staticmethod
+    def global_fields(data):
+        return {'configured':bool(data.get('protected')), 'enabled':data.get('enabled',False),
+                'crm':data.get('crm',''), 'interval_minutes':data.get('interval',60),
+                'default_active':data.get('default_active',True), 'revision':data.get('revision','')}
+
+    def global_save(self,uid,payload):
+        crm, interval, raw = (payload.get(k) for k in ('crm','interval_minutes','token'))
+        enabled, default = (payload.get(k) for k in ('enabled','default_active'))
+        if not isinstance(crm,str) or not re.fullmatch(r'[0-9]{1,6}',crm):
+            raise DomainError('Informe o código CRM de até seis dígitos.')
+        if type(interval) is not int or interval not in INTERVALS or type(enabled) is not bool or type(default) is not bool:
+            raise DomainError('Parâmetros globais inválidos.')
+        if not isinstance(raw,str) or not re.fullmatch(r'[!-~]{0,4096}',raw):
+            raise DomainError('Token NF-Stock inválido.')
+        crm = crm.zfill(6)
+        with self.db.transaction() as conn:
+            require(conn,uid,None,admin=True)
+            # Insert once and lock the row before reading it, including on PostgreSQL.
+            conn.execute('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING',(GLOBAL,'{}'))
+            conn.execute('UPDATE meta SET value=value WHERE key=?',(GLOBAL,))
+            old = metadata(conn,GLOBAL)
+            if old.get('revision','') != payload.get('revision',''):
+                raise DomainError('Configuração global alterada. Atualize antes de salvar.',409,'stale_version')
+            if crm != old.get('crm') and not raw:
+                raise DomainError('Informe o token correspondente ao código CRM.')
+            data = {'connection':old['connection'] if crm==old.get('crm') else secrets.token_hex(16),
+                    'crm':crm,'interval':interval,'enabled':enabled,'default_active':default,
+                    'revision':secrets.token_hex(16)}
+            data['protected'] = self.token('global',data,raw) if raw else old['protected']
+            write_metadata(conn,GLOBAL,data)
+            audit(conn,None,str(uid),'configure','nfstock_global',data['connection'],self.global_fields(data))
+        return self.global_fields(data)
+
+    @staticmethod
+    def effective(local, global_cfg):
+        if not global_cfg:
+            return local
+        compatible = local.get('crm') == global_cfg['crm']
+        linked = compatible and local.get('global_link') == global_cfg['connection']
+        enabled = linked and local.get('enabled', False) and bool(local.get('targets'))
+        return {
+            'connection':local.get('connection') if compatible else global_cfg['connection'],
+            'crm':global_cfg['crm'], 'global':global_cfg, 'interval':global_cfg['interval'],
+            'targets':local.get('targets',[]) if compatible else [],
+            'owner':local.get('owner') if compatible else None,
+            'enabled':enabled and global_cfg['enabled'],
+            'company_linked':linked, 'company_enabled':enabled,
+            'revision':(local.get('revision'),global_cfg['revision']),
+        }
+
+    def remote(self,config,target,cursor,page,*,xml=True):
+        global_cfg = config.get('global')
+        if not global_cfg:
+            return self.fetch(config['crm'],target,self.token(config['cid'],config),cursor,page,xml=xml)
+        with self.db.transaction() as conn:
+            conn.execute('UPDATE meta SET value=value WHERE key=?',(GLOBAL,))
+            current = self.effective(record(conn,config['cid'],CONFIG,'integration'),metadata(conn,GLOBAL))
+            if current.get('revision') != config['revision'] or not current.get('enabled'):
+                raise DomainError('Conexão global alterada. Retome a sincronização.',409,'nfstock_race')
+            key = RATE + ':' + global_cfg['crm']
+            budget = metadata(conn,key)
+            t = self.clock()
+            entries = [v for v in budget.get('requests',[]) if v > t-60]
+            until = max(budget.get('retry_at',0), entries[0]+60 if len(entries)>=80 else 0)
+            if until > t:
+                error = DomainError('Limite de consultas da conta NF-Stock. Aguarde para retomar.',429,'nfstock_rate_limit')
+                error.wait = max(1,int(until-t)+1)
+                raise error
+            write_metadata(conn,key,budget|{'requests':entries+[t]})
+        try:
+            return self.fetch(config['crm'],target,self.token('global',global_cfg),cursor,page,xml=xml)
+        except DomainError as error:
+            if error.status == 429:
+                with self.db.transaction() as conn:
+                    conn.execute('UPDATE meta SET value=value WHERE key=?',(GLOBAL,))
+                    budget = metadata(conn,key)
+                    write_metadata(conn,key,budget|{'retry_at':max(budget.get('retry_at',0),self.clock()+getattr(error,'wait',60))})
+            raise
+
+    def access(self,conn,cid,uid,target=None,write=False,*,require_enabled=False):
         require(conn,uid,cid,'system.integrations','create' if write else 'read')
         if write and target:
             require(conn,uid,cid,'fiscal.imports','import')
-        config = record(conn,cid,CONFIG,'integration')
+        config = self.effective(record(conn,cid,CONFIG,'integration'),metadata(conn,GLOBAL))
+        if require_enabled and config.get('global') and not config['enabled']:
+            raise DomainError('Ative o NF-Stock global e o vínculo da empresa.',409,'nfstock_disabled')
         if target:
             target_company(conn,cid,target)
             if target not in config.get('targets',[]):
                 raise DomainError('Estabelecimento fora da conexão NF-Stock.',403,'nfstock_target')
-        return config
+        return config|{'cid':cid}
 
     def public(self,cid,uid):
         with self.db.read(snapshot=True) as conn:
@@ -170,12 +273,51 @@ class NFStock:
                 'SELECT result_json FROM operations WHERE company_id=? AND scope=? ORDER BY created_at DESC,key DESC LIMIT 30',
                 (cid,HISTORY))]
         return {'crm':config.get('crm',''), 'targets':config.get('targets',[]), 'establishments':targets,
-                'token_configured':bool(config.get('protected')), 'interval_minutes':config.get('interval',0),
-                'history':history, 'review':review, 'states':{target:{'cursor':item.get('cursor',0),
+                'token_configured':bool(config.get('protected') or config.get('global')),
+                'global_mode':bool(config.get('global')), 'global_enabled':config.get('global',{}).get('enabled',False),
+                'company_linked':config.get('company_linked',False),
+                'company_enabled':config.get('company_enabled',False),
+                'default_active':config.get('global',{}).get('default_active',True), 'interval_minutes':config.get('interval',0),
+                'history':[item|{'cursor_after_text':str(item['cursor_after'])} for item in history], 'review':review, 'states':{target:{'cursor':item.get('cursor',0),
                     'cursor_text':str(item.get('cursor',0)), 'next_at':item.get('next_at',0)}
                                            for target,item in states.items()}}
 
     def save(self,cid,uid,payload):
+        with self.db.transaction() as conn:
+            require(conn,uid,cid,'system.integrations','create')
+            conn.execute('UPDATE meta SET value=value WHERE key=?',(GLOBAL,))
+            global_cfg = metadata(conn,GLOBAL)
+            if global_cfg:
+                if 'crm' in payload or 'token' in payload or 'interval_minutes' in payload:
+                    raise DomainError('As credenciais e o intervalo são definidos no NF-Stock global.',409,'nfstock_global')
+                targets, enabled = payload.get('targets'),payload.get('enabled')
+                if (type(enabled) is not bool or not isinstance(targets,list) or len(targets)>100
+                        or (enabled and not targets) or any(not isinstance(t,str) or not re.fullmatch(r'[0-9A-Z]{12}[0-9]{2}',t) for t in targets)
+                        or len(set(targets))!=len(targets)):
+                    raise DomainError('Selecione os estabelecimentos autorizados.')
+                if enabled:
+                    require(conn,uid,cid,'fiscal.imports','import')
+                for target in targets:
+                    target_company(conn,cid,target)
+                old = record(conn,cid,CONFIG,'integration')
+                if old and old.get('crm')!=global_cfg['crm']:
+                    remember(conn,cid,CONFIG,'legacy-crm:'+old['crm'],old)
+                if old.get('crm') != global_cfg['crm']:
+                    archived = record(conn,cid,CONFIG,'legacy-crm:'+global_cfg['crm'])
+                    if archived:
+                        old = archived
+                matched = old.get('crm') == global_cfg['crm']
+                local = (old if matched else {})|{'connection':old['connection'] if matched else global_cfg['connection'],
+                        'crm':global_cfg['crm'],'targets':targets,'enabled':enabled,'owner':uid,
+                        'global_link':global_cfg['connection'],
+                        'interval':old.get('interval',0) if matched else 0,'revision':secrets.token_hex(16)}
+                remember(conn,cid,CONFIG,'integration',local)
+                audit(conn,cid,str(uid),'configure','nfstock',local['connection'],{'targets':targets,'enabled':enabled})
+        if global_cfg:
+            return self.public(cid,uid)
+        return self.save_legacy(cid,uid,payload)
+
+    def save_legacy(self,cid,uid,payload):
         crm, targets, interval, raw = (payload.get(k) for k in ('crm','targets','interval_minutes','token'))
         if not isinstance(crm,str) or not re.fullmatch(r'[0-9]{1,6}',crm):
             raise DomainError('Informe o código CRM de até seis dígitos.')
@@ -190,6 +332,8 @@ class NFStock:
         crm = crm.zfill(6)
         with self.db.transaction() as conn:
             old = self.access(conn,cid,uid,write=True)
+            if old.get('global'):
+                raise DomainError('Use os parâmetros globais do NF-Stock.',409,'nfstock_global')
             if interval:
                 require(conn,uid,cid,'fiscal.imports','import')
             for target in targets:
@@ -207,15 +351,16 @@ class NFStock:
 
     def check(self,cid,uid,target):
         with self.db.read() as conn:
-            config = self.access(conn,cid,uid,target,write=True)
+            config = self.access(conn,cid,uid,target,write=True,require_enabled=True)
             cursor = record(conn,cid,CURSOR,f'{config["connection"]}:{target}').get('cursor',0)
-        total, _, _ = parse_page(self.fetch(config['crm'],target,self.token(cid,config),cursor,1,xml=False),1)
+        total, _, _ = parse_page(self.remote(config,target,cursor,1,xml=False),1)
         return {'connected':True,'target':target,'available':total}
 
     def collect(self,cid,uid,target):
         run = secrets.token_hex(16)
         with self.db.transaction() as conn:
-            config = self.access(conn,cid,uid,target,write=True)
+            conn.execute('UPDATE meta SET value=value WHERE key=?',(GLOBAL,))
+            config = self.access(conn,cid,uid,target,write=True,require_enabled=True)
             state_key = f'{config["connection"]}:{target}'
             state = record(conn,cid,CURSOR,state_key)
             if state.get('lease_until',0)>self.clock():
@@ -227,17 +372,24 @@ class NFStock:
         report = {'id':run,'target':target,'cursor_before':cursor,'cursor_after':cursor,
                   'scanned':0,'queued':0,'ignored':0,'state':'completed','started_at':now()}
         try:
-            token = self.token(cid,config)
             high = cursor
             snapshot = None
             seen = set()
             for page in range(1,MAX_PAGES+1):
-                result = self.fetch(config['crm'],target,token,cursor,page)
+                result = self.remote(config,target,cursor,page)
                 total, pages, items = parse_page(result,page)
                 if snapshot is None:
                     snapshot = (total,pages)
-                if snapshot!=(total,pages) or pages>MAX_PAGES:
-                    raise DomainError('O conjunto de páginas mudou ou excede o lote validado. Cursor preservado.',502,'nfstock_pagination')
+                if total > PAGE_SIZE * MAX_PAGES or pages > MAX_PAGES:
+                    report['available'] = total
+                    raise DomainError(
+                        f'O NF-Stock informou {total} documentos em {pages} páginas. '
+                        f'O limite validado é de {PAGE_SIZE * MAX_PAGES} documentos e {MAX_PAGES} páginas por coleta. '
+                        'O NSU confirmado foi preservado.',
+                        502, 'nfstock_batch_limit',
+                    )
+                if snapshot != (total, pages):
+                    raise DomainError('O conjunto de páginas mudou. NSU preservado.',502,'nfstock_pagination')
                 prepared = [original(item,cursor) for item in items]
                 protocols = {}
                 with self.db.transaction() as conn:
@@ -267,15 +419,22 @@ class NFStock:
         else:
             retry = 0
         with self.db.transaction() as conn:
+            conn.execute('UPDATE meta SET value=value WHERE key=?',(GLOBAL,))
             final = record(conn,cid,CURSOR,state_key)
             if final.get('lease')!=run:
                 raise DomainError('Sincronização substituída por outra execução.',409,'nfstock_race')
             if report['state']=='completed':
-                self.assert_current(conn,cid,uid,target,config,state_key,run)
+                try:
+                    self.assert_current(conn,cid,uid,target,config,state_key,run)
+                except DomainError as exc:
+                    report.update(state='partial' if report['scanned'] else 'failed',error=exc.code,
+                                  cursor_after=cursor,detail=exc.detail)
+                    retry = 60
             when = self.clock()
             report['finished_at'] = now()
             remember(conn,cid,CURSOR,state_key,{'cursor':report['cursor_after'],'next_at':when+(retry or config['interval']*60),
-                                               'retry_at':when+retry if retry and report.get('error')=='nfstock_rate_limit' else 0})
+                                               'retry_at':when+retry if retry and report.get('error')=='nfstock_rate_limit' else 0,
+                                               'last_attempt_at':when,'failed':bool(retry)})
             remember(conn,cid,HISTORY,run,report)
             audit(conn,cid,str(uid),report['state'],'nfstock',run,{'target':target,'queued':report['queued']})
         return report
@@ -296,21 +455,28 @@ class NFStock:
             return requeue(conn,protocol)
 
     def assert_current(self,conn,cid,uid,target,config,state_key,run):
-        if (self.access(conn,cid,uid,target,write=True).get('revision') != config['revision']
+        conn.execute('UPDATE meta SET value=value WHERE key=?',(GLOBAL,))
+        if (self.access(conn,cid,uid,target,write=True,require_enabled=True).get('revision') != config['revision']
                 or record(conn,cid,CURSOR,state_key).get('lease') != run):
             raise DomainError('A configuração mudou durante a sincronização. Cursor preservado.',409,'nfstock_race')
 
     def due(self):
         with self.db.read(snapshot=True) as conn:
             tasks = []
-            for row in conn.execute('SELECT company_id,result_json FROM operations WHERE scope=?',(CONFIG,)):
-                config = json.loads(row['result_json'])
-                if not config['interval']:
+            global_cfg = metadata(conn,GLOBAL)
+            if global_cfg and metadata(conn,RATE+':'+global_cfg['crm']).get('retry_at',0)>self.clock():
+                return tasks
+            for row in conn.execute("SELECT company_id,result_json FROM operations WHERE scope=? AND key='integration'",(CONFIG,)):
+                config = self.effective(json.loads(row['result_json']),global_cfg)
+                if not config['interval'] or not config.get('enabled',True):
                     continue
                 cid = row['company_id']
                 for target in config['targets']:
                     status = record(conn,cid,CURSOR,f'{config["connection"]}:{target}')
-                    if max(status.get('next_at',0),status.get('lease_until',0))<=self.clock():
+                    next_at = status.get('next_at',0)
+                    if global_cfg and 'last_attempt_at' in status and not status.get('failed'):
+                        next_at = status['last_attempt_at'] + config['interval']*60
+                    if max(next_at,status.get('lease_until',0))<=self.clock():
                         tasks.append((cid,config['owner'],target))
             return tasks
 
@@ -330,6 +496,14 @@ class NFStock:
 def register(app, db):
     service = app.state.nfstock = NFStock(db)
     base = '/api/companies/{cid}/integrations/nfstock'
+
+    @app.get('/api/nfstock-global')
+    def global_status(request: Request):
+        return service.global_public(request.state.session['user']['id'])
+
+    @app.post('/api/nfstock-global')
+    def global_settings(request: Request, payload: dict = Body(...)):
+        return service.global_save(request.state.session['user']['id'],payload)
 
     @app.get(base)
     def status(cid: int, request: Request):

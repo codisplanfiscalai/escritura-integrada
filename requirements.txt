@@ -16,3 +16,7 @@ sqlite-web==0.8.2
 a2wsgi==1.10.10
 
 jsonschema==4.26.0
+
+Pillow==13.0.0
+fonttools[woff]==4.68.0
+qrcode==8.2

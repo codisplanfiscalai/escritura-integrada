@@ -130,17 +130,24 @@ def route_policy(path, method, query, payload, session):
     action = {'POST': 'create', 'PUT': 'edit', 'PATCH': 'edit', 'DELETE': 'delete'}.get(method, 'read')
     if not write and (path == '/api/downloads' or path.startswith('/api/downloads/')):
         return None, None, False
+    if path == '/api/system/installation-identity' or path.startswith('/api/system/installation-identity/assets/'):
+        return None, None, True
     if path == '/api/sped/obligations' and method == 'GET':
         # Global metadata only; authentication remains enforced by middleware.
         return None, None, False
     if re.match(r'^/api/(postgres-manager|minio-manager)(/|$)', path):
         from .tool_access import read_only_route
         return None, None, write and not read_only_route(path, method)
+    from .web_mfa import ACCOUNT_ROUTES
+    if path in ACCOUNT_ROUTES:
+        return None, None, False
     if path in {'/api/context', '/api/logout', '/api/permissions/me', '/api/permissions/catalog'}:
         return None, None, False
     if re.match(r'^/api/(minio-admin|sqlite-manager|local-storage-manager)(/|$)', path):
         return None, None, True
     if re.match(r'^/api/(certificates|users|groups|access-audit|storage|docker-updates|backups|accounting-offices)(/|$)', path):
+        return None, None, True
+    if path == '/api/nfstock-global':
         return None, None, True
     if path == '/api/companies':
         return None, None, write
@@ -182,7 +189,7 @@ def route_policy(path, method, query, payload, session):
     if root == 'assisted' and '/inbox' in tail:
         return 'fiscal.imports', 'export' if tail.endswith('/original') else 'import' if write else 'read', False
     if root == 'assisted':
-        return 'fiscal.assessments', ('export' if tail.endswith('/original') else 'create' if write else 'read'), False
+        return 'fiscal.assessments', ('export' if tail.endswith(('/original','/document-auxiliary')) else 'create' if write else 'read'), False
     if root == 'reception':
         if tail.startswith('/reception/nfe_distribution/manifestation/'):
             return 'fiscal.imports', 'manifest', False

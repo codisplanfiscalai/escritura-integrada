@@ -10,7 +10,7 @@ from unittest.mock import patch
 import zipfile
 from fastapi.testclient import TestClient
 from pypdf import PdfReader
-import test_core as base
+from tests import test_core as base
 
 FIXTURES = Path(__file__).parent / 'fixtures'
 
