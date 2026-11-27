@@ -387,7 +387,7 @@ const titles = {
           v-model:query="query" v-model:status="status" v-model:direction="direction" v-model:page="page"
           @inspect="inspect" />
         <AssistedDocumentDetail v-if="selected" ref="detailPanel" :row="selected" :history="history"
-          :error="detailError" :company-id="company.id" :export-allowed="can('fiscal.assessments', 'export')"
+          :error="detailError" :company-id="company.id" :env="env" :export-allowed="can('fiscal.assessments', 'export')"
           @close="closeDetail(true)" />
         <aside v-else class="panel rtc-detail-empty">
           <Icon name="file" :size="24" />

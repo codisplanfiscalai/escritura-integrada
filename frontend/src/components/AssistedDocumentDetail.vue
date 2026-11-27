@@ -1,14 +1,26 @@
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import AssistedStatus from './AssistedStatus.vue';
 import Icon from './Icon.vue';
+import DocumentPreview from './DocumentPreview.vue';
+import { auxiliaryLabel } from '../lib/document-preview';
 import {
   compareCbs, dateTime, directionLabel, documentLabel, formatBook, originLabel, tone, value,
 } from '../lib/assisted-presentation';
 
-const props = defineProps({ row: Object, history: Array, error: String, companyId: Number, exportAllowed: Boolean });
+const props = defineProps({ row: Object, history: Array, error: String, companyId: Number, env: String, exportAllowed: Boolean });
 const emit = defineEmits(['close']);
-const title = ref(null);
+const title = ref(null), preview = ref(false), openButton = ref(null);
+const originals = computed(() => new Map((props.history || []).filter(item =>
+  item.kind === 'xml' && ['emitido','recebido'].includes(item.role)).map(item => [item.hash,item])));
+const model = computed(() => String(originals.value.values().next().value?.data?.model || '').replace('-', '').toUpperCase());
+const previewUrl = computed(() => '/api/companies/' + props.companyId + '/assisted/document-auxiliary?' +
+  new URLSearchParams({env: props.env, doc: props.row.doc}));
+async function togglePreview(open) {
+  preview.value = open;
+  if (!open) { await nextTick(); openButton.value?.focus(); }
+}
+watch(previewUrl, () => { preview.value = false; });
 const comparison = computed(() => compareCbs(props.row));
 const returned = computed(() => comparison.value ? value(comparison.value.returned)
   : props.row.debit == null && props.row.credit == null ? 'Sem retorno comparável' : 'Não comparado');
@@ -38,6 +50,16 @@ defineExpose({ focus });
     <p class="rtc-note">{{ [directionLabel(row.direction), originLabel(row)].filter(Boolean).join(' · ') }}</p>
     <p class="rtc-detail-key mono">{{ row.doc }}</p>
     <AssistedStatus :status="row.status" />
+
+    <section v-if="exportAllowed && history" class="rtc-detail-section">
+      <button v-if="originals.size === 1 && !row.conflict && !preview" ref="openButton" type="button"
+        class="button small outline" @click="togglePreview(true)">Visualizar documento</button>
+      <p v-else-if="originals.size > 1 || row.conflict" class="rtc-note">Prévia indisponível: há versões em conflito.</p>
+      <p v-else-if="!originals.size" class="rtc-note">Prévia indisponível: nenhum XML completo neste recorte.</p>
+      <DocumentPreview v-if="preview && originals.size === 1 && !row.conflict" :url="previewUrl"
+        :title="auxiliaryLabel(model)" :model="model" :subtitle="'Prévia da Apuração Assistida'"
+        @close="togglePreview(false)" />
+    </section>
 
     <section class="rtc-detail-section">
       <h3>Comparação dos valores</h3>

@@ -19,9 +19,10 @@ from tests.fixtures.assisted_v2 import FIRST, PERIOD, seed_assisted_v2
 OUT = Path("artifacts/browser-assisted-v2")
 
 
-def open_view(page, url):
-    page.goto(url)
-    page.get_by_role("button", name="Entrar na demonstração").click()
+def open_view(page, url, *, authenticated=False):
+    if not authenticated:
+        page.goto(url)
+        page.get_by_role("button", name="Entrar na demonstração").click()
     navigation = page.get_by_role("navigation", name="Navegação principal")
     entry = navigation.get_by_role("button", name="Apuração assistida", exact=True, include_hidden=True)
     group = entry.locator("xpath=ancestor::details")
