@@ -279,6 +279,10 @@ def register(app, core):
         sources = result.get('sources')
         if not isinstance(answer, str) or len(answer) > 12_000 or not isinstance(sources, list):
             raise fail()
-        return {'answer': answer, 'sources': [
+        verified_shape = [
             {'title': item['title'][:160], 'revision': item['revision'][:80]} for item in sources[:3]
-            if isinstance(item, dict) and isinstance(item.get('title'), str) and isinstance(item.get('revision'), str)]}
+            if isinstance(item, dict) and isinstance(item.get('title'), str) and isinstance(item.get('revision'), str)]
+        if not verified_shape or any(re.search(r'\b(?:demo|demonstração)\b', row['title'], re.I) for row in verified_shape):
+            answer = ('Ainda não há orientação operacional publicada para este tópico. '
+                      'Para conferir o fluxo real, use a tela de DF-e do Escriture.')
+        return {'answer': answer, 'sources': verified_shape}

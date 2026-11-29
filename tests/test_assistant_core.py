@@ -53,6 +53,7 @@ class AssistantTests(TestCase):
         self.granted = True
         self.core_failure = None
         self.on_request = None
+        self.knowledge_source = "Orientação"
         real_client = httpx.Client
 
         def make_client(**opts):
@@ -84,7 +85,7 @@ class AssistantTests(TestCase):
         self.assertEqual('/v1/knowledge/escriture/answer', request.url.path)
         self.assertIn('revisão da prévia', json.loads(request.content)['question'])
         return httpx.Response(200, json={'answer': 'Revise no Escriture.',
-                              'sources': [{'title': 'Orientação', 'revision': 'v1', 'other': 'omitted'}]})
+                              'sources': [{'title': self.knowledge_source, 'revision': 'v1', 'other': 'omitted'}]})
 
     def endpoint(self, suffix, cid=None):
         return self.scope('/assistant/v1/' + suffix, cid)
@@ -157,6 +158,13 @@ class AssistantTests(TestCase):
         self.core_failure = None
         self.on_request = lambda: self.activate(self.b['id'])
         self.assertEqual(409, self.client.get(self.endpoint('actions/xml_pending'), headers=HEADER).status_code)
+
+    def test_demo_knowledge_is_not_operational_guidance(self):
+        self.knowledge_source = 'FAQ demo: revisar documentos'
+        response = self.client.get(self.endpoint('knowledge/bookkeeping'), headers=HEADER)
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertIn('não há orientação operacional', response.json()['answer'])
+        self.assertNotIn('Revise no Escriture.', response.json()['answer'])
 
     def test_read_permission_does_not_grant_bookkeeping(self):
         with self.core.db.transaction() as conn:

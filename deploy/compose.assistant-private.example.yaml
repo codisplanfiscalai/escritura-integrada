@@ -2,18 +2,29 @@
   "services": {
     "app": {
       "environment": {
-        "ESCRITURA_ASSISTANT_URL": "http://core:8000"
+        "ESCRITURA_ASSISTANT_ENABLED": "${ESCRITURA_ASSISTANT_ENABLED:-0}",
+        "ESCRITURA_ASSISTANT_URL": "http://core:8000",
+        "ESCRITURA_ASSISTANT_SECRET": "${ESCRITURA_ASSISTANT_SECRET:-}",
+        "ESCRITURA_ASSISTANT_INSTALLATION": "${ESCRITURA_ASSISTANT_INSTALLATION:-}"
       },
-      "networks": ["assistant"]
+      "networks": [
+        "assistant"
+      ]
     },
     "core": {
       "image": "${ESCRITURA_ASSISTANT_CORE_IMAGE:?Informe a imagem aprovada do Assistant Core}",
       "init": true,
       "user": "10001:10001",
       "read_only": true,
-      "cap_drop": ["ALL"],
-      "security_opt": ["no-new-privileges:true"],
-      "tmpfs": ["/tmp:rw,nosuid,nodev,noexec,mode=1777"],
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "tmpfs": [
+        "/tmp:rw,nosuid,nodev,noexec,mode=1777"
+      ],
       "environment": {
         "CORE_MODE": "locked",
         "CORE_KNOWLEDGE_PROVIDER": "local",
@@ -21,15 +32,26 @@
         "CORE_HOSTS_JSON": "${ESCRITURA_ASSISTANT_CORE_POLICY:?Informe a política de acesso do Core}",
         "CORE_HOST_ESCRITURE_SECRET": "${ESCRITURA_ASSISTANT_SECRET:?Informe um segredo exclusivo}"
       },
-      "volumes": [{
-        "type": "bind",
-        "source": "${ESCRITURA_ASSISTANT_CORE_STATE_DIR:?Prepare um diretório privado vazio com UID 10001}",
-        "target": "/state",
-        "bind": {"create_host_path": false}
-      }],
-      "networks": ["assistant"],
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "${ESCRITURA_ASSISTANT_CORE_STATE_DIR:?Prepare um diretório privado vazio com UID 10001}",
+          "target": "/state",
+          "bind": {
+            "create_host_path": false
+          }
+        }
+      ],
+      "networks": [
+        "assistant"
+      ],
       "healthcheck": {
-        "test": ["CMD", "python", "-c", "from urllib.request import urlopen; assert urlopen('http://127.0.0.1:8000/health/live', timeout=3).status == 200"],
+        "test": [
+          "CMD",
+          "python",
+          "-c",
+          "from urllib.request import urlopen; assert urlopen('http://127.0.0.1:8000/health/live', timeout=3).status == 200"
+        ],
         "interval": "20s",
         "timeout": "4s",
         "retries": 3
@@ -37,5 +59,9 @@
       "restart": "unless-stopped"
     }
   },
-  "networks": {"assistant": {"internal": true}}
+  "networks": {
+    "assistant": {
+      "internal": true
+    }
+  }
 }
