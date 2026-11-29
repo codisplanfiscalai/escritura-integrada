@@ -45,7 +45,13 @@ async function load() {
   }
 }
 watch(period, () => { result.value = null; void load() })
-watch(() => snapshot.value?.config?.est, () => { inspection.value = null; result.value = null; void load() })
+watch([() => snapshot.value?.config?.company, () => snapshot.value?.config?.est], () => {
+  generation++; inspection.value = null; result.value = null; busy.value = false; error.value = ''
+  void load()
+}, {flush:'sync'})
+watch([() => snapshot.value?.counts?.total, () => snapshot.value?.counts?.delivered,
+  () => snapshot.value?.reviews, () => snapshot.value?.counts?.error,
+  () => snapshot.value?.files?.map(file => file.processing).join('|')], () => { void load() })
 onMounted(() => { if (!busy.value) void load() })
 onActivated(() => { active = true; if (!busy.value) void load() })
 onDeactivated(() => { active = false; generation++; inspection.value = null; busy.value = false })

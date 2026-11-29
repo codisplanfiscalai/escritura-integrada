@@ -213,7 +213,7 @@
   .rtc-conference > .rtc-detail-empty { display: none; }
   .rtc-document-open > .view-heading,
   .rtc-document-open > .section-tabs,
-  .rtc.rtc-document-open .rtc-controls,
+  .rtc.rtc-document-open .rtc-filter-panel,
   .rtc-document-open .rtc-results { display: none; }
   .rtc-document-open .rtc-document-detail .icon-button { display: none; }
   .rtc .rtc-return-to-list { display: inline-flex; margin-bottom: 12px; }
@@ -229,4 +229,10 @@
   .rtc-register-totals > div { padding-inline: 6px; }
   .rtc-register-summary, .rtc-workbench-detail { padding-inline: 11px; }
   .rtc-flow-row, .rtc-block-heading { padding-inline: 11px; }
+}
+
+@media (max-width: 600px) {
+  .rtc-grid:not(.rtc-grid-detailed) table { min-width: 0; width: 100%; }
+  .rtc-grid:not(.rtc-grid-detailed) :is(th,td) { white-space: normal; padding: 7px 4px; overflow-wrap: anywhere; }
+  .rtc-grid:not(.rtc-grid-detailed) .money { font-variant-numeric: tabular-nums; }
 }

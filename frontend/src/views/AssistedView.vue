@@ -32,6 +32,14 @@ const env = ref('beta-producao'),
   source = ref('api'),
   channel = ref('all'),
   section = ref('overview');
+const filtersOpen = ref(true);
+const originLabels = {all:'Todas as origens', dfe:'DF-e', adn:'NFS-e Nacional · ADN', client:'Integração do cliente'};
+const filterSummary = computed(() => [
+  period.value ? period.value.split('-').reverse().join('/') : 'Sem competência',
+  tab.value !== 'books' && (env.value === 'beta-producao' ? 'Produção' : 'Homologação'),
+  comparisonTab.value && (source.value === 'api' ? 'API oficial' : 'API e extratos'),
+  comparisonTab.value && originLabels[channel.value],
+].filter(Boolean).join(' · '));
 const booksTab = ref('books'), integrationTab = ref('inbox');
 const sections = [
   { id: 'overview', label: 'Visão geral' }, { id: 'documents', label: 'Conferência' },
@@ -68,7 +76,7 @@ const job = ref(null),
   service = ref('debito');
 const initial = { rows: [], totals: {}, count: 0, jobs: [], last: null };
 const { data, loading, error, reload } = useResource(async () => {
-  if (!state.companyId || !period.value) return initial;
+  if (!state.companyId || !period.value || (!comparisonTab.value && tab.value !== 'sync')) return initial;
   const params = new URLSearchParams({
     env: env.value,
     period: period.value,
@@ -91,7 +99,7 @@ const book = useResource(async () => {
 const lastReturn = computed(() => time(data.value.last));
 const editable = computed(() => can('fiscal.assessments', 'create') && !!state.companyId);
 let revision = 0,
-  timer;
+  timer, searchTimer;
 function close() {
   settings.value = {};
   hosts.value = '';
@@ -115,9 +123,13 @@ watch(
   { flush: 'sync' },
 );
 watch([query, status, direction], () => { page.value = 1; });
+watch(query, () => {
+  clearTimeout(searchTimer);
+  if(tab.value === 'documents') searchTimer = setTimeout(reload, 220);
+});
 watch(() => [tab.value, env.value, period.value, source.value, channel.value,
-  ...(tab.value === 'documents' ? [query.value, status.value, direction.value, page.value] : [])],
-  () => { if (comparisonTab.value || tab.value === 'sync') reload(); },
+  ...(tab.value === 'documents' ? [status.value, direction.value, page.value] : [])],
+  () => { clearTimeout(searchTimer); if (comparisonTab.value || tab.value === 'sync') reload(); },
   { flush: 'post' });
 
 watch(tab, () => {
@@ -146,7 +158,7 @@ watch(() => [state.tab,state.assistedServices], () => {
   }
 },{immediate:true});
 function tick() {
-  if (!document.hidden && !loading.value && !busy.value && !dialog.value && (comparisonTab.value || tab.value === 'sync')) reload();
+  if (!document.hidden && !loading.value && !busy.value && !dialog.value && !selected.value && (comparisonTab.value || tab.value === 'sync')) reload();
 }
 function startTimer() {
   clearInterval(timer);
@@ -155,12 +167,13 @@ function startTimer() {
 onMounted(startTimer);
 onActivated(startTimer);
 onDeactivated(() => {
+  clearTimeout(searchTimer);
   clearInterval(timer);
   close();
   closeDetail();
   priorityKey = '';
 });
-onUnmounted(() => clearInterval(timer));
+onUnmounted(() => { clearInterval(timer); clearTimeout(searchTimer); });
 function openConference(nextDirection, nextStatus) {
   priorityKey = '';
   query.value = '';
@@ -339,7 +352,12 @@ const titles = {
       v-model="booksTab" :tabs="booksTabs" />
     <SectionTabs v-if="section === 'integrations'" id="rtc-integrations" label="Integrações"
       :model-value="tab" :tabs="integrationTabs" @update:model-value="integrationTab = $event" />
-    <section v-if="tab !== 'models'" class="panel rtc-controls" aria-label="Filtros da apuração">
+    <section v-if="tab !== 'models'" class="panel rtc-filter-panel" aria-label="Filtros da apuração">
+      <button type="button" class="rtc-filter-toggle" :aria-expanded="filtersOpen" aria-controls="rtc-filter-fields"
+        @click="filtersOpen=!filtersOpen"><Icon name="filter" :size="15"/>Filtros do período
+        <small v-if="!filtersOpen">{{ filterSummary }}</small><Icon :name="filtersOpen ? 'down' : 'right'" :size="14"/>
+      </button>
+      <div id="rtc-filter-fields" v-show="filtersOpen" class="rtc-controls">
       <label>Competência<input type="month" v-model="period" /></label>
       <label v-if="tab !== 'books'">Ambiente
         <select v-model="env" aria-label="Ambiente">
@@ -366,6 +384,7 @@ const titles = {
       <div v-if="comparisonTab || tab === 'sync'" class="rtc-last-return">
         <Icon name="clock" :size="16"/>
         <div><small>Último retorno CBS via API · empresa e ambiente</small><strong>{{ lastReturn }}</strong></div>
+      </div>
       </div>
     </section>
     <p v-if="error && (comparisonTab || tab === 'sync')" class="message error" role="alert">{{ error }}</p>
@@ -503,13 +522,16 @@ const titles = {
 <style scoped>
 .rtc .view-heading { margin-bottom: 16px; }
 .rtc-header-actions { flex-wrap: wrap; }
+.rtc-filter-panel { margin-bottom:12px; }
+.rtc-filter-toggle { display:flex;align-items:center;gap:8px;background:transparent;border:0;color:var(--primary);font-weight:600;padding:10px 14px;text-align:left;width:100%; }
+.rtc-filter-toggle > svg:last-child { margin-left:auto; }
+.rtc-filter-toggle small { font-weight:normal;color:var(--muted); }
 .rtc-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
   gap: 10px 12px;
-  padding: 12px 14px;
-  margin-bottom: 12px;
+  padding: 0 14px 12px;
 }
 .rtc-controls label { flex: 0 1 190px; }
 .rtc-controls label:first-child { flex-basis: 158px; }

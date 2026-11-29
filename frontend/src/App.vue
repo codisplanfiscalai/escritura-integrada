@@ -1,5 +1,5 @@
 <script setup>
-import {ref,computed,onMounted,onUnmounted,watch,defineAsyncComponent} from 'vue';
+import {ref,computed,onMounted,onUnmounted,watch,defineAsyncComponent,nextTick} from 'vue';
 import {version as applicationVersion} from '../package.json';
 import PwaInstall from './components/PwaInstall.vue';
 import AccountMfa from './components/AccountMfa.vue';
@@ -147,8 +147,62 @@ watch(certificateAdministrator, uid => {
 watch(() => state.certificateRefresh, () => { if (certificateAdministrator.value) checkCertificates(); });
 onUnmounted(() => { clearInterval(certificateTimer); certificateWatch++; });
 const openTabs=ref([OVERVIEW_TAB_ID]),mobileMenu=ref(false),search=ref(''),searchOpen=ref(false),confirmInput=ref('');
+const groupIcons = {registrations:'building', fiscal:'receipt', accounting:'journal', financial:'finance',
+  social:'user', auditor:'checks', system:'gear', integrations:'link', tools:'layers'};
+const compactNav = ref(false), desktopNav = ref(false), railGroup = ref(''), railTop = ref(0);
+const isRail = computed(() => desktopNav.value && compactNav.value);
+const sidebar = ref(null);
+let desktopMedia;
+function navPreference() { return 'escriture.sidebar.' + state.session?.user?.id; }
+watch(() => state.session?.user?.id, () => {
+  railGroup.value = '';
+  try { compactNav.value = localStorage.getItem(navPreference()) === 'compact'; }
+  catch { compactNav.value = false; }
+}, {immediate:true});
+function toggleSidebar() {
+  compactNav.value = !compactNav.value;
+  railGroup.value = '';
+  try { localStorage.setItem(navPreference(), compactNav.value ? 'compact' : 'expanded'); } catch {}
+}
+function syncNavSize() {
+  desktopNav.value = desktopMedia.matches;
+  railGroup.value = '';
+  if (desktopNav.value) mobileMenu.value = false;
+}
+function dismissRail(restore = false) {
+  if (!railGroup.value) return;
+  const summary = sidebar.value?.querySelector('[data-group="' + railGroup.value + '"]');
+  railGroup.value = '';
+  if (restore) nextTick(() => summary?.focus());
+}
+function selectGroup(event, id) {
+  if (!isRail.value) return;
+  event.preventDefault();
+  railTop.value = Math.max(8, Math.min(event.currentTarget.getBoundingClientRect().top, window.innerHeight - 250));
+  railGroup.value = railGroup.value === id ? '' : id;
+}
+function outsideSidebar(event) {
+  if (!sidebar.value?.contains(event.target)) dismissRail();
+}
+onMounted(() => {
+  desktopMedia = matchMedia('(min-width: 761px)');
+  syncNavSize();
+  desktopMedia.addEventListener('change', syncNavSize);
+  document.addEventListener('pointerdown', outsideSidebar);
+  document.addEventListener('focusin', outsideSidebar);
+});
+onUnmounted(() => {
+  desktopMedia?.removeEventListener('change', syncNavSize);
+  document.removeEventListener('pointerdown', outsideSidebar);
+  document.removeEventListener('focusin', outsideSidebar);
+});
 const visibleTabs=computed(()=>openTabs.value.map(id=>menus.find(m=>m.id===id)).filter(Boolean));
 const current=computed(()=>permittedMenus.value.find(x=>x.id===state.tab)||menus[0]);
+const viewsWithMenuTitle = new Set([MastersView, SettingsView, ReportsView, ModuleImportView]);
+const currentProps = computed(() => {
+  const {component, label, props} = current.value;
+  return viewsWithMenuTitle.has(component) ? {...props, pageTitle: label} : props;
+});
 watch(permittedMenus,items=>{const ids=new Set(items.map(m=>m.id));openTabs.value=openTabs.value.filter(id=>ids.has(id));if(!ids.has(state.tab))state.tab='dashboard';});const filteredMenu=computed(()=>permittedMenus.value.filter(x=>normalized(x.label).includes(normalized(search.value))));const filteredCompanies=computed(()=>state.companies.filter(x=>normalized(`${x.code} ${x.name} ${x.tax_id}`).includes(normalized(search.value))));
 const login=ref({username:'',password:''}),loginError=ref(''),loginBusy=ref(false);
 const loginChallenge=ref(''),loginCode=ref(''),accountMfaOpen=ref(false);
@@ -212,11 +266,56 @@ function confirmAction(){if(state.confirm.required&&!confirmInput.value.trim())r
 </script>
 <template><div v-if="state.loading" class="boot-screen"><img :src="identity.icon||'/brand.svg'" alt=""/><h1>{{identity.display_name}}</h1><p><Icon name="loading"/>Preparando seu espaço de trabalho...</p></div>
 <div v-else-if="!state.session?.authenticated" class="login-page"><section class="login-intro"><div class="brand"><InstallationBrand dark/></div><span class="eyebrow">ESCRITÓRIO CONECTADO</span><h1>Uma empresa.<br>Todo o contexto.</h1><p>Documentos, escrituração e financeiro no mesmo espaço de trabalho. Cada registro com origem, conferência e rastreabilidade.</p><div class="login-points"><span><Icon name="building"/>Empresa sempre identificada</span><span><Icon name="layers"/>Fiscal, contábil e financeiro</span><span><Icon name="shield"/>Histórico e competências protegidos</span></div><small>{{identity.display_name}} · {{applicationVersion}}</small></section><section class="login-card"><h2>{{state.session?.setup_required?'Prepare seu escritório':'Acesse seu escritório'}}</h2><p>{{state.session?.setup_required?'Crie o responsável pelo ambiente. Seus dados serão armazenados nesta instalação.':'Informe suas credenciais para continuar.'}}</p><div v-if="loginError" class="message error" role="alert">{{loginError}}</div><form v-if="loginChallenge" @submit.prevent="signIn(false)"><label>Código do autenticador ou de recuperação<input v-model="loginCode" autocomplete="one-time-code" required maxlength="64"/></label><button class="button primary full" :disabled="loginBusy">Verificar e entrar</button><button type="button" class="button outline full" :disabled="loginBusy" @click="cancelLoginMfa">Voltar</button></form><form v-else @submit.prevent="signIn(false)"><label>Usuário<input v-model="login.username" autocomplete="username" required autofocus placeholder="Seu usuário"/></label><label>Senha<input v-model="login.password" type="password" :autocomplete="state.session?.setup_required?'new-password':'current-password'" required :minlength="state.session?.setup_required?12:1" placeholder="Sua senha"/><small v-if="state.session?.setup_required">Use pelo menos 12 caracteres.</small></label><button class="button primary full" :disabled="loginBusy"><Icon v-if="loginBusy" name="loading"/>{{state.session?.setup_required?'Criar acesso e continuar':'Entrar'}}<Icon name="arrow"/></button></form><div v-if="state.session?.demo&&!loginChallenge" class="demo-login"><span>Conheça os fluxos com dados fictícios</span><button class="button outline full" @click="signIn(true)" :disabled="loginBusy">Entrar na demonstração<Icon name="arrow"/></button></div><PwaInstall/></section></div>
-<div v-else class="app-shell"><aside class="sidebar" :class="{visible:mobileMenu}"><div class="brand"><InstallationBrand/><button class="icon-button mobile-only" @click="mobileMenu=false" aria-label="Fechar navegação"><Icon name="close"/></button></div><div class="nav-label">ESPAÇO DE TRABALHO</div><nav aria-label="Navegação principal" tabindex="0"><button :class="{selected:state.tab==='dashboard'}" @click="navigate('dashboard')"><Icon name="dashboard"/><span>Visão geral</span></button><details v-for="group in navGroups" :key="group.id" :open="group.id===current.module||group.id===state.module"><summary>{{group.name}}</summary><template v-for="m in group.items" :key="m.id"><a v-if="m.newTab" class="console-link" :href="m.newTab" target="_blank" rel="noopener" :aria-label="m.label + ' (abre em nova guia)'" @click="mobileMenu=false"><Icon :name="m.icon"/><span>{{m.label}}</span><Icon class="console-link-icon" name="external" :size="13"/></a><button v-else :class="{selected:state.tab===m.id}" @click="navigate(m.id)"><Icon :name="m.icon"/><span>{{m.label}}</span><small v-if="m.id==='certificates' && certificateAlerts" class="certificate-alert-count" :aria-label="certificateAlerts+' alertas'">{{ certificateAlerts }}</small></button></template></details></nav><div class="sidebar-bottom"><PwaInstall/><div class="office-sign"><span class="office-monogram"><img v-if="identity.icon" :src="identity.icon" alt=""/><template v-else>{{Array.from(identity.footer_name||identity.display_name)[0]?.toLocaleUpperCase()}}</template></span><div><strong>{{identity.footer_name||identity.display_name}}</strong><small v-if="identity.footer_line">{{identity.footer_line}}</small></div></div><div class="connection"><span class="dot green"></span><span>Conectado</span><small>{{applicationVersion}}</small></div></div></aside><div v-if="mobileMenu" class="sidebar-scrim" @click="mobileMenu=false"></div>
+<div v-else class="app-shell">
+<aside ref="sidebar" id="workspace-navigation" class="sidebar" :class="{visible:mobileMenu,'sidebar-compact':isRail}"
+  @keydown.esc="dismissRail(true)">
+  <div class="brand">
+    <img v-if="isRail" class="rail-brand" :src="identity.icon || '/brand.svg'" :alt="identity.display_name">
+    <InstallationBrand v-else/>
+    <button class="icon-button mobile-only" @click="mobileMenu=false" aria-label="Fechar navegação"><Icon name="close"/></button>
+    <button class="sidebar-toggle" type="button" aria-controls="workspace-navigation" :aria-expanded="!isRail"
+      :aria-label="isRail ? 'Expandir menu lateral' : 'Recolher menu lateral'"
+      :title="isRail ? 'Expandir menu lateral' : 'Recolher menu lateral'" @click="toggleSidebar">
+      <Icon :name="isRail ? 'right' : 'left'" :size="16"/>
+    </button>
+  </div>
+  <div v-if="!isRail" class="nav-label">ESPAÇO DE TRABALHO</div>
+  <nav aria-label="Navegação principal" tabindex="0">
+    <button :class="{selected:state.tab==='dashboard'}" :aria-current="state.tab==='dashboard' ? 'page' : undefined"
+      data-view="dashboard" aria-label="Visão geral" title="Visão geral" @click="dismissRail(true);mobileMenu=false;navigate('dashboard')"><Icon name="dashboard"/><span v-if="!isRail">Visão geral</span></button>
+    <details v-for="group in navGroups" :key="group.id + (isRail ? '-rail' : '')"
+      :open="isRail ? railGroup===group.id : group.id===current.module||group.id===state.module">
+      <summary :data-group="group.id" :title="group.name" :aria-label="group.name"
+        :class="{'rail-current':group.id===current.module}" @click="selectGroup($event,group.id)">
+        <Icon v-if="isRail" :name="groupIcons[group.id]"/><span v-else>{{group.name}}</span>
+      </summary>
+      <div class="nav-items" :style="isRail ? {top:railTop+'px','--rail-top':railTop+'px'} : undefined">
+        <strong v-if="isRail" class="rail-heading">{{group.name}}</strong>
+        <template v-for="m in group.items" :key="m.id">
+          <a v-if="m.newTab" class="console-link" :href="m.newTab" target="_blank" rel="noopener"
+            :aria-label="m.label + ' (abre em nova guia)'" @click="mobileMenu=false;dismissRail(true)">
+            <Icon :name="m.icon"/><span>{{m.label}}</span><Icon class="console-link-icon" name="external" :size="13"/>
+          </a>
+          <button v-else :data-view="m.id" :class="{selected:state.tab===m.id}" :aria-current="state.tab===m.id ? 'page' : undefined" @click="dismissRail(true);mobileMenu=false;navigate(m.id)">
+            <Icon :name="m.icon"/><span>{{m.label}}</span>
+            <small v-if="m.id==='certificates' && certificateAlerts" class="certificate-alert-count" :aria-label="certificateAlerts+' alertas'">{{certificateAlerts}}</small>
+          </button>
+        </template>
+      </div>
+    </details>
+  </nav>
+  <div class="sidebar-bottom">
+    <PwaInstall :compact="isRail"/>
+    <div class="office-sign" :title="identity.footer_name||identity.display_name"><span class="office-monogram">
+      <img v-if="identity.icon" :src="identity.icon" alt=""/><template v-else>{{Array.from(identity.footer_name||identity.display_name)[0]?.toLocaleUpperCase()}}</template>
+    </span><div v-if="!isRail"><strong>{{identity.footer_name||identity.display_name}}</strong><small v-if="identity.footer_line">{{identity.footer_line}}</small></div></div>
+    <div class="connection" :title="'Conectado · '+applicationVersion"><span class="dot green"></span><span :class="{'sr-only':isRail}">Conectado</span><small v-if="!isRail">{{applicationVersion}}</small></div>
+  </div>
+</aside><div v-if="mobileMenu" class="sidebar-scrim" @click="mobileMenu=false"></div>
 <AccountMfa v-if="accountMfaOpen" @close="accountMfaOpen=false"/><div class="workspace"><header class="topbar"><button class="icon-button mobile-only" @click="mobileMenu=true" aria-label="Abrir navegação"><Icon name="menu"/></button><WorkspaceContext/><button class="global-search" @click="search='';searchOpen=true" aria-label="Buscar módulo ou empresa"><Icon name="search"/><span>Buscar no escritório</span><kbd>⌕</kbd></button><div class="user-menu"><span class="user-avatar">{{(state.session.user?.username||state.session.user?.name||'C').slice(0,1).toUpperCase()}}</span><span>{{state.session.user?.username||state.session.user?.name||'Operador'}}</span><button v-if="!state.session.demo" class="icon-button" @click="accountMfaOpen=true" aria-label="Verificação em duas etapas" title="Verificação em duas etapas"><Icon name="shield" :size="17"/></button><button class="icon-button" @click="signOut" aria-label="Sair da aplicação" title="Sair"><Icon name="logout" :size="17"/></button></div></header>
 <div v-if="state.session.demo" class="demo-banner"><Icon name="info" :size="14"/><span>Ambiente de demonstração · dados fictícios</span><span>Faça os testes sem usar documentos reais.</span></div>
 <WorkspaceTabs :tabs="visibleTabs" :active-id="state.tab" :locked="!!state.editor||!!state.confirm||state.contextBusy" @navigate="navigate" @close="closeTab" @close-others="closeOtherTabs"><div v-if="state.companyId" class="context-locks"><span>{{moduleNames[state.module]}} · {{state.period.slice(0,4)}}</span><span>{{state.contextPreferences.month?`Competência sugerida: ${state.contextPreferences.month}/${state.period.slice(0,4)}`:'Competência livre'}}{{state.contextPreferences.year?' · Ano fixado':''}}</span></div></WorkspaceTabs>
-<main id="workspace-panel" class="main-content" role="tabpanel" :aria-labelledby="`workspace-tab-${state.tab}`" tabindex="0"><EmptyState v-if="!state.companyId&&!current.tool&&!['companies','installation-identity','users','groups','docker-updates','backups','accounting-offices','downloads','certificates'].includes(state.tab)" title="Escolha a empresa de trabalho" :text="['dfe','nfse-national'].includes(state.tab) ? 'Use F8 para selecionar uma empresa autorizada e conferir o exercício.' : 'Ative uma empresa para acessar seus documentos, lançamentos e relatórios.'" icon="building"><button class="button primary" @click="navigate('companies')">Abrir empresas<Icon name="arrow"/></button></EmptyState><KeepAlive v-else :key="workspaceKey"><component :is="current.component" :key="state.tab" v-bind="current.props||{}"/></KeepAlive></main></div></div>
+<main id="workspace-panel" class="main-content" role="tabpanel" :aria-labelledby="`workspace-tab-${state.tab}`" tabindex="0"><EmptyState v-if="!state.companyId&&!current.tool&&!['companies','installation-identity','users','groups','docker-updates','backups','accounting-offices','downloads','certificates','nfstock'].includes(state.tab)" title="Escolha a empresa de trabalho" :text="['dfe','nfse-national'].includes(state.tab) ? 'Use F8 para selecionar uma empresa autorizada e conferir o exercício.' : 'Ative uma empresa para acessar seus documentos, lançamentos e relatórios.'" icon="building"><button class="button primary" @click="navigate('companies')">Abrir empresas<Icon name="arrow"/></button></EmptyState><KeepAlive v-else :key="workspaceKey"><component :is="current.component" :key="state.tab" v-bind="currentProps || {}"/></KeepAlive></main></div></div>
 <BaseModal v-if="state.confirm" :title="state.confirm.title" narrow @close="answer(false)"><p class="confirm-message">{{state.confirm.message}}</p><label v-if="state.confirm.inputLabel">{{state.confirm.inputLabel}}<textarea v-model="confirmInput" rows="3" :required="state.confirm.required" autofocus/></label><template #footer><button class="button" @click="answer(false)">Voltar</button><button class="button" :class="state.confirm.danger?'danger':'primary'" :disabled="state.confirm.required&&!confirmInput.trim()" @click="confirmAction">{{state.confirm.confirmLabel}}</button></template></BaseModal>
 <BaseModal v-if="searchOpen" title="Buscar no escritório" narrow @close="searchOpen=false"><div class="search-field"><Icon name="search"/><input v-model="search" placeholder="Módulo, empresa ou CNPJ" autofocus/></div><div class="search-results"><small>MÓDULOS</small><template v-for="m in filteredMenu" :key="m.id"><a v-if="m.newTab" class="console-link" :href="m.newTab" target="_blank" rel="noopener" :aria-label="m.label + ' (abre em nova guia)'" @click="searchOpen=false"><Icon :name="m.icon"/><span>{{m.label}}</span><Icon name="external" :size="15"/></a><button v-else @click="navigate(m.id)"><Icon :name="m.icon"/><span>{{m.label}}</span><Icon name="arrow" :size="15"/></button></template><small v-if="filteredCompanies.length">EMPRESAS</small><button v-for="c in filteredCompanies.slice(0,6)" :key="c.id" @click="chooseSearchCompany(c)"><Icon name="building"/><span>{{c.code}} · {{c.trade_name||c.name}}</span><span v-if="c.id===state.companyId" class="badge success">Ativa</span></button></div></BaseModal>
 <div class="toast-stack" aria-live="polite"><div v-for="t in state.toasts" :key="t.id" class="toast" :class="t.type" role="status"><Icon :name="t.type==='success'?'check':'alert'"/><span>{{t.message}}</span><button class="icon-button" @click="state.toasts=state.toasts.filter(x=>x.id!==t.id)" aria-label="Fechar aviso"><Icon name="close" :size="14"/></button></div></div>

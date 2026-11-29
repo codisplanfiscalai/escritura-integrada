@@ -1,4 +1,4 @@
-# Escritura Sync 0.5.0
+# Escritura Sync 0.5.1
 
 O sincronizador usa o template Tauri desktop 1.2.0 fornecido pela Codisplan. A interface Vue administra um monitor Rust que mantém a fila local e entrega documentos ao Escritura por HTTPS.
 

@@ -46,5 +46,5 @@ assert "https://" not in companies and "reqwest" not in companies
 
 version = (root / "VERSION").read_text().strip()
 assert all(json.loads((root / name).read_text())["version"] == version for name in (
-    "package.json", "app.manifest.json", "src-tauri/tauri.conf.json", "src-tauri/mobile/mobile.config.json"))
+    "package.json", "app.manifest.json", "src/assets/branding/brand.json", "src-tauri/tauri.conf.json", "src-tauri/mobile/mobile.config.json"))
 print(f"{len(files)} arquivos do ZIP presentes, {equal} idênticos byte a byte. Layout, componentes, rotas e {len(original_commands)} comandos originais conferidos.")

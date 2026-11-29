@@ -142,7 +142,7 @@ pub fn status(db: &Connection) -> Result<Value> {
     });
     let mut out=db.query_row("SELECT paused,recursive,heartbeat,worker,scanned,contact,net,net_until FROM runtime WHERE id=1",[],|r|{
         let beat:i64=r.get(2)?; Ok(json!({"paused":r.get::<_,bool>(0)?,"recursive":r.get::<_,bool>(1)?,"heartbeat":beat,"worker_pid":r.get::<_,i64>(3)?,"worker_running":beat>now()-90,"scanned":r.get::<_,i64>(4)?,"contact":r.get::<_,i64>(5)?,"net":r.get::<_,String>(6)?,"net_until":r.get::<_,i64>(7)?}))})?;
-    let counts=db.query_row("SELECT count(*),count(receipt),count(*) FILTER(WHERE receipt IS NULL AND error IS NOT NULL),max(delivered) FROM queue",[],|r|{let all:i64=r.get(0)?;let done:i64=r.get(1)?;let errors:i64=r.get(2)?;Ok(json!({"total":all,"delivered":done,"error":errors,"pending":all-done-errors,"last_delivery":r.get::<_,Option<i64>>(3)?}))})?;
+    let counts=db.query_row("SELECT count(*),count(receipt),count(*) FILTER(WHERE receipt IS NULL AND (error IS NOT NULL OR EXISTS(SELECT 1 FROM file_holds h WHERE h.sha=q.sha))),max(delivered) FROM queue q",[],|r|{let all:i64=r.get(0)?;let done:i64=r.get(1)?;let errors:i64=r.get(2)?;Ok(json!({"total":all,"delivered":done,"error":errors,"pending":all-done-errors,"last_delivery":r.get::<_,Option<i64>>(3)?}))})?;
     let panel=db.query_row("SELECT pid,visible,activations,EXISTS(SELECT 1 FROM frontend WHERE frontend.pid=panel.pid) FROM panel WHERE id=1",[],|r|Ok(json!({"pid":r.get::<_,i64>(0)?,"visible":r.get::<_,bool>(1)?,"activations":r.get::<_,i64>(2)?,"ui_ready":r.get::<_,bool>(3)?}))).optional()?;
     let mut stmt = db.prepare("SELECT checked,count,added,detail FROM folders WHERE path=?")?;
     let mut folders = Vec::new();
