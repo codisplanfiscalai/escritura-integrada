@@ -192,6 +192,8 @@ def route_policy(path, method, query, payload, session):
         return 'fiscal.imports', 'export' if tail.endswith('/original') else 'import' if write else 'read', False
     if root == 'assisted':
         return 'fiscal.assessments', ('export' if tail.endswith(('/original','/document-auxiliary')) else 'create' if write else 'read'), False
+    if root == 'assistant' and method == 'GET' and re.fullmatch(r'/assistant/v1/(catalog|actions/(xml_pending|bookkeeping_preview)|knowledge/(xml_pending|bookkeeping))', tail):
+        return 'fiscal.imports', 'read', False
     if root == 'reception':
         if tail.startswith('/reception/nfe_distribution/manifestation/'):
             return 'fiscal.imports', 'manifest', False

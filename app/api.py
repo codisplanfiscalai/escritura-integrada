@@ -284,6 +284,8 @@ def create_app(data_dir=None, demo=False):
     register_services(application,core,actor,check_period)
     from .reception_api import register as register_reception
     register_reception(application,core,actor,check_period)
+    from .assistant_core import register as register_assistant
+    register_assistant(application, core)
     from .assisted_api import register as register_assisted
     register_assisted(application,core,actor,check_period)
 
@@ -302,7 +304,7 @@ def create_app(data_dir=None, demo=False):
         return session_cookie(request, token, core.session(token))
 
     def session_cookie(request, token, data):
-        response = JSONResponse(data)
+        response = JSONResponse(data | {"assistant_enabled": application.state.assistant_enabled})
         response.set_cookie(COOKIE, token, max_age=43200, httponly=True, secure=request.url.scheme == "https" or os.environ.get("ESCRITURA_COOKIE_SECURE") == "1", samesite="strict", path="/")
         return response
 
@@ -314,7 +316,7 @@ def create_app(data_dir=None, demo=False):
 
     @application.get("/api/session")
     def session(request: Request):
-        return request.state.session
+        return request.state.session | {"assistant_enabled": application.state.assistant_enabled}
 
     @application.post("/api/setup")
     def setup(request: Request, payload: dict[str, Any] = Body(...)):
