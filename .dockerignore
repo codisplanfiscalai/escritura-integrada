@@ -56,7 +56,3 @@ frontend/dist
 !app/data/downloads/
 !app/data/downloads/index.json
 !app/data/downloads/EscritureMonitor-*-windows-x64.exe
-!app/data/downloads/EscrituraSync-*-windows-x64.exe
-!app/data/downloads/EscrituraSync-*-macos-arm64.dmg
-!app/data/downloads/EscrituraSync-*-macos-x64.dmg
-!app/data/downloads/EscrituraSync-*-linux-amd64.deb

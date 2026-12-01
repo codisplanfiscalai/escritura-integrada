@@ -23,7 +23,7 @@ jobs:
         with:
           ref: ${{ inputs.source_sha || github.sha }}
           persist-credentials: false
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: '10.0.x'
       - run: dotnet run --project monitor/Tests
@@ -37,8 +37,11 @@ jobs:
           python monitor/Installer/build.py build/monitor build/Escriture-Monitor-Windows-x64.exe --makensis "$nsis"
           if ($LASTEXITCODE) { throw 'Erro ao empacotar.' }
           .\monitor\Tests\windows-service.ps1 -Installer (Resolve-Path build/Escriture-Monitor-Windows-x64.exe)
+          (Get-FileHash build/Escriture-Monitor-Windows-x64.exe).Hash | Set-Content build/SHA256.txt -Encoding ascii
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: Escriture-Monitor-Windows-x64
-          path: build/Escriture-Monitor-Windows-x64.exe
+          path: |
+            build/Escriture-Monitor-Windows-x64.exe
+            build/SHA256.txt
           if-no-files-found: error

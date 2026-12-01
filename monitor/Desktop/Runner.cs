@@ -5,6 +5,7 @@ namespace Escriture.Monitor.Desktop;
 public sealed class Runner
 {
     readonly Dictionary<string,Folders> folders = [];
+    readonly HashSet<string> pendingFolders = [];
     public async Task<List<string>> Cycle(List<Saved> profiles, Action<string> report, CancellationToken ct)
     {
         List<string> recent = [];
@@ -35,6 +36,17 @@ public sealed class Runner
                             if (ex is HttpRequestException) break;
                         }
                     }
+                    if (api.Policy?.Folders is string[] requested && !requested.SequenceEqual(p.Folders, StringComparer.OrdinalIgnoreCase))
+                    {
+                        if (pendingFolders.Add(config.Key)) report(prefix + "Há pastas indicadas pelo portal. Abra o painel e valide o vínculo para revisá-las.");
+                    }
+                    else pendingFolders.Remove(config.Key);
+                    try { await api.ReportFolders(p.Folders, ct); }
+                    catch (HttpRequestException ex) { report(prefix + "Falha ao informar as pastas ao portal: " + ex.Message); }
+                    if (api.Policy != null) p = api.Policy.Apply(p);
+                    else p = p with { Uf = api.StateCode, Services = p.Services.Where(s =>
+                        (api.StateCode.Length > 0 || s == "NFS-e") && (!s.StartsWith("RS ") || api.StateCode == "43")
+                        && (!s.StartsWith("SC ") || api.StateCode == "42")).ToArray() };
                     if (p.Local && p.Services.Length > 0)
                         await Collect(p, queue, api, message => report(prefix + message), ct);
                     else if (!p.Local)
@@ -43,6 +55,7 @@ public sealed class Runner
                         report(prefix + "Automação no servidor • " + string.Join(", ", policies.EnumerateObject()
                             .Select(v => v.Name + (v.Value.GetProperty("enabled").GetBoolean() ? " habilitada" : " desabilitada"))));
                     }
+
                 }
                 finally { recent.AddRange(queue.Recent().Select(row => prefix + row)); }
             }

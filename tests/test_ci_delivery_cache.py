@@ -120,8 +120,8 @@ class FullDeliveryTests(unittest.TestCase):
         self.assertEqual(delivery_mode('develop'), 'full')
         self.assertEqual(delivery_mode('main'), 'full')
 
-    def test_sync_delivery_uses_complete_action_commits(self):
-        workflow = ROOT / '.github/workflows/agent-delivery.yml'
+    def test_monitor_delivery_uses_complete_action_commits(self):
+        workflow = ROOT / '.github/workflows/monitor-desktop.yml'
         actions = re.findall(r'^\s*(?:-\s+)?uses:\s*(\S+)', workflow.read_text(encoding='utf-8'), re.M)
         self.assertTrue(actions)
         for action in actions:

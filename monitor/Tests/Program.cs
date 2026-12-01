@@ -35,6 +35,17 @@ try
         return;
     }
     var profile = new Profile("https://escriture.example/",new(1,"12345678000195","test"),[temp],true,"","35",[],true);
+    using (var monitor = new Gateway("https://escriture.example", "fixture", new Mock(req =>
+    {
+        Assert(req.RequestUri!.AbsolutePath == "/integrations/v1/monitor/binding", "rota do Monitor");
+        return Task.FromResult<HttpContent>(new StringContent("""{"company_name":"Empresa fictícia","uf":"29","company_id":1,"establishment":"12345678000195","installation_id":"test","monitor_settings":{"mode":"local","services":["NF-e"],"science":false,"uf":"29","folders":["C:\\Fiscal"]},"registered_folders":null}"""));
+    })))
+    {
+        Assert(await monitor.Identify(ct) == profile.Binding, "vínculo da política");
+        var effective = monitor.Policy!.Apply(profile);
+        Assert(effective.Managed && effective.Services.SequenceEqual(["NF-e"]) && effective.Uf=="29" && !effective.AutoScience, "política fiscal do portal");
+        Assert(effective.Folders == profile.Folders && effective.Certificate == profile.Certificate, "acesso local preservado");
+    }
     string path = Path.Combine(temp,"fila.db");
     using var queue = new Queue(path);
     byte[] raw = "<nota/>"u8.ToArray();

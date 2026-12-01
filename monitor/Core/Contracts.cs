@@ -6,7 +6,11 @@ using System.Text.RegularExpressions;
 namespace Escriture.Monitor;
 
 public sealed record Binding(int Company, string TaxId, string Installation);
-public sealed record Profile(string Origin, Binding Binding, string[] Folders, bool Local, string Certificate, string Uf, string[] Services, bool AutoScience = true);
+public sealed record Profile(string Origin, Binding Binding, string[] Folders, bool Local, string Certificate, string Uf, string[] Services, bool AutoScience = true, bool Managed = false);
+public sealed record MonitorPolicy(string Mode, string[] Services, string Uf, bool Science, string[]? Folders)
+{
+    public Profile Apply(Profile profile) => profile with { Local = Mode == "local", Services = Services, Uf = Uf, AutoScience = Science, Managed = true };
+}
 public sealed record Item(string Hash, string Name, byte[] Data, string Protocol);
 public sealed record Document(string Name, byte[] Data);
 public sealed record Page(long Cursor, TimeSpan Delay, List<Document> Documents);
@@ -32,14 +36,18 @@ public sealed class Gateway : IDisposable
 {
     readonly HttpClient http;
     public Uri Origin { get; }
+    public string CompanyName { get; private set; } = "";
+    public string StateCode { get; private set; } = "";
+    public MonitorPolicy? Policy { get; private set; }
+    public string[]? RegisteredFolders { get; private set; }
     public Gateway(string address, string token, HttpMessageHandler? handler = null)
     {
         if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
-            uri.UserInfo != "" || (uri.PathAndQuery != "/" && uri.PathAndQuery.TrimEnd('/') != "/integrations/v1/sync") || uri.Fragment != "")
+            uri.UserInfo != "" || (uri.PathAndQuery != "/" && uri.PathAndQuery.TrimEnd('/') is not ("/integrations/v1/sync" or "/integrations/v1/monitor")) || uri.Fragment != "")
             throw new ArgumentException("Informe a origem HTTPS do Escriture, sem caminho.");
         Origin = new Uri(uri.GetLeftPart(UriPartial.Authority));
         http = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
-            { BaseAddress = new Uri(Origin, "integrations/v1/sync/"), Timeout = TimeSpan.FromSeconds(45) };
+            { BaseAddress = new Uri(Origin, "integrations/v1/monitor/"), Timeout = TimeSpan.FromSeconds(45) };
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
     }
     async Task<JsonElement> Request(HttpRequestMessage request, CancellationToken ct)
@@ -56,12 +64,25 @@ public sealed class Gateway : IDisposable
     public async Task<Binding> Identify(CancellationToken ct)
     {
         var row = await Request(new(HttpMethod.Get, "binding"), ct);
+        CompanyName = row.GetProperty("company_name").GetString() ?? "";
+        StateCode = row.GetProperty("uf").GetString() ?? "";
+        Policy = row.GetProperty("monitor_settings").Deserialize<MonitorPolicy>(JsonSerializerOptions.Web);
+        RegisteredFolders = row.GetProperty("registered_folders").Deserialize<string[]>();
         return new(row.GetProperty("company_id").GetInt32(), row.GetProperty("establishment").GetString()!,
             row.GetProperty("installation_id").GetString()!);
     }
+    public async Task ReportFolders(string[] folders, CancellationToken ct)
+    {
+        if (RegisteredFolders != null && RegisteredFolders.SequenceEqual(folders, StringComparer.OrdinalIgnoreCase)) return;
+        using var request = new HttpRequestMessage(HttpMethod.Post, "folders")
+        {
+            Content = System.Net.Http.Json.JsonContent.Create(new { folders })
+        };
+        await Request(request, ct);
+    }
     public async Task<JsonElement> FiscalStatus(Binding binding, CancellationToken ct)
     {
-        var row = await Request(new(HttpMethod.Get, "monitor/fiscal"), ct);
+        var row = await Request(new(HttpMethod.Get, "fiscal"), ct);
         if (row.GetProperty("establishment").GetString() != binding.TaxId) throw new InvalidDataException("Estabelecimento fiscal divergente.");
         return row.GetProperty("services");
     }

@@ -28,7 +28,9 @@ ASSISTED_TABLES = {name for name in _assisted_catalog['tables'] if name.startswi
 TABLE_INTRODUCED = {
     name: (3 if name in ASSISTED_TABLES else 5) for name in _assisted_catalog['tables']
 }
-TABLE_INTRODUCED.update(intake_bindings=6, sync_installations=7)
+TABLE_INTRODUCED.update(intake_bindings=6, sync_installations=7, monitor_settings=8, monitor_computers=8)
+MODEL['tables']['monitor_computers'] = {'columns': ['credential', 'folders'], 'identity': None}
+MODEL['tables']['monitor_settings'] = {'columns': ['credential', 'version', 'policy'], 'identity': None}
 
 
 ACCOUNTING_RESPONSIBILITY_TABLES = {
@@ -117,7 +119,8 @@ def migrations():
             Migration(4,'accounting_responsibility',((DATA/'005_accounting_responsibility.sql').read_text(),)),
             Migration(5,'intake_tables',((DATA/'006_intake_tables.sql').read_text(),)),
             Migration(6,'intake_bindings',((DATA/'004_intake_bindings.sql').read_text(),)),
-            Migration(7,'sync_installations',((DATA/'005_sync_installations.sql').read_text(),)))
+            Migration(7,'sync_installations',((DATA/'005_sync_installations.sql').read_text(),)),
+            Migration(8,'monitor_settings',((DATA/'008_monitor_settings.sql').read_text(),)))
 
 
 def reset_sequences(conn, reservations=None, version=None, *, tables=None):
