@@ -58,6 +58,26 @@ public static class Settings
         Save(imported);
     }
     static readonly string FileName = Path.Combine(Home, "empresas.json");
+    public static string ReviewFile => Path.Combine(Home,"conferir-configuracao");
+    sealed record Enrollment(string Origin, string Token, int Company, string TaxId, string Installation, string Uf);
+    // Called under the collection lock, as the configured Windows identity.
+    public static void ImportEnrollment()
+    {
+        string path = Path.Combine(Home, "vinculo-inicial.bin");
+        if (!File.Exists(path)) return;
+        byte[] payload = ProtectedData.Unprotect(File.ReadAllBytes(path), null, DataProtectionScope.LocalMachine);
+        try
+        {
+            var initial = JsonSerializer.Deserialize<Enrollment>(payload) ?? throw new InvalidDataException("Vínculo inicial inválido.");
+            var profile = new Profile(new Uri(initial.Origin).AbsoluteUri, new(initial.Company, initial.TaxId, initial.Installation),
+                [], true, "", initial.Uf, []);
+            var saved = Saved.Create(profile, initial.Token);
+            var profiles = Load();
+            if (!profiles.Any(p => p.Key == saved.Key)) { profiles.Add(saved); Save(profiles); }
+            File.Delete(path);
+        }
+        finally { CryptographicOperations.ZeroMemory(payload); }
+    }
     public static List<Saved> Load()
     {
 

@@ -15,6 +15,28 @@ class SyncAgentTests(unittest.TestCase):
         fixtures.CoreApiTests.scope,
     )
 
+    def test_branch_state_follows_registration(self):
+        self.a = self.create_company("MONITORMATRIZ", "123456780001")
+        self.activate(self.a["id"])
+        base = self.scope("/integrations/monitor")
+        branch_tax = "123456780002" + fixtures.cnpj_digits("123456780002")
+        response = self.client.post(self.scope("/masters/establishment"), json=dict(
+            code="FILIAL", name="Filial na Bahia", tax_id=branch_tax, data={"state":"BA"}))
+        self.assertEqual(response.status_code, 201, response.text)
+        unit, = self.client.get(base).json()["units"]
+        self.assertEqual(unit["uf"], "29")
+        result = self.client.post(base, json=dict(name="Filial", unit=unit["id"], policy=dict(
+            mode="local", services=["NF-e"], science=True, uf="35")))
+        self.assertEqual(result.status_code, 201, result.text)
+        headers = {"Authorization": "Bearer " + result.json()["token"]}
+        def binding():
+            return self.client.get("/integrations/v1/monitor/binding", headers=headers).json()
+        self.assertEqual(binding()["monitor_settings"]["uf"], "29")
+        with self.core.db.transaction() as conn:
+            conn.execute("UPDATE masters SET data_json=? WHERE company_id=? AND id=?",
+                         ('{"state":"SC"}', self.a["id"], unit["id"]))
+        self.assertEqual(binding()["monitor_settings"]["uf"], "42")
+
     def test_company_setup_rotation_revocation_and_detached_receipt(self):
         self.a = self.create_company("SINCRONIZA", "123456780001")
         self.activate(self.a["id"])

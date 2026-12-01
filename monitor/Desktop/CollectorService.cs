@@ -73,6 +73,7 @@ public sealed class CollectorService : ServiceBase
                 {
                     using var lease = await Settings.Lock(ct);
                     if (!Settings.Dedicated) Settings.ImportPrevious();
+                    Settings.ImportEnrollment();
                     var profiles = Settings.Load();
                     Watch(profiles);
                     if (File.Exists(PauseFile)) state = "Coleta pausada";

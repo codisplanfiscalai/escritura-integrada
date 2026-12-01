@@ -40,6 +40,7 @@ public partial class MainWindow : Window
         {
             using var lease = await Settings.Lock(stop.Token);
             Settings.ImportPrevious();
+            Settings.ImportEnrollment();
             profiles=Settings.Load(); Refresh(null);
         }
         catch (OperationCanceledException) when(stop.IsCancellationRequested) { }
@@ -52,7 +53,7 @@ public partial class MainWindow : Window
         Profiles.SelectedItem = selected ?? profiles.FirstOrDefault();
         if (Profiles.SelectedItem == null) Clear();
     }
-    public bool NeedsCompany => IsEnabled && profiles.Count == 0;
+    public bool NeedsCompany => IsEnabled && (profiles.Count == 0 || File.Exists(Settings.ReviewFile));
     CheckBox[] ServiceBoxes => [Nfe, Cte, Nfse, RsNfe, RsNfce, RsCte, ScNfe];
     void Clear()
     {
@@ -123,6 +124,7 @@ public partial class MainWindow : Window
             using var lease = await Settings.Lock(stop.Token);
             var updated = Settings.Load().Where(s => s.Key != saved.Key).Append(saved).ToList();
             Settings.Save(updated);
+            File.Delete(Settings.ReviewFile);
             profiles = updated; Refresh(saved);
             Status.Text = "Vínculo validado e configuração salva para " + binding.TaxId;
         }

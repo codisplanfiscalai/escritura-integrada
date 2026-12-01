@@ -48,7 +48,7 @@ Function AccountPage
   Pop $Named
   ${NSD_CreateLabel} 8u 88u 94% 36u "Usa o A1 pessoal e as permissões de rede dessa conta. O Windows solicitará a credencial durante a instalação."
   Pop $0
-  ${NSD_CreateLabel} 0 130u 100% 32u "Ao concluir, o Monitor abrirá o vínculo da empresa na sessão da conta responsável. Tenha o token emitido em Empresas → Monitor Escriture."
+  ${NSD_CreateLabel} 0 130u 100% 32u "Em seguida, informe o token emitido em Empresas → Monitor Escriture para vincular a empresa antes de iniciar o serviço."
   Pop $0
   nsDialogs::Show
 FunctionEnd
