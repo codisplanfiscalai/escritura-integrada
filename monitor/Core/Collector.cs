@@ -8,7 +8,6 @@ public sealed class Collector(Func<string, X509Certificate2> openCertificate)
 {
     readonly Dictionary<string,Folders> folders = [];
     readonly HashSet<string> pendingFolders = [];
-    readonly Dictionary<string,DateTimeOffset> resume = [];
     public async Task<List<string>> Cycle(IEnumerable<Installation> profiles, Action<string> report, CancellationToken ct)
     {
         List<string> recent = [];
@@ -23,7 +22,7 @@ public sealed class Collector(Func<string, X509Certificate2> openCertificate)
                 await scan.Scan(p, queue, message => report(prefix + message), ct);
                 try
                 {
-                    if (resume.TryGetValue(config.QueueFile, out var until) && until > DateTimeOffset.UtcNow) continue;
+                    if (queue.ResumeAfter() > Queue.Now) continue;
                     using var api = new Gateway(p.Origin, config.Token());
                     if (await api.Identify(ct) != p.Binding) throw new InvalidDataException("Token vinculado a outra instalação.");
                     for (int i = 0; i < 100 && queue.Next() is Item item; i++)
@@ -35,20 +34,19 @@ public sealed class Collector(Func<string, X509Certificate2> openCertificate)
                         }
                         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                         {
-                            if (ex is Backoff retry) resume[config.QueueFile] = retry.Until;
+                            if (ex is Backoff) throw;
                             queue.Retry(item, ex.Message);
                             report(prefix + item.Name + " — " + ex.Message);
                             if (ex is HttpRequestException) break;
                         }
                     }
-                    if (resume.GetValueOrDefault(config.QueueFile) > DateTimeOffset.UtcNow) continue;
                     if (api.Policy?.Folders is string[] requested && !requested.SequenceEqual(p.Folders, Folders.PathComparer))
                     {
                         if (pendingFolders.Add(config.QueueFile)) report(prefix + "Há pastas indicadas pelo portal. Abra o painel e valide o vínculo para revisá-las.");
                     }
                     else pendingFolders.Remove(config.QueueFile);
                     try { await api.ReportFolders(p.Folders, ct); }
-                    catch (HttpRequestException ex) { report(prefix + "Falha ao informar as pastas ao portal: " + ex.Message); }
+                    catch (HttpRequestException ex) when (ex is not Backoff) { report(prefix + "Falha ao informar as pastas ao portal: " + ex.Message); }
                     if (api.Policy != null) p = api.Policy.Apply(p);
                     else p = p with { Uf = api.StateCode, Services = p.Services.Where(s =>
                         (api.StateCode.Length > 0 || s == "NFS-e") && (!s.StartsWith("RS ") || api.StateCode == "43")
@@ -63,9 +61,9 @@ public sealed class Collector(Func<string, X509Certificate2> openCertificate)
                     }
 
                 }
+                catch (Backoff ex) { queue.PauseRemote(ex.Until); report(prefix + ex.Message); }
                 finally { recent.AddRange(queue.Recent().Select(row => prefix + row)); }
             }
-            catch (Backoff ex) { resume[config.QueueFile] = ex.Until; report(prefix + ex.Message); }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested) { report(prefix + ex.Message); }
         }
         return recent;

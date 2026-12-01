@@ -69,6 +69,13 @@ try
     await TransitionTests.Run(temp,profile);
     string path = Path.Combine(temp,"fila.db");
     using var queue = new Queue(path);
+    var later = DateTimeOffset.UtcNow.AddMinutes(2);
+    queue.PauseRemote(later);
+    using (var restored = new Queue(path))
+    {
+        restored.PauseRemote(DateTimeOffset.UtcNow.AddSeconds(1));
+        Assert(restored.ResumeAfter() == later.ToUnixTimeSeconds(), "Retry-After conservado ao reiniciar");
+    }
     byte[] raw = "<nota/>"u8.ToArray();
     string xml = Path.Combine(temp,"nota.xml");
     File.WriteAllBytes(xml, raw);

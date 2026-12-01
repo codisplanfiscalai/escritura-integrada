@@ -8,6 +8,7 @@ import socket
 import subprocess
 from tempfile import TemporaryDirectory
 
+import httpx
 import uvicorn
 
 from app import intake
@@ -32,6 +33,61 @@ def certificates(folder):
     for command in commands:
         subprocess.run(['openssl', *command], check=True, capture_output=True)
     return cert, private, server
+
+
+async def client_delivery(folder, origin, token, installation, ca, xml):
+    """Usa o executável do operador e recebe pelo ERP, até o recibo final na estação."""
+    env = os.environ | {'ESCRITURE_MONITOR_DATA': str(folder / 'estacao'), 'SSL_CERT_FILE': str(ca)}
+    await asyncio.to_thread(subprocess.run, ['dotnet', 'build', 'monitor/Client', '--nologo'], check=True, timeout=120)
+    binary = ['dotnet', 'monitor/Client/bin/Debug/net10.0/escriture-monitor.dll']
+
+    async def command(*args, stdin=None):
+        result = await asyncio.to_thread(subprocess.run, [*binary, *args], input=stdin, text=True,
+                                         capture_output=True, env=env, timeout=30)
+        if result.returncode:
+            raise RuntimeError(f'Falha ao executar {args[0]}: {result.stderr}')
+        return result.stdout.strip()
+
+    await command('vincular', origin, stdin=token+'\n')
+    erp = await command('emitir-origem', installation, 'api', 'ERP sintético')
+    with socket.socket() as listener:
+        listener.bind(('127.0.0.1', 0))
+        port = listener.getsockname()[1]
+    await command('porta', str(port))
+    endpoint = f'http://127.0.0.1:{port}'
+    service = await asyncio.create_subprocess_exec(*binary, 'executar', env=env,
+                                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        async with httpx.AsyncClient(base_url=endpoint, timeout=5, headers={'Authorization': 'Bearer '+erp},
+                                     trust_env=False) as http:
+            async with asyncio.timeout(20):
+                while True:
+                    if service.returncode is not None:
+                        raise RuntimeError('O Monitor encerrou antes de abrir a recepção local.')
+                    try:
+                        accepted = await http.post('/v1/arquivos?filename=erp.xml', content=xml)
+                        break
+                    except httpx.ConnectError:
+                        await asyncio.sleep(0.2)
+            assert accepted.status_code == 202
+            digest = hashlib.sha256(xml).hexdigest()
+            assert accepted.json()['protocolo_local'] == digest
+            async with asyncio.timeout(125):
+                while True:
+                    receipt = (await http.get('/v1/recibos/'+digest)).raise_for_status().json()
+                    if receipt['estado'] == 'concluido':
+                        assert receipt['protocolo_escritura']
+                        break
+                    await asyncio.sleep(0.5)
+    finally:
+        if service.returncode is None:
+            service.terminate()
+            try:
+                await asyncio.wait_for(service.wait(), 10)
+            except TimeoutError:
+                service.kill()
+                await service.wait()
+    assert 'concluido' in await command('fila', installation)
 
 
 async def verify():
@@ -69,6 +125,7 @@ async def verify():
             env = os.environ | {'MONITOR_TEST_TOKEN': response.json()['token'], 'SSL_CERT_FILE': str(ca)}
             await asyncio.to_thread(subprocess.run, ['dotnet', 'run', '--project', 'monitor/Tests', '--',
                                     '--https', origin, str(source)], env=env, check=True, timeout=170)
+            await client_delivery(folder, origin, response.json()['token'], response.json()['id'], ca, xml)
             with case.core.db.read() as conn:
                 batches = conn.execute('SELECT raw,sha,state FROM intake_batches WHERE company_id=?', (case.a['id'],)).fetchall()
                 assert len(batches) == 1

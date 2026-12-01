@@ -42,7 +42,9 @@ def build(source, output, platform):
             subprocess.run(['dpkg-deb', '--root-owner-group', '-Zgzip', '--build', root, output], check=True)
         else:
             arch = 'arm64' if platform == 'macos-arm64' else 'x86_64'
-            subprocess.run(['lipo', '-verify_arch', arch, app / 'escriture-monitor'], check=True)
+            actual = subprocess.check_output(['lipo', '-archs', app / 'escriture-monitor'], text=True).split()
+            if actual != [arch]:
+                raise ValueError(f'Executável macOS para {actual}; esperado {arch}.')
             subprocess.run(['pkgbuild', '--root', root, '--install-location', '/', '--ownership', 'recommended',
                             '--identifier', 'br.com.escriture.monitor', '--version', VERSION, output], check=True)
 

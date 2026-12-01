@@ -61,6 +61,11 @@ else
 <key>ThrottleInterval</key><integer>15</integer>
 </dict></plist>
 EOF
+    user_home=$(dscl /Search -read "/Users/$account" NFSHomeDirectory)
+    user_home=${user_home#NFSHomeDirectory: }
+    case "$user_home" in /*) ;; *) echo 'Diretório pessoal da conta indisponível.' >&2; exit 1 ;; esac
+    plutil -insert EnvironmentVariables -dictionary "$tmp"
+    plutil -insert EnvironmentVariables.HOME -string "$user_home" "$tmp"
     plutil -lint "$tmp"
     chmod 644 "$tmp"
     mv -f "$tmp" "$plist"

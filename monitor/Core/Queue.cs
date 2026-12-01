@@ -17,6 +17,7 @@ public sealed partial class Queue : IDisposable
           protocol TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT 'pendente', due INTEGER DEFAULT 0, detail TEXT DEFAULT '');
         CREATE TABLE IF NOT EXISTS local_sources(id TEXT PRIMARY KEY, name TEXT NOT NULL, channel TEXT NOT NULL, digest TEXT UNIQUE NOT NULL, active INTEGER NOT NULL DEFAULT 1);
         CREATE TABLE IF NOT EXISTS local_captures(source TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY(source,hash));
+        CREATE TABLE IF NOT EXISTS remote_pause(id INTEGER PRIMARY KEY CHECK(id=1),until INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS files_due ON files(due) WHERE state IN ('pendente','enviado');
         CREATE TABLE IF NOT EXISTS science(access_key TEXT PRIMARY KEY, expires INTEGER, state TEXT, signed_xml TEXT, lot TEXT);
         CREATE TABLE IF NOT EXISTS fiscal(service TEXT PRIMARY KEY, cursor INTEGER NOT NULL, due INTEGER NOT NULL);
@@ -78,6 +79,15 @@ public sealed partial class Queue : IDisposable
         tx.Commit();
     }
     public static long Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    public long ResumeAfter()
+    {
+        using var cmd = Command("SELECT until FROM remote_pause WHERE id=1");
+        return cmd.ExecuteScalar() is long until ? until : 0;
+    }
+    public void PauseRemote(DateTimeOffset until) => Run("""
+        INSERT INTO remote_pause(id,until) VALUES(1,$p0)
+        ON CONFLICT(id) DO UPDATE SET until=MAX(until,excluded.until)
+        """, Math.Max(Now + 1, until.ToUnixTimeSeconds()));
     public Item? Next()
     {
         using var cmd = Command("SELECT hash,filename,CASE WHEN protocol='' THEN data END,protocol FROM files WHERE state IN ('pendente','enviado') AND due <= $p0 ORDER BY due,rowid LIMIT 1", Now);
