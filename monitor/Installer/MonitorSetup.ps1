@@ -92,9 +92,12 @@ try {
                 $credential=$ServiceCredential
             } else {
                 if ($Silent) { throw 'A instalação com conta Windows requer a credencial interativa.' }
-                $credential=Get-Credential -UserName ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -Message 'Conta Windows do serviço Escriture Monitor (senha da conta, inclusive antes do login)'
+                $credential=Get-Credential -Message 'Informe COMPUTADOR\usuário ou DOMÍNIO\usuário e a senha da conta que executará o serviço Escriture Monitor antes do login.'
             }
             if (!$credential) { throw 'Configuração da conta cancelada.' }
+            if ($credential.UserName.StartsWith('.\')) {
+                $credential=[Management.Automation.PSCredential]::new($env:COMPUTERNAME+$credential.UserName.Substring(1), $credential.Password)
+            }
             $accountSid=([Security.Principal.NTAccount]::new($credential.UserName)).Translate([Security.Principal.SecurityIdentifier]).Value
             $operator=$accountSid
         }
