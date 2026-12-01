@@ -8,6 +8,9 @@ from Cryptodome.PublicKey import ECC
 from Cryptodome.Signature import DSS
 import json
 import os
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -103,6 +106,29 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(row['sha256'], sha256(raw).hexdigest())
             self.assertEqual(client.get(feed + 'packages/' + row['sha256']).content, raw)
             self.assertEqual(client.get(feed + 'packages/' + '0' * 64).status_code, 404)
+
+    @unittest.skipUnless(sys.platform == 'linux' and shutil.which('docker'), 'Requer Docker Linux')
+    def test_docker_context_contains_catalog_and_verified_installers(self):
+        context = self.root / 'context'
+        downloads = context / 'app/data/downloads'
+        monitor = self.source / 'Escriture-Monitor-Windows-x64'
+        monitor.mkdir()
+        (monitor / 'Escriture-Monitor-Windows-x64.exe').write_bytes(b'monitor')
+        prepare(self.source, downloads, '0.5.0', monitor=True)
+        (downloads / 'outro.exe').write_bytes(b'fora do pacote')
+        shutil.copyfile(Path(__file__).resolve().parents[1] / '.dockerignore', context / '.dockerignore')
+        exported = self.root / 'exported'
+        subprocess.run(
+            ['docker', 'buildx', 'build', '--network=none', '--file', '-',
+             '--output', f'type=local,dest={exported}', str(context)],
+            input='FROM scratch\nCOPY app/ /app/\n', text=True, check=True, timeout=120,
+        )
+        copied = exported / 'app/data/downloads'
+        rows = installers.catalog(copied)
+        self.assertEqual(rows, installers.catalog(downloads))
+        self.assertEqual({path.name for path in copied.iterdir()}, {'index.json', *(row['name'] for row in rows)})
+        for row in rows:
+            self.assertEqual(sha256((copied / row['name']).read_bytes()).hexdigest(), row['sha256'])
 
     def test_sync_windows_asset_from_a_different_version_aborts_staging(self):
         with self.assertRaisesRegex(ValueError, 'não corresponde à versão 0.6.0'):
