@@ -40,13 +40,16 @@ jobs:
           $app = Start-Process "$target\Escriture.Monitor.exe" -PassThru
           try {
             if (!$app.WaitForInputIdle(20000)) { throw 'Janela indisponível.' }
-            $limit = (Get-Date).AddSeconds(20)
-            while (!$app.HasExited -and !$app.MainWindowHandle -and (Get-Date) -lt $limit) {
-              Start-Sleep -Milliseconds 250
+            $limit = (Get-Date).AddSeconds(30)
+            do {
               $app.Refresh()
+              if ($app.HasExited) { throw "Monitor encerrou com código $($app.ExitCode)." }
+              if ($app.MainWindowHandle.ToInt64() -ne 0 -and $app.MainWindowTitle -eq 'Escriture Monitor') { break }
+              Start-Sleep -Milliseconds 250
+            } while ((Get-Date) -lt $limit)
+            if ($app.MainWindowTitle -ne 'Escriture Monitor') {
+              throw "Janela esperada ausente. Handle $($app.MainWindowHandle), título '$($app.MainWindowTitle)'."
             }
-            if ($app.HasExited -or !$app.MainWindowHandle) { throw 'Monitor não abriu.' }
-            if ($app.MainWindowTitle -ne 'Escriture Monitor') { throw 'Identidade da janela divergente.' }
           } finally {
             if (!$app.HasExited) { $app.CloseMainWindow(); $app.WaitForExit(10000) }
           }
