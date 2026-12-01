@@ -71,6 +71,17 @@ def register(app, db, service, bearer):
                 policy_ttl=900,
             )
 
+    @app.get(BASE + "/monitor/fiscal")
+    def monitor_fiscal(request: Request):
+        with db.transaction() as conn:
+            cid, _, establishment, _ = access(conn, bearer(request), True)
+            automation = app.state.reception_automation
+            target = company_row(conn, cid)["tax_id"]
+            return {
+                "establishment": establishment,
+                "services": automation.monitor_status(conn, cid, establishment, target),
+            }
+
     @app.post(BASE + "/files", status_code=202)
     async def upload(request: Request, filename: str):
         token = bearer(request)

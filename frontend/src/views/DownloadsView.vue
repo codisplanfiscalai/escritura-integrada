@@ -9,7 +9,8 @@ const tab = ref('files'), files = ref([]), bundled = ref([]), audit = ref(null);
 const loading = ref(false), error = ref('');
 const admin = computed(() => state.session?.user?.role === 'admin' && !state.session?.demo);
 const tabs = [{id:'files',label:'Instaladores'},{id:'audit',label:'Armazenamento e histórico'}];
-const products = {sync:'Escritura Sync',escritura:'Escritura Integrada'};
+const origin = window.location.origin;
+const products = {monitor:'Escriture Monitor',sync:'Escritura Sync',escritura:'Escritura Integrada'};
 const platforms = {'windows-x64':'Windows 64 bits','macos-arm64':'macOS Apple Silicon',
   'macos-x64':'macOS Intel','linux-amd64':'Linux amd64'};
 const number = new Intl.NumberFormat('pt-BR', {maximumFractionDigits:1});
@@ -58,8 +59,8 @@ onActivated(()=>refresh());
             <div class="table-scroll"><table><thead><tr><th>Plataforma</th><th>Versão</th><th>Tamanho</th><th>Instalador</th></tr></thead>
               <tbody><tr v-for="file in files.filter(f=>f.product===product)" :key="file.name">
                 <td>{{ platforms[file.platform] }}</td><td>{{ file.version }} <small>{{ bundled.includes(file.name) ? 'Atual' : 'Anterior' }}</small></td><td>{{ size(file.size) }}</td>
-                <td><a class="button" :href="'/api/downloads/'+encodeURIComponent(file.name)+'?sha256='+file.sha256" :title="'SHA-256 '+file.sha256" download>
-                  <Icon name="download"/> {{ file.name.endsWith('.zip') ? 'Baixar ZIP portátil' : 'Baixar instalador' }}</a></td>
+                <td><a class="button" :href="file.product==='monitor' ? '/api/downloads/monitor/package/windows-x64?origin='+encodeURIComponent(origin)+'&sha256='+file.sha256 : '/api/downloads/'+encodeURIComponent(file.name)+'?sha256='+file.sha256" :title="'SHA-256 '+file.sha256" download>
+                  <Icon name="download"/> {{ file.product==='monitor' ? 'Baixar Monitor para esta instalação' : file.name.endsWith('.zip') ? 'Baixar ZIP portátil' : 'Baixar instalador' }}</a></td>
               </tr></tbody></table></div>
           </section>
         </template>

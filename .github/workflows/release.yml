@@ -407,9 +407,17 @@ jobs:
     with:
       source_sha: ${{ needs.prepare.outputs.source_sha }}
 
+  monitor-installer:
+    name: Distribuição do Escriture Monitor
+    needs: prepare
+    if: needs.prepare.outputs.needs_release == 'true'
+    uses: ./.github/workflows/monitor-desktop.yml
+    with:
+      source_sha: ${{ needs.prepare.outputs.source_sha }}
+
   docker:
     name: Construção e smoke Docker sem publicação
-    needs: [prepare, sync-installers]
+    needs: [prepare, sync-installers, monitor-installer]
     if: needs.prepare.outputs.needs_release == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -430,9 +438,13 @@ jobs:
         with:
           pattern: Escritura-Sync-*
           path: build/distribution
-      - name: Incorporar os instaladores do Sync à imagem GHCR
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: Escriture-Monitor-Windows-x64
+          path: build/distribution/Escriture-Monitor-Windows-x64
+      - name: Incorporar os instaladores à imagem GHCR
         run: |
-          python -m scripts.ci.stage_downloads --source build/distribution --output app/data/downloads
+          python -m scripts.ci.stage_downloads --source build/distribution --output app/data/downloads --monitor
           python scripts/build_images.py validate --version "$RELEASE_VERSION" --channel "$RELEASE_CHANNEL" --revision "$SOURCE_SHA" --output artifacts/images-validated.json --export-handoff artifacts/image-handoff
       - name: Conferir as quatro plataformas do Sync e seus SHA-256
         run: |
@@ -441,9 +453,14 @@ jobs:
           import hashlib
           from app.installers import BUNDLE, catalog
           extensions = {"windows-x64": ".exe", "macos-arm64": ".dmg", "macos-x64": ".dmg", "linux-amd64": ".deb"}
-          files = catalog()
+          rows = catalog()
+          files = [r for r in rows if r["product"] == "sync"]
+          monitor, = [r for r in rows if r["product"] == "monitor"]
+          assert monitor["platform"] == "windows-x64"
+          with (BUNDLE / monitor["name"]).open("rb") as source:
+              assert hashlib.file_digest(source, "sha256").hexdigest() == monitor["sha256"]
           assert len(files) == len(extensions) and {item["platform"] for item in files} == set(extensions), files
-          names = {"index.json"}
+          names = {"index.json", monitor["name"]}
           for item in files:
               name = "EscrituraSync-{}-{}{}".format(item["version"], item["platform"], extensions[item["platform"]])
               assert item["product"] == "sync" and item["name"] == name, item

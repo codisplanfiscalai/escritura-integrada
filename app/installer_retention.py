@@ -9,12 +9,13 @@ from .core import DomainError
 from .maintenance import version_key
 
 SUFFIXES = {
+    'monitor': {'windows-x64.exe': 'windows-x64'},
     'sync': {'windows-x64.exe': 'windows-x64', 'macos-arm64.dmg': 'macos-arm64',
              'macos-x64.dmg': 'macos-x64', 'linux-amd64.deb': 'linux-amd64'},
     'escritura': {'windows-x64-setup.exe': 'windows-x64', 'windows-x64.zip': 'windows-x64',
                   'macos-arm64.pkg': 'macos-arm64', 'macos-x64.pkg': 'macos-x64'},
 }
-PREFIX = {'sync': 'EscrituraSync-', 'escritura': 'EscrituraIntegrada-'}
+PREFIX = {'monitor': 'EscritureMonitor-', 'sync': 'EscrituraSync-', 'escritura': 'EscrituraIntegrada-'}
 
 
 @dataclass(frozen=True)

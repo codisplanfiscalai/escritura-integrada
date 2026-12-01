@@ -1,0 +1,97 @@
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace Escriture.Monitor;
+
+public sealed record Binding(int Company, string TaxId, string Installation);
+public sealed record Profile(string Origin, Binding Binding, string[] Folders, bool Local, string Certificate, string Uf, string[] Services, bool AutoScience = true);
+public sealed record Item(string Hash, string Name, byte[] Data, string Protocol);
+public sealed record Document(string Name, byte[] Data);
+public sealed record Page(long Cursor, TimeSpan Delay, List<Document> Documents);
+public static class Content
+{
+    public const int Limit = 8 * 1024 * 1024;
+    public static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+    public static async Task<byte[]> Read(Stream stream, int limit, CancellationToken ct)
+    {
+        using var buffer = new MemoryStream();
+        byte[] part = new byte[32768];
+        int n;
+        while ((n = await stream.ReadAsync(part, ct)) > 0)
+        {
+            if (buffer.Length + n > limit) throw new InvalidDataException("Conteúdo excede o limite de tamanho.");
+            buffer.Write(part, 0, n);
+        }
+        return buffer.ToArray();
+    }
+}
+
+public sealed class Gateway : IDisposable
+{
+    readonly HttpClient http;
+    public Uri Origin { get; }
+    public Gateway(string address, string token, HttpMessageHandler? handler = null)
+    {
+        if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
+            uri.UserInfo != "" || (uri.PathAndQuery != "/" && uri.PathAndQuery.TrimEnd('/') != "/integrations/v1/sync") || uri.Fragment != "")
+            throw new ArgumentException("Informe a origem HTTPS do Escriture, sem caminho.");
+        Origin = new Uri(uri.GetLeftPart(UriPartial.Authority));
+        http = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+            { BaseAddress = new Uri(Origin, "integrations/v1/sync/"), Timeout = TimeSpan.FromSeconds(45) };
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+    }
+    async Task<JsonElement> Request(HttpRequestMessage request, CancellationToken ct)
+    {
+        using (request)
+        using (var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct))
+        {
+            response.EnsureSuccessStatusCode();
+            using var body = await response.Content.ReadAsStreamAsync(ct);
+            using var result = JsonDocument.Parse(await Content.Read(body, Content.Limit, ct));
+            return result.RootElement.Clone();
+        }
+    }
+    public async Task<Binding> Identify(CancellationToken ct)
+    {
+        var row = await Request(new(HttpMethod.Get, "binding"), ct);
+        return new(row.GetProperty("company_id").GetInt32(), row.GetProperty("establishment").GetString()!,
+            row.GetProperty("installation_id").GetString()!);
+    }
+    public async Task<JsonElement> FiscalStatus(Binding binding, CancellationToken ct)
+    {
+        var row = await Request(new(HttpMethod.Get, "monitor/fiscal"), ct);
+        if (row.GetProperty("establishment").GetString() != binding.TaxId) throw new InvalidDataException("Estabelecimento fiscal divergente.");
+        return row.GetProperty("services");
+    }
+    static void Check(JsonElement row, Binding binding, string sha, string field)
+    {
+        if (row.GetProperty("company_id").GetInt32() != binding.Company ||
+            row.GetProperty("establishment").GetString() != binding.TaxId || row.GetProperty(field).GetString() != sha)
+            throw new InvalidDataException("Recibo incompatível com a empresa ou com o conteúdo enviado.");
+    }
+    public async Task<string> Send(Item item, Binding binding, CancellationToken ct)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, "files?filename=" + Uri.EscapeDataString(item.Name));
+        request.Content = new ByteArrayContent(item.Data);
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        var row = await Request(request, ct);
+        Check(row, binding, item.Hash, "sha256");
+        var protocol = row.GetProperty("protocol").GetString() ?? "";
+        if (!Regex.IsMatch(protocol, "^[a-f0-9]{32}$")) throw new InvalidDataException("Protocolo inválido.");
+        return protocol;
+    }
+    public async Task<string> Receipt(Item item, Binding binding, CancellationToken ct)
+    {
+        var row = await Request(new(HttpMethod.Get, "receipts/" + Uri.EscapeDataString(item.Protocol)), ct);
+        Check(row, binding, item.Hash, "sha");
+        if (row.GetProperty("protocol").GetString() != item.Protocol) throw new InvalidDataException("Protocolo divergente.");
+        return row.GetProperty("state").GetString() switch
+        {
+            "fila" => "enviado", "concluido" => "concluido", "parcial" => "parcial", "revisao" => "revisao",
+            _ => throw new InvalidDataException("Estado do recibo desconhecido.")
+        };
+    }
+    public void Dispose() => http.Dispose();
+}

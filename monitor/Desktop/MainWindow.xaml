@@ -1,0 +1,178 @@
+<Window x:Class="Escriture.Monitor.Desktop.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Escriture Monitor" Icon="Brand/escriture-monitor.ico"
+        Width="850" Height="805" MinWidth="615" MinHeight="560"
+        Background="#F4F7FB" Foreground="#132B3D" FontFamily="Segoe UI" FontSize="14"
+        UseLayoutRounding="True">
+    <Window.Resources>
+        <SolidColorBrush x:Key="Ink" Color="#132B3D"/>
+        <SolidColorBrush x:Key="Blue" Color="#245AD4"/>
+        <SolidColorBrush x:Key="Line" Color="#DCE5EF"/>
+        <Style x:Key="Section" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="17"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,0,0,12"/>
+        </Style>
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="18,15"/>
+            <Setter Property="Margin" Value="0,0,0,12"/>
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="Padding" Value="6,5"/>
+            <Setter Property="Margin" Value="0,4,0,9"/>
+        </Style>
+        <Style TargetType="ComboBox">
+            <Setter Property="Padding" Value="6,5"/>
+            <Setter Property="Margin" Value="0,4,0,9"/>
+        </Style>
+        <Style TargetType="CheckBox">
+            <Setter Property="Margin" Value="0,4,16,5"/>
+        </Style>
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="14,7"/>
+            <Setter Property="MinHeight" Value="34"/>
+            <Setter Property="Margin" Value="0,0,8,0"/>
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="BorderBrush" Value="#AABAC8"/>
+            <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Face" CornerRadius="5" BorderThickness="1"
+                                Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Face" Property="Opacity" Value=".85"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Face" Property="Opacity" Value=".7"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Face" Property="Opacity" Value=".55"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="TabItem">
+            <Setter Property="Padding" Value="14,10"/>
+            <Setter Property="Foreground" Value="#506577"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="Tab" Background="Transparent" BorderThickness="0,0,0,3"
+                                BorderBrush="Transparent" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter ContentSource="Header" RecognizesAccessKey="True"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Tab" Property="Background" Value="#ECF2FB"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter Property="Foreground" Value="{StaticResource Blue}"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                <Setter TargetName="Tab" Property="BorderBrush" Value="{StaticResource Blue}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Background="{StaticResource Ink}" Padding="24,13">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Image Source="Brand/escriture-monitor.ico" Width="54" Height="54" Margin="0,0,12,0"
+                       RenderOptions.BitmapScalingMode="HighQuality" AutomationProperties.Name="Símbolo do Escriture Monitor"/>
+                <TextBlock VerticalAlignment="Center" FontSize="26" Foreground="White">
+                    <Run FontWeight="SemiBold">Escriture</Run><Run Foreground="#BDD4FF"> Monitor</Run>
+                </TextBlock>
+            </StackPanel>
+        </Border>
+        <Border DockPanel.Dock="Bottom" Background="White" Padding="24,8"
+                BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0">
+            <StackPanel><TextBlock x:Name="ServiceState" Text="Consultando serviço Windows…" FontWeight="SemiBold"/><TextBlock x:Name="Status" Text="Pronto" Foreground="#425868" TextWrapping="Wrap"/></StackPanel>
+        </Border>
+        <TabControl Margin="18,4,18,0" Background="Transparent" BorderThickness="0" Padding="0,10,0,0">
+            <TabItem Header="Empresas e fontes">
+                <DockPanel>
+                    <WrapPanel DockPanel.Dock="Bottom" Margin="0,6,0,12">
+                        <Button Click="Save" Content="Validar vínculo e salvar" Background="{StaticResource Blue}"
+                                BorderBrush="{StaticResource Blue}" Foreground="White" FontWeight="SemiBold"/>
+                        <Button Click="NewProfile" Content="Nova instalação"/>
+                    </WrapPanel>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="0,0,6,0">
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Text="Vínculo com o Escriture" Style="{StaticResource Section}"/>
+                                    <TextBlock Text="Instalação por empresa"/>
+                                    <ComboBox x:Name="Profiles" SelectionChanged="SelectProfile"/>
+                                    <TextBlock Text="Endereço HTTPS do Escriture"/>
+                                    <TextBox x:Name="Origin"/>
+                                    <TextBlock Text="Token da instalação"/>
+                                    <PasswordBox x:Name="Token" Padding="6,5" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Text="Pastas de captura" Style="{StaticResource Section}"/>
+                                    <TextBlock Text="Uma pasta por linha. As subpastas também serão monitoradas." TextWrapping="Wrap"/>
+                                    <TextBox x:Name="Paths" Height="60" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Text="Consulta fiscal da empresa" Style="{StaticResource Section}"/>
+                                    <RadioButton GroupName="fiscal" x:Name="Local" Content="Neste computador, com certificado do Windows" IsChecked="True" Margin="0,3"/>
+                                    <RadioButton GroupName="fiscal" x:Name="Server" Content="No servidor, pela automação configurada nos parâmetros da empresa" Margin="0,3"/>
+                                    <TextBlock Text="Serviços para consulta neste computador" Margin="0,10,0,2"/>
+                                    <WrapPanel>
+                                        <CheckBox x:Name="Nfe" Content="NF-e"/><CheckBox x:Name="Cte" Content="CT-e"/><CheckBox x:Name="Nfse" Content="NFS-e nacional"/>
+                                    </WrapPanel>
+                                    <WrapPanel>
+                                        <CheckBox x:Name="RsNfe" Content="RS NF-e"/><CheckBox x:Name="RsNfce" Content="RS NFC-e"/>
+                                        <CheckBox x:Name="RsCte" Content="RS CT-e"/><CheckBox x:Name="ScNfe" Content="SC NF-e"/>
+                                    </WrapPanel>
+                                    <CheckBox x:Name="AutoScience" IsChecked="True" Margin="0,6,0,12">
+                                        <TextBlock Text="Registrar Ciência da Emissão ao receber resumo de NF-e na consulta local" TextWrapping="Wrap"/>
+                                    </CheckBox>
+                                    <TextBlock x:Name="CertificatesLabel" Text="Certificado do serviço Windows"/>
+                                    <ComboBox x:Name="Certificates" DisplayMemberPath="Label"/>
+                                    <TextBlock Text="Código IBGE da UF do estabelecimento"/>
+                                    <TextBox x:Name="Uf" MaxLength="2" Width="68" HorizontalAlignment="Left" Margin="0,4,0,0"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+            </TabItem>
+            <TabItem Header="Fila e recibos">
+                <Border Style="{StaticResource Card}">
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Top" Text="Arquivos recentes por estabelecimento" Style="{StaticResource Section}"/>
+                        <ListBox x:Name="Files" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Auto"/>
+                    </DockPanel>
+                </Border>
+            </TabItem>
+            <TabItem Header="Atividade">
+                <Border Style="{StaticResource Card}">
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Top" Text="Atividade do monitor" Style="{StaticResource Section}"/>
+                        <ListBox x:Name="Activity" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Auto"/>
+                    </DockPanel>
+                </Border>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</Window>

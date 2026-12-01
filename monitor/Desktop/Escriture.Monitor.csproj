@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF><UseWindowsForms>true</UseWindowsForms><EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationIcon>Brand/escriture-monitor.ico</ApplicationIcon>
+    <AssemblyTitle>Escriture Monitor</AssemblyTitle>
+    <Product>Escriture Monitor</Product>
+    <Description>Monitor de documentos fiscais do Escriture</Description>
+    <AssemblyName>Escriture.Monitor</AssemblyName><Version>1.1.0</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms"/>
+    <Using Remove="System.Drawing"/>
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.11"/>
+    <Resource Include="Brand/escriture-monitor.ico"/>
+    <ProjectReference Include="../Core/Escriture.Monitor.Core.csproj" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.11" />
+  </ItemGroup>
+</Project>

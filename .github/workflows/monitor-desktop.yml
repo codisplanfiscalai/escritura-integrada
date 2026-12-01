@@ -1,0 +1,44 @@
+name: Monitor Escriture para Windows
+on:
+  workflow_call:
+    inputs:
+      source_sha:
+        type: string
+        required: true
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'monitor/**'
+      - 'app/sync_agent.py'
+      - 'app/reception_automation.py'
+      - '.github/workflows/monitor-desktop.yml'
+permissions:
+  contents: read
+jobs:
+  monitor:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet run --project monitor/Tests
+      - run: dotnet publish monitor/Desktop/Escriture.Monitor.csproj -c Release -r win-x64 --self-contained true -o build/monitor
+      - name: Instalar e abrir o monitor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (!(Test-Path $nsis)) { choco install nsis -y }
+          python monitor/Installer/build.py build/monitor build/Escriture-Monitor-Windows-x64.exe --makensis "$nsis"
+          if ($LASTEXITCODE) { throw 'Erro ao empacotar.' }
+          .\monitor\Tests\windows-service.ps1 -Installer (Resolve-Path build/Escriture-Monitor-Windows-x64.exe)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Escriture-Monitor-Windows-x64
+          path: build/Escriture-Monitor-Windows-x64.exe
+          if-no-files-found: error

@@ -4,6 +4,7 @@ from hashlib import file_digest
 import json
 from pathlib import Path
 import shutil
+import xml.etree.ElementTree as ET
 
 
 SYNC = {'Windows-x64': ('windows-x64', '.exe'), 'macOS-arm64': ('macos-arm64', '.dmg'),
@@ -28,8 +29,14 @@ def sync_packages(source, sync_version):
     return packages
 
 
-def prepare(source, output, sync_version):
+def prepare(source, output, sync_version, monitor=False):
     packages = sync_packages(source, sync_version)
+    if monitor:
+        version = ET.parse('monitor/Desktop/Escriture.Monitor.csproj').findtext('.//Version')
+        path = source / 'Escriture-Monitor-Windows-x64' / 'Escriture-Monitor-Windows-x64.exe'
+        if not path.is_file() or path.is_symlink():
+            raise ValueError('Instalador do Monitor ausente.')
+        packages.append(('monitor', version, 'windows-x64', path, f'EscritureMonitor-{version}-windows-x64.exe'))
     output.mkdir(parents=True, exist_ok=True)
     records = []
     for product, version, platform, path, name in packages:
@@ -49,5 +56,6 @@ if __name__ == '__main__':
     parser.add_argument('--source', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--sync-version', default=Path('agent/VERSION').read_text().strip())
+    parser.add_argument('--monitor', action='store_true')
     args = parser.parse_args()
-    prepare(args.source, args.output, args.sync_version)
+    prepare(args.source, args.output, args.sync_version, args.monitor)
