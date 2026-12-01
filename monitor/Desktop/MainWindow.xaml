@@ -161,10 +161,28 @@
                     </ScrollViewer>
                 </DockPanel>
             </TabItem>
+            <TabItem Header="Integrações locais" GotFocus="ShowLocalSources">
+                <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="16">
+                    <TextBlock Text="{Binding SelectedItem, ElementName=Profiles}" Style="{StaticResource Section}"/>
+                    <TextBlock Text="Aplicações autorizadas a enviar arquivos neste computador."/>
+                    <ComboBox x:Name="Sources" DisplayMemberPath="Name"/>
+                    <TextBlock Text="{Binding SelectedItem.Channel, ElementName=Sources}"/>
+                    <Button Content="Revogar origem selecionada" HorizontalAlignment="Left" Click="RevokeLocalSource"/>
+                    <TextBlock Margin="0,16,0,0" Text="Nome da aplicação de origem"/><TextBox x:Name="SourceName" MaxLength="100"/>
+                    <ComboBox x:Name="Channel" SelectedIndex="0" SelectedValuePath="Tag">
+                        <ComboBoxItem Content="API HTTP" Tag="api"/><ComboBoxItem Content="Webhook" Tag="webhook"/>
+                        <ComboBoxItem Content="WebSocket" Tag="websocket"/>
+                    </ComboBox>
+                    <Button Content="Emitir token de origem" HorizontalAlignment="Left" Click="IssueLocalSource"/>
+                    <TextBlock Margin="0,16,0,0" Text="Porta local do computador"/><TextBox x:Name="LocalPort" MaxLength="5"/>
+                    <Button Content="Salvar porta" HorizontalAlignment="Left" Click="SaveLocalPort"/>
+                </StackPanel></ScrollViewer>
+            </TabItem>
             <TabItem Header="Fila e recibos">
                 <Border Style="{StaticResource Card}">
                     <DockPanel>
                         <TextBlock DockPanel.Dock="Top" Text="Arquivos recentes por estabelecimento" Style="{StaticResource Section}"/>
+                        <Button DockPanel.Dock="Top" Content="Importar fila do Sync…" HorizontalAlignment="Left" Margin="0,0,0,10" Click="ImportSyncQueue"/>
                         <ListBox x:Name="Files" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Auto"/>
                     </DockPanel>
                 </Border>

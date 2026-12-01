@@ -10,7 +10,8 @@ namespace Escriture.Monitor.Desktop;
 
 internal static class Updater
 {
-    const string Feed = "distribution/monitor/windows-x64/";
+    static string Platform => Environment.Is64BitProcess ? "windows-x64" : "windows-x86";
+    static string Feed => $"distribution/monitor/{Platform}/";
     public static void Report(string message)
     {
         try { File.WriteAllText(Path.Combine(Settings.InstallRoot,"atualizacao.log"),DateTimeOffset.Now+" "+message); }
@@ -50,7 +51,7 @@ internal static class Updater
             HashAlgorithmName.SHA256,DSASignatureFormat.Rfc3279DerSequence)) throw new InvalidDataException("Assinatura inválida.");
         using var document=JsonDocument.Parse(manifest);
         var row=document.RootElement;
-        if(row.GetProperty("product").GetString()!="monitor" || row.GetProperty("platform").GetString()!="windows-x64")
+        if(row.GetProperty("product").GetString()!="monitor" || row.GetProperty("platform").GetString()!=Platform)
             throw new InvalidDataException("Produto ou plataforma incompatível.");
         if(!File.Exists(trust)) { File.WriteAllText(trust+".tmp",pinned); File.Move(trust+".tmp",trust); }
         var version=Version.Parse(row.GetProperty("version").GetString()!);

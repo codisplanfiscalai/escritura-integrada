@@ -1,13 +1,14 @@
 ﻿Unicode true
 RequestExecutionLevel admin
 !include "LogicLib.nsh"
+!include "x64.nsh"
 !include "nsDialogs.nsh"
 Name "Escriture Monitor"
 Icon "${MONITOR_ICON}"
 UninstallIcon "${MONITOR_ICON}"
 BrandingText "Escriture Monitor"
 OutFile "${OUTPUT}"
-InstallDir "$PROGRAMFILES64\Escriture Monitor"
+InstallDir "$PROGRAMFILES\Escriture Monitor"
 SetCompressor /SOLID lzma
 LoadLanguageFile "${NSISDIR}/Contrib/Language files/PortugueseBR.nlf"
 Var Mode
@@ -17,11 +18,29 @@ Var Sh
 Page custom AccountPage AccountLeave
 Page instfiles
 
+!macro NativePaths
+  ${If} ${RunningX64}
+    SetRegView 64
+    StrCpy $INSTDIR "$PROGRAMFILES64\Escriture Monitor"
+    StrCpy $Sh "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+  ${Else}
+    SetRegView 32
+    StrCpy $INSTDIR "$PROGRAMFILES\Escriture Monitor"
+    StrCpy $Sh "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+  ${EndIf}
+!macroend
+
 Function .onInit
-  SetRegView 64
-  StrCpy $INSTDIR "$PROGRAMFILES64\Escriture Monitor"
+  !if "${MONITOR_ARCH}" == "x64"
+    ${IfNot} ${RunningX64}
+      IfSilent +2
+        MessageBox MB_ICONSTOP "Use o instalador de 32 bits neste Windows."
+      SetErrorLevel 1633
+      Abort
+    ${EndIf}
+  !endif
+  !insertmacro NativePaths
   StrCpy $Mode "dedicated"
-  StrCpy $Sh "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
   ReadRegStr $Existing HKLM "Software\Escriture\Monitor" "AccountMode"
   System::Call 'kernel32::CreateMutexW(p 0,i 0,w "Global\EscritureMonitor.Instalador")p.r0 ?e'
   Pop $1
@@ -61,9 +80,8 @@ Function AccountLeave
 FunctionEnd
 
 Section "Monitor"
-  StrCpy $INSTDIR "$PROGRAMFILES64\Escriture Monitor"
   SetShellVarContext all
-  SetRegView 64
+  !insertmacro NativePaths
   SetOutPath "$INSTDIR"
   RMDir /r "$INSTDIR\app.next"
   SetOutPath "$INSTDIR\app.next"
@@ -91,9 +109,8 @@ SectionEnd
 
 Section "Uninstall"
   SetShellVarContext all
-  SetRegView 64
-  StrCpy $INSTDIR "$PROGRAMFILES64\Escriture Monitor"
-  ExecWait '"$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\MonitorSetup.ps1" -Action Uninstall' $0
+  !insertmacro NativePaths
+  ExecWait '"$Sh" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\MonitorSetup.ps1" -Action Uninstall' $0
   ${If} $0 != 0
     SetErrorLevel 1
     Abort

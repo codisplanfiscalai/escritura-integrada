@@ -7,7 +7,7 @@ import Icon from './Icon.vue';
 const props = defineProps({companyId: {type: Number, required: true}});
 const emit = defineEmits(['dirty', 'busy', 'reception']);
 const origin = location.origin;
-const download = '/api/downloads/monitor/package/windows-x64?origin=' + encodeURIComponent(origin);
+const download = arch => '/api/downloads/monitor/package/windows-'+arch+'?origin=' + encodeURIComponent(origin);
 const base = computed(() => '/companies/' + props.companyId + '/integrations/monitor');
 const data = ref(null), editor = ref(null), baseline = ref(''), error = ref(''), token = ref(''), busy = ref(false);
 const dirty = computed(() => editor.value !== null && JSON.stringify(editor.value) !== baseline.value);
@@ -79,7 +79,7 @@ async function credential(row, revoke) {
 <template>
 <section aria-label="Monitor Escriture" class="monitor-settings">
   <header class="monitor-heading"><div><h3>Monitor Escriture</h3><p>Vincule o computador ao estabelecimento e configure a coleta de XML.</p></div>
-    <a class="button outline" :href="download" download><Icon name="download" :size="16"/>Baixar para Windows</a>
+    <a class="button outline" v-for="arch in ['x64','x86']" :key="arch" :href="download(arch)" download><Icon name="download" :size="16"/>Windows {{ arch === 'x64' ? '64' : '32' }} bits</a>
   </header>
   <p v-if="error" class="message error" role="alert">{{ error }} <button v-if="!data" class="button small" @click="load">Tentar novamente</button></p>
   <p v-if="!data && busy" role="status">Carregando instalações…</p>
@@ -106,7 +106,7 @@ async function credential(row, revoke) {
           <label>Estabelecimento<select v-model="editor.unit"><option :value="null">Matriz desta empresa</option>
             <option v-for="u in data.units" :key="u.id" :value="u.id">{{u.name}} · {{taxId(u.tax_id)}}</option></select></label></div>
         <label>Endereço do Escriture<input :value="origin" readonly/></label>
-        <label>Coleta fiscal<select v-model="editor.mode"><option value="local">Neste computador, com o A1 do Windows</option>
+        <label>Coleta fiscal<select v-model="editor.mode"><option value="local">Neste computador, com o A1 local</option>
           <option value="server">No servidor, com o A1 da empresa</option></select></label>
         <template v-if="editor.mode==='local'">
           <label>Código IBGE da UF<input :value="locationForEditor?.uf ? locationForEditor.state + ' · ' + locationForEditor.uf : 'Preencha a UF no cadastro do estabelecimento'" readonly/></label>
@@ -118,7 +118,7 @@ async function credential(row, revoke) {
         <div class="section-label">Pastas de captura</div>
         <label class="monitor-check"><input v-model="editor.suggest" type="checkbox"/>Indicar as pastas pelo portal</label>
         <label v-if="editor.suggest">Caminhos no computador, um por linha<textarea v-model="editor.folders" rows="3" placeholder="C:\Fiscal\XML"/></label>
-        <p>O operador confirma as pastas e seleciona o certificado no Monitor do Windows ao validar o vínculo.</p>
+        <p>O operador confirma as pastas e seleciona o certificado no Monitor deste computador ao validar o vínculo.</p>
         <div v-if="editor.id"><strong>Pastas informadas pelo computador</strong><p class="paths">{{data.installations.find(row=>row.id===editor.id)?.folders?.join('\n') || 'Nenhuma pasta informada.'}}</p></div>
         <button v-if="data.manage && !data.installations.find(row=>row.id===editor.id)?.revoked" class="button primary" type="submit">{{editor.id?'Salvar configuração':'Criar instalação e emitir token'}}</button>
       </fieldset>

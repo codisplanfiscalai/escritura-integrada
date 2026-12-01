@@ -73,6 +73,16 @@ jobs:
           PYTHONPATH=.:tests python -m unittest -v tests.test_web_mfa.PostgresWebMfaTests
           python tests/test_postgres_manager.py
           python tests/test_dockge_bootstrap.py
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Exercitar a transição do Sync e a entrega HTTPS do Monitor
+        env:
+          PYTHONPATH: .:tests
+          ESCRITURA_POSTGRES_TEST_DSN: host=127.0.0.1 port=5432 dbname=escritura_backend_test user=fixture password=Fixture-only-postgres-test
+        run: |
+          python -m unittest -v tests.test_sync_agent
+          python -m scripts.probes.monitor_https
       - name: Provar bloqueio de retorno SQLite e recuperação nativa acima de 512 MiB
         env:
           PYTHONPATH: .

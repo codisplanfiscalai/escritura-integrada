@@ -109,10 +109,27 @@ class SyncAgentTests(unittest.TestCase):
         self.assertEqual(self.client.post(path, json={"policy":policy, "version":0}).status_code, 409)
         self.assertEqual(self.client.post(path, json={"policy":policy | {"services":["RS NF-e"]}, "version":1}).status_code, 422)
         self.assertEqual(self.client.get(base + "/binding", headers=h).json()["monitor_settings"], policy | {"uf":"35"})
-        self.assertEqual(self.client.get("/integrations/v1/sync/binding", headers=h).status_code, 426)
+        legacy = "/integrations/v1/sync"
+        with self.core.db.transaction() as conn:
+            conn.execute("UPDATE sync_installations SET analytics=1 WHERE credential=?", (result["id"],))
+        self.assertTrue(self.client.get(legacy + "/binding", headers=h).json()["local_analytics"])
+        self.assertFalse(self.client.get(base + "/binding", headers=h).json()["local_analytics"])
+        self.assertEqual(self.client.get(legacy + "/binding", headers=h).json()["installation_id"], result["id"])
+        self.assertEqual(self.client.get(legacy + "/monitor/fiscal", headers=h).status_code, 426)
+        pending = raw.replace(b"Nota fiscal", b"Nota fiscal do cliente") + b"\n"
+        accepted = self.client.post(legacy + "/files", params={"filename": "pendente.xml"}, headers=h, content=pending)
+        self.assertEqual(accepted.status_code, 202, accepted.text)
+        self.assertEqual(upload(pending, "retomada.xml", h).json()["protocol"], accepted.json()["protocol"])
+        self.assertEqual(self.client.get(legacy + "/receipts/" + key, headers=h).json()["protocol"], key)
         self.assertEqual(self.client.post(base+"/folders", headers=h, json={"folders":[r"C:\Fiscal"]}).status_code, 200)
         row, = self.client.get(admin).json()["installations"]
         self.assertEqual((row["id"], row["version"], row["folders"]), (result["id"], 1, [r"C:\Fiscal"]))
+        for platform in ("linux", "macos"):
+            folders = ["/srv/fiscal/Matriz", "/srv/fiscal/matriz"]
+            local = self.client.post(base+"/folders", headers=h, json={"folders":folders, "platform":platform})
+            self.assertEqual(local.status_code, 200, local.text)
+            self.assertEqual(self.client.get(base+"/binding",headers=h).json()["registered_folders"], folders)
+            self.assertEqual(self.client.post(base+"/folders", headers=h, json={"folders":["/srv/../tmp"], "platform":platform}).status_code, 422)
         self.activate(self.b["id"])
         other_admin = f"/api/companies/{self.b['id']}/integrations/monitor"
         response = self.client.post(other_admin, json={"name": "Outro ERP"})

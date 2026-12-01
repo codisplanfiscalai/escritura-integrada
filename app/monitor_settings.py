@@ -1,6 +1,6 @@
 """Configuração fiscal por instalação do Monitor Escriture."""
 import json
-from pathlib import PureWindowsPath
+from pathlib import PurePosixPath, PureWindowsPath
 
 from .core import DomainError
 from .reception_service import UF_CODES
@@ -30,16 +30,18 @@ CREATE TABLE IF NOT EXISTS monitor_computers (
 """
 
 
-def folder_paths(paths):
+def folder_paths(paths, platform=None):
     if not isinstance(paths, list) or len(paths) > 64:
         raise DomainError('Informe até 64 pastas de captura.', 422)
     result = []
     for path in paths:
         if not isinstance(path, str) or not 1 <= len(path) <= 1024 or any(ord(c) < 32 for c in path):
             raise DomainError('Caminho de captura inválido.', 422)
-        folder = PureWindowsPath(path.strip())
+        value = path.strip()
+        posix = platform in ('linux', 'macos') or (platform is None and value.startswith('/') and not value.startswith('//'))
+        folder = PurePosixPath(value) if posix else PureWindowsPath(value)
         if not folder.is_absolute() or '..' in folder.parts or folder.drive.startswith(('\\\\?', '\\\\.')):
-            raise DomainError('Informe o caminho completo da pasta no Windows ou no compartilhamento UNC.', 422)
+            raise DomainError('Informe um caminho absoluto da estação ou do compartilhamento UNC.', 422)
         result.append(str(folder))
     return list(dict.fromkeys(result))
 

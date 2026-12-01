@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Installer)
+param([Parameter(Mandatory)][string]$Installer, [ValidateSet('windows-x64','windows-x86')][string]$Platform='windows-x64')
 $ErrorActionPreference='Stop'
 $root=Join-Path $env:ProgramFiles 'Escriture Monitor'
 $config=Join-Path $root 'distribuicao.json'
@@ -21,10 +21,10 @@ try {
     $until=(Get-Date).AddSeconds(20)
     while (!(Test-Path port) -and (Get-Date) -lt $until) {Start-Sleep -Milliseconds 200}
     $origin='https://127.0.0.1:'+(Get-Content port)
-    $feed=New-Item -Type Directory -Path 'distribution\monitor\windows-x64\packages' -Force
+    $feed=New-Item -Type Directory -Path "distribution\monitor\$Platform\packages" -Force
     $sha=(Get-FileHash $Installer).Hash.ToLowerInvariant()
     $payload=Join-Path $feed.FullName $sha
-    $manifest=@{product='monitor';platform='windows-x64';version='999.0.0';size=(Get-Item $Installer).Length;sha256=$sha} | ConvertTo-Json -Compress
+    $manifest=@{product='monitor';platform=$Platform;version='999.0.0';size=(Get-Item $Installer).Length;sha256=$sha} | ConvertTo-Json -Compress
     $public=[Convert]::ToBase64String($signer.ExportSubjectPublicKeyInfo())
     $signature=$signer.SignData([Text.Encoding]::UTF8.GetBytes($manifest),[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.DSASignatureFormat]::Rfc3279DerSequence)
     @{manifest=$manifest;public_key=$public;signature=[Convert]::ToBase64String($signature)} | ConvertTo-Json -Compress | Set-Content (Join-Path $feed.Parent.FullName 'manifest') -Encoding ascii

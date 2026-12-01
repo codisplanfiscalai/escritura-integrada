@@ -111,17 +111,21 @@ class ArtifactGatesTests(unittest.TestCase):
 
     def test_release_includes_verified_monitor_installer(self):
         distribution = self.root / 'distribution'
-        folder = distribution / 'Escriture-Monitor-Windows-x64'
-        folder.mkdir(parents=True)
-        binary = folder / 'Escriture-Monitor-Windows-x64.exe'
-        binary.write_bytes(b'monitor')
-        (folder / 'SHA256.txt').write_text(file_hash(binary))
+        from scripts.ci.stage_downloads import PACKAGES
+        expected = {}
+        for platform, (label, suffix) in PACKAGES.items():
+            folder = distribution / ('Escriture-Monitor-' + label)
+            folder.mkdir(parents=True)
+            binary = folder / (folder.name + suffix)
+            binary.write_bytes(platform.encode())
+            (folder / 'SHA256.txt').write_text(file_hash(binary))
+            expected[self.prefix + f'EscritureMonitor-1.2.0-{platform}{suffix}'] = file_hash(binary)
         project = self.source / 'monitor/Desktop/Escriture.Monitor.csproj'
         project.parent.mkdir(parents=True)
         project.write_text('<Project><PropertyGroup><Version>1.2.0</Version></PropertyGroup></Project>')
         result = self.assemble(monitor_dir=distribution)
-        name = self.prefix + 'EscritureMonitor-1.2.0-windows-x64.exe'
-        self.assertEqual(file_hash(binary), next(a['sha256'] for a in result['assets'] if a['name'] == name))
+        actual = {asset['name']: asset['sha256'] for asset in result['assets']}
+        self.assertEqual(expected, {name: actual[name] for name in expected})
         validate_assets(self.plan, self.root / 'final')
         binary.write_bytes(b'alterado')
         with self.assertRaisesRegex(ValueError, 'Checksum'):

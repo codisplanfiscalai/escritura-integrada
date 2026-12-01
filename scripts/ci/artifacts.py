@@ -12,7 +12,7 @@ import zipfile
 
 from ..image_tools import IMAGE_NAMES
 from .release import ReleaseError, file_hash, validate_assets, validate_plan, write_json
-from .stage_downloads import monitor_package
+from .stage_downloads import PACKAGES, monitor_package
 from .versioning import verify_local
 
 MAX_ASSET_BYTES = 2 * 1024**3  # Each GitHub release asset must be smaller than 2 GiB.
@@ -175,8 +175,9 @@ def assemble(plan, *, root, windows_dir, reports_dir, images_manifest, deploy_di
         copy_file(reports_dir / filename, output_dir / (prefix + filename))
     copy_file(images_manifest, output_dir / (prefix + 'images.json'))
     if monitor_dir is not None:
-        source, row = monitor_package(Path(monitor_dir), root)
-        copy_file(source, output_dir / (prefix + row['name']))
+        for platform in PACKAGES:
+            source, row = monitor_package(Path(monitor_dir), root, platform)
+            copy_file(source, output_dir / (prefix + row['name']))
     with zipfile.ZipFile(output_dir / (prefix + 'browser-evidence.zip'), 'w', zipfile.ZIP_DEFLATED) as bundle:
         examples=[name for name in ('auditoria-avulsa.pdf','auditoria-avulsa.xlsx','auditoria-interna.pdf','auditoria-interna.xlsx','danfe.pdf') if (browser_dir/name).is_file()]
         for name in ['report.json', *screenshots, *examples]:

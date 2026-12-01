@@ -32,21 +32,35 @@ public static class Content
     }
 }
 
+public sealed class Backoff(DateTimeOffset until) : HttpRequestException("O Escritura solicitou uma pausa até " + until.ToLocalTime().ToString("HH:mm:ss"))
+{
+    public DateTimeOffset Until { get; } = until;
+}
+
 public sealed class Gateway : IDisposable
 {
+    static readonly SocketsHttpHandler Transport = new()
+    {
+        AllowAutoRedirect = false, UseCookies = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5), ConnectTimeout = TimeSpan.FromSeconds(10)
+    };
     readonly HttpClient http;
     public Uri Origin { get; }
     public string CompanyName { get; private set; } = "";
     public string StateCode { get; private set; } = "";
     public MonitorPolicy? Policy { get; private set; }
     public string[]? RegisteredFolders { get; private set; }
-    public Gateway(string address, string token, HttpMessageHandler? handler = null)
+    public static Uri ParseOrigin(string address)
     {
         if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
             uri.UserInfo != "" || (uri.PathAndQuery != "/" && uri.PathAndQuery.TrimEnd('/') is not ("/integrations/v1/sync" or "/integrations/v1/monitor")) || uri.Fragment != "")
             throw new ArgumentException("Informe a origem HTTPS do Escriture, sem caminho.");
-        Origin = new Uri(uri.GetLeftPart(UriPartial.Authority));
-        http = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+        return new Uri(uri.GetLeftPart(UriPartial.Authority));
+    }
+    public Gateway(string address, string token, HttpMessageHandler? handler = null)
+    {
+        Origin = ParseOrigin(address);
+        http = new HttpClient(handler ?? Transport, disposeHandler: handler != null)
             { BaseAddress = new Uri(Origin, "integrations/v1/monitor/"), Timeout = TimeSpan.FromSeconds(45) };
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
     }
@@ -55,6 +69,11 @@ public sealed class Gateway : IDisposable
         using (request)
         using (var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct))
         {
+            if ((int)response.StatusCode == 429)
+            {
+                var retry = response.Headers.RetryAfter;
+                throw new Backoff(retry?.Date ?? DateTimeOffset.UtcNow.Add(retry?.Delta ?? TimeSpan.FromMinutes(1)));
+            }
             response.EnsureSuccessStatusCode();
             using var body = await response.Content.ReadAsStreamAsync(ct);
             using var result = JsonDocument.Parse(await Content.Read(body, Content.Limit, ct));
@@ -73,10 +92,10 @@ public sealed class Gateway : IDisposable
     }
     public async Task ReportFolders(string[] folders, CancellationToken ct)
     {
-        if (RegisteredFolders != null && RegisteredFolders.SequenceEqual(folders, StringComparer.OrdinalIgnoreCase)) return;
+        if (RegisteredFolders != null && RegisteredFolders.SequenceEqual(folders, Folders.PathComparer)) return;
         using var request = new HttpRequestMessage(HttpMethod.Post, "folders")
         {
-            Content = System.Net.Http.Json.JsonContent.Create(new { folders })
+            Content = System.Net.Http.Json.JsonContent.Create(new { folders, platform = OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux" })
         };
         await Request(request, ct);
     }

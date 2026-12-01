@@ -28,11 +28,11 @@ from scripts.ci.stage_downloads import prepare
 
 def fixture(root):
     source = root / 'artifacts'
-    folder = source / 'Escriture-Monitor-Windows-x64'
-    folder.mkdir(parents=True)
-    payload = b'instalador de teste'
-    (folder / 'Escriture-Monitor-Windows-x64.exe').write_bytes(payload)
-    (folder / 'SHA256.txt').write_text(sha256(payload).hexdigest())
+    for arch, payload in [('x64', b'instalador de teste'), ('x86', b'instalador de teste x86')]:
+        folder = source / f'Escriture-Monitor-Windows-{arch}'
+        folder.mkdir(parents=True)
+        (folder / (folder.name + '.exe')).write_bytes(payload)
+        (folder / 'SHA256.txt').write_text(sha256(payload).hexdigest())
     return source
 
 
@@ -50,10 +50,11 @@ class InstallerTests(unittest.TestCase):
         prepare(self.source, self.bundle)
         with TestClient(create_app(str(self.root / 'data'))) as client:
             rows = installers.catalog()
-            row, = rows
+            row = rows[0]
+            self.assertEqual([r['platform'] for r in rows], ['windows-x64', 'windows-x86'])
             self.assertEqual(row['product'], 'monitor')
             self.assertEqual(row['platform'], 'windows-x64')
-            self.assertEqual({file.name for file in self.bundle.iterdir()}, {row['name'], 'index.json'})
+            self.assertEqual({file.name for file in self.bundle.iterdir()}, {'index.json', *(r['name'] for r in rows)})
             self.assertEqual(client.get('/api/downloads').status_code, 401)
             url = '/api/downloads/' + row['name']
             self.assertEqual(client.get(url).status_code, 401)
@@ -82,6 +83,15 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual(archive.read('Escriture-Monitor-Setup.exe'), raw)
                 sidecar = json.loads(archive.read('escriture-monitor.json'))
                 self.assertEqual(sidecar['origin'], origin)
+            other = client.get(url.replace('x64', 'x86'), params={'origin': origin})
+            self.assertEqual(other.status_code, 200)
+            with ZipFile(BytesIO(other.content)) as archive:
+                self.assertEqual(archive.read('Escriture-Monitor-Setup.exe'), b'instalador de teste x86')
+                self.assertEqual(json.loads(archive.read('escriture-monitor.json')), sidecar)
+            self.assertEqual(client.get(url.replace('x64', 'x86'), params={'origin': origin, 'sha256': sha256(raw).hexdigest()}).status_code, 404)
+            other_feed = '/distribution/monitor/windows-x86/'
+            self.assertEqual(json.loads(client.get(other_feed+'manifest').json()['manifest'])['platform'], 'windows-x86')
+            self.assertEqual(client.get(other_feed+'packages/'+sha256(raw).hexdigest()).status_code, 404)
             client.cookies.clear()
             feed = '/distribution/monitor/windows-x64/'
             envelope = client.get(feed + 'manifest').json()
@@ -234,7 +244,7 @@ class InstallerTests(unittest.TestCase):
             self.addCleanup(store.delete, installers.target_for(store, row))
         installers.mirror()
         installers.mirror()
-        self.assertEqual(len(rows), 1)
+        self.assertEqual(len(rows), 2)
         for row in rows:
             target = installers.target_for(store, row)
             self.assertTrue(installers.verified(store, target, row))

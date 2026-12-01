@@ -54,21 +54,19 @@ def register(app, db, service, bearer):
             raise DomainError(
                 "O estabelecimento foi alterado. Emita uma nova autorização.", 403
             )
-        return cid, cred["id"], est
+        return cid, cred["id"], est, bool(row["analytics"])
 
     @app.get(LEGACY + "/binding", include_in_schema=False)
     @app.get(BASE + "/binding")
     def binding(request: Request):
         with db.transaction() as conn:
-            cid, ident, est = access(conn, bearer(request), True)
+            cid, ident, est, analytics = access(conn, bearer(request), True)
             conn.execute(
                 "UPDATE sync_installations SET last_seen=? WHERE credential=?",
                 (int(time.time()), ident),
             )
             policy = conn.execute("SELECT version,policy FROM monitor_settings WHERE credential=?", (ident,)).fetchone()
             computer = conn.execute("SELECT folders FROM monitor_computers WHERE credential=?", (ident,)).fetchone()
-            if policy and request.url.path.startswith(LEGACY + "/"):
-                raise DomainError("Atualize o Monitor Escriture para usar os parâmetros desta instalação.", 426)
             location = monitor_settings.location(target_company(conn, cid, est)["state"])
             return dict(
                 **location,
@@ -78,15 +76,19 @@ def register(app, db, service, bearer):
                 company_name=company_row(conn, cid)["name"],
                 establishment=est,
                 installation_id=ident,
-                local_analytics=False,
+                # O Sync apaga seu acervo local quando este sinal é retirado.
+                local_analytics=analytics if request.url.path == LEGACY + "/binding" else False,
                 policy_ttl=900,
             )
 
     @app.post(BASE + "/folders")
     def report_folders(request: Request, payload: dict = Body(...)):
-        folders = monitor_settings.folder_paths(payload.get("folders"))
+        platform = payload.get("platform", "windows")
+        if platform not in ("windows", "linux", "macos"):
+            raise DomainError("Plataforma do Monitor inválida.", 422)
+        folders = monitor_settings.folder_paths(payload.get("folders"), platform)
         with db.transaction() as conn:
-            _, ident, _ = access(conn, bearer(request), True)
+            _, ident, _, _ = access(conn, bearer(request), True)
             conn.execute("INSERT INTO monitor_computers(credential,folders) VALUES(?,?) "
                          "ON CONFLICT(credential) DO UPDATE SET folders=excluded.folders", (ident, json.dumps(folders)))
         return {"ok": True}
@@ -95,7 +97,11 @@ def register(app, db, service, bearer):
     @app.get(BASE + "/fiscal")
     def monitor_fiscal(request: Request):
         with db.transaction() as conn:
-            cid, _, establishment = access(conn, bearer(request), True)
+            cid, ident, establishment, _ = access(conn, bearer(request), True)
+            if request.url.path.startswith(LEGACY + "/") and conn.execute(
+                "SELECT 1 FROM monitor_settings WHERE credential=?", (ident,)
+            ).fetchone():
+                raise DomainError("Atualize o Monitor para executar a coleta fiscal configurada no portal.", 426)
             automation = app.state.reception_automation
             target = company_row(conn, cid)["tax_id"]
             return {
@@ -117,7 +123,7 @@ def register(app, db, service, bearer):
 
         def save():
             with db.transaction() as conn:
-                cid, ident, est = access(conn, token)
+                cid, ident, est, _ = access(conn, token)
                 row = conn.execute(
                     """SELECT protocol,sha AS sha256,company_id,establishment FROM intake_batches
                     WHERE company_id=? AND credential=? AND establishment=? AND sha=? ORDER BY created,protocol LIMIT 1""",
@@ -139,7 +145,7 @@ def register(app, db, service, bearer):
     @app.get(BASE + "/receipts/{key}")
     def receipt(request: Request, key: str):
         with db.transaction() as conn:
-            cid, ident, est = access(conn, bearer(request), True)
+            cid, ident, est, _ = access(conn, bearer(request), True)
             result = intake.status(conn, cid, key, ident)
             if result["establishment"] != est:
                 raise DomainError("Recibo indisponível.", 404)

@@ -428,8 +428,8 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: Escriture-Monitor-Windows-x64
-          path: build/distribution/Escriture-Monitor-Windows-x64
+          pattern: Escriture-Monitor-Windows-*
+          path: build/distribution
       - name: Incorporar os instaladores à imagem GHCR
         run: |
           python -m scripts.ci.stage_downloads --source build/distribution --output app/data/downloads
@@ -440,11 +440,13 @@ jobs:
           docker run --rm --pull never --network none --entrypoint python "$image" -c '
           import hashlib
           from app.installers import BUNDLE, catalog
-          monitor, = catalog()
-          assert monitor["product"] == "monitor" and monitor["platform"] == "windows-x64"
-          with (BUNDLE / monitor["name"]).open("rb") as binary:
-              assert hashlib.file_digest(binary, "sha256").hexdigest() == monitor["sha256"]
-          assert {p.name for p in BUNDLE.iterdir()} == {"index.json", monitor["name"]}
+          rows = catalog()
+          assert {r["platform"] for r in rows} == {"windows-x64", "windows-x86"}
+          for row in rows:
+              assert row["product"] == "monitor"
+              with (BUNDLE / row["name"]).open("rb") as binary:
+                  assert hashlib.file_digest(binary, "sha256").hexdigest() == row["sha256"]
+          assert {p.name for p in BUNDLE.iterdir()} == {"index.json", *(r["name"] for r in rows)}
           '
       - name: Testar recuperação do cofre A1 na imagem construída
         run: python scripts/probes/reception_vault_docker.py --image-manifest artifacts/images-validated.json
@@ -574,8 +576,8 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.prepare.outputs.delivery_mode == 'full'
         with:
-          name: Escriture-Monitor-Windows-x64
-          path: artifacts/distribution/Escriture-Monitor-Windows-x64
+          pattern: Escriture-Monitor-*
+          path: artifacts/distribution
       - name: Montar assets com inventário e SHA-256
         if: needs.prepare.outputs.delivery_mode == 'full'
         run: python -m scripts.ci.artifacts --monitor-dir artifacts/distribution

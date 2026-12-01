@@ -18,20 +18,40 @@ try
         using var gateway = new Gateway(args[1], Environment.GetEnvironmentVariable("MONITOR_TEST_TOKEN")!);
         var binding = await gateway.Identify(ct);
         Assert((await gateway.FiscalStatus(binding, ct)).GetProperty("NF-e").GetProperty("enabled").GetBoolean() == false,"política inicial");
-        using var q = new Queue(Path.Combine(temp,"e2e.db"));
-        q.Add(new("nota.xml", File.ReadAllBytes(args[2])));
-        var item = q.Next()!;
-        var key = await gateway.Send(item,binding,ct);
-        Assert(await gateway.Send(item,binding,ct) == key,"protocolo de repetição");
-        q.Sent(item,key);
-        string state = "";
-        for (int i = 0; i < 60 && state != "concluido"; i++)
+        byte[] original = File.ReadAllBytes(args[2]);
+        string input = Directory.CreateDirectory(Path.Combine(temp, "entrada")).FullName;
+        string source = Path.Combine(input, "nota.xml");
+        File.WriteAllBytes(source, original);
+        string archive = Path.Combine(input, "arquivo.zip");
+        using (var zipInput = ZipFile.Open(archive, ZipArchiveMode.Create))
+        using (var part = zipInput.CreateEntry("repetida.xml").Open()) part.Write(original);
+        foreach (string file in new[] {source, archive}) File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(-2));
+        string database = Path.Combine(temp, "entrega.db");
+        var capture = new Profile(args[1], binding, [input], false, "", "35", [], false);
+        using (var offline = new Queue(database))
         {
-            state = await gateway.Receipt(q.Next()!,binding,ct);
+            await new Folders().Scan(capture, offline, msg => throw new Exception(msg), ct);
+            Assert(offline.Recent().Count == 1, "uma pendência para o XML e o ZIP");
+            // Perda da resposta após a aceitação, antes de gravar o protocolo local.
+            var pending = offline.Next()!;
+            var protocol = await gateway.Send(pending, binding, ct);
+            using var reopened = new Queue(database);
+            Assert(await gateway.Send(reopened.Next()!, binding, ct) == protocol, "protocolo após reiniciar");
+            reopened.Sent(pending, protocol);
+        }
+        using var q = new Queue(database);
+        string state = "";
+        for (int i = 0; i < 380 && state != "concluido"; i++)
+        {
+            if (q.Next() is Item due)
+            {
+                state = await gateway.Receipt(due, binding, ct);
+                q.Checked(due, state);
+            }
             if (state != "concluido") await Task.Delay(250);
         }
-        Assert(state == "concluido","NF-e não concluída: "+state);
-        Console.WriteLine("HTTPS Escriture: empresa, envio, repetição e recibo concluído.");
+        Assert(state == "concluido" && q.Next() == null && original.SequenceEqual(File.ReadAllBytes(source)), "Recibo final e original íntegro: "+state);
+        Console.WriteLine("HTTPS: pasta e ZIP, reabertura da fila, reenvio idempotente e recibo final.");
         return;
     }
     var profile = new Profile("https://escriture.example/",new(1,"12345678000195","test"),[temp],true,"","35",[],true);
@@ -46,6 +66,7 @@ try
         Assert(effective.Managed && effective.Services.SequenceEqual(["NF-e"]) && effective.Uf=="29" && !effective.AutoScience, "política fiscal do portal");
         Assert(effective.Folders == profile.Folders && effective.Certificate == profile.Certificate, "acesso local preservado");
     }
+    await TransitionTests.Run(temp,profile);
     string path = Path.Combine(temp,"fila.db");
     using var queue = new Queue(path);
     byte[] raw = "<nota/>"u8.ToArray();

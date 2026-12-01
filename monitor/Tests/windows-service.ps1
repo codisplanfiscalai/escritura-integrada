@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory)][string]$Installer)
+﻿param([Parameter(Mandatory)][string]$Installer, [ValidateSet('windows-x64','windows-x86')][string]$Platform='windows-x64')
 $ErrorActionPreference='Stop'
 $root=Join-Path $env:ProgramFiles 'Escriture Monitor'
 $data=Join-Path $env:ProgramData 'EscritureMonitorData'
@@ -52,7 +52,7 @@ if(!$panel.HasExited -or (Get-Service EscritureMonitor).Status -ne 'Running' -or
 Remove-Item "$data\pausado"
 Await-State { (Get-Content "$data\atividade.json" -Raw | ConvertFrom-Json).State -eq 'Coleta ativa' }
 
-& "$PSScriptRoot\windows-update.ps1" -Installer $Installer
+& "$PSScriptRoot\windows-update.ps1" -Installer $Installer -Platform $Platform
 
 # Exercise the same named-account setup path with an ephemeral account, without UI automation of the Windows credential dialog.
 Start-Process "$root\Desinstalar.exe" -ArgumentList "/S _?=$root" -Wait

@@ -1,8 +1,8 @@
-# Escriture Monitor para Windows
+# Escriture Monitor
 
-O monitor é um aplicativo próprio em C# e WPF. A pasta `monitor/` contém o cliente, a fila SQLite e o instalador. A integração NF-Stock do portal continua disponível como fonte independente.
+O Monitor recebe documentos de pastas e de ERPs, grava os bytes na fila SQLite da instalação e os entrega por HTTPS ao estabelecimento vinculado. Windows, Linux e macOS usam o mesmo coletor e o mesmo protocolo de recibos. O painel Windows usa WPF. A integração NF-Stock do portal continua disponível como fonte independente.
 
-## Instalação
+## Instalação no Windows
 
 No portal Escriture, abra **Downloads → Escriture Monitor → Baixar Monitor para esta instalação**. Extraia o ZIP completo e execute o instalador como administrador. Confira a origem HTTPS apresentada durante a instalação. O EXE avulso usa `https://escriture.codisplan.com.br`.
 
@@ -28,7 +28,38 @@ A rota adicional GET `/integrations/v1/monitor/fiscal` informa a agenda da empre
 
 ## Transição do Escritura Sync
 
-Conclua os envios pendentes no cliente antigo antes de desinstalá-lo da estação. O Monitor usa sua própria fila SQLite. Para arquivos pendentes, também é possível colocar os XMLs originais em uma pasta de captura do Monitor. O portal mantém os tokens existentes, os estabelecimentos e os recibos. O instalador do Monitor atualiza as instalações anteriores do próprio Monitor. A partir da versão 1.2.0 o serviço lê a configuração fiscal do portal a cada ciclo autenticado.
+A troca usa o mesmo token da instalação e o mesmo estabelecimento do portal. Você pode concluir a fila no Sync antes da troca ou recuperar o banco local. Para recuperar a fila:
+
+1. Pause a captura e encerre o processo do Sync. No Monitor, valide o vínculo existente com o mesmo token. Se precisar renová-lo, renove na mesma instalação.
+2. Em **Fila → Importar fila do Sync**, selecione o arquivo `fila.db` da estação. No cliente de terminal, use `escriture-monitor importar-fila ID /caminho/fila.db`. A importação confere servidor, empresa, estabelecimento, instalação e SHA-256 de cada arquivo pendente.
+3. Confira as quantidades de pendências, recibos e origens. Os recibos já emitidos continuam consultáveis. Os itens em revisão permanecem na base original. Guarde essa base também para consultar seu histórico analítico.
+4. Confirme as pastas e a porta usada pelo ERP. Se o Sync usava outra porta, informe-a em **Integrações locais** ou em `escriture-monitor porta NUMERO`. A API reaproveita as credenciais ativas importadas. Inicie a coleta no Monitor.
+
+## Linux e macOS
+
+Os artefatos da release incluem o `.deb` para Linux amd64 e os `.pkg` para macOS Intel e Apple Silicon. A imagem do portal distribui os dois instaladores Windows. No Linux e macOS a operação é por terminal. Use a conta que tem acesso às pastas e, quando aplicável, à chave privada do A1.
+
+```sh
+escriture-monitor vincular https://escriture.exemplo.br /caminho/dos/xml
+escriture-monitor listar
+escriture-monitor fila ID
+escriture-monitor executar
+```
+
+O vínculo pede o token na entrada. Use `escriture-monitor certificados` e `escriture-monitor certificado ID IMPRESSAO_DIGITAL` para selecionar um A1 disponível à conta. Após validar em primeiro plano, encerre o processo e execute `sudo escriture-monitor-servico instalar CONTA` para iniciar no boot via systemd ou launchd. A conta deve usar o diretório padrão de dados para o serviço. A remoção do supervisor com `sudo escriture-monitor-servico remover` preserva os dados. No macOS, a coleta com A1 requer que o processo da conta consiga acessar a chave mesmo fora da sessão gráfica.
+
+## API local para ERPs
+
+Em **Integrações locais**, selecione a instalação e emita uma credencial para cada origem e canal. No terminal use `escriture-monitor emitir-origem ID api NOME`, substituindo o canal por `webhook` ou `websocket` conforme necessário. A chave aparece somente na emissão. A recepção escuta em `127.0.0.1:61001` quando existe uma origem ativa.
+
+| Canal | Rota | Conteúdo |
+| --- | --- | --- |
+| API | `POST /v1/arquivos?filename=nota.xml` | Bytes originais do XML e `Authorization: Bearer TOKEN` |
+| Webhook | `POST /webhooks/arquivos` | JSON com `filename` e `content_base64`, ou bytes com `X-File-Name`. Aceita Bearer ou `X-Webhook-Token` |
+| WebSocket | `/v1/arquivos/ws` | Bearer na abertura e um envelope JSON por mensagem de texto |
+| Recibo | `GET /v1/recibos/SHA256` ou `GET /webhooks/recibos/SHA256` | Use o token da origem que enviou o conteúdo |
+
+O aceite local retorna `202` e um `protocolo_local`. O campo `protocolo_escritura` é preenchido depois que o servidor aceita o arquivo. A consulta do recibo permite acompanhar a conclusão. O limite é de 8 MiB por arquivo e a fila local recusa novas cargas de ERP acima de 512 MiB de pendências. Uma repetição com o mesmo conteúdo recupera o protocolo. A revogação tem efeito também nas conexões WebSocket já abertas.
 
 ## Compilação e validação
 

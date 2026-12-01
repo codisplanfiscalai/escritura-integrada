@@ -11,19 +11,26 @@ public sealed record Saved(Profile Profile, string Secret)
     public string Token() => Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(Secret), null, Settings.Scope));
     public static Saved Create(Profile profile, string token) => new(profile, Convert.ToBase64String(
         ProtectedData.Protect(Encoding.UTF8.GetBytes(token), null, Settings.Scope)));
+    public string QueueFile => Path.Combine(Settings.Home, Key + ".db");
     public override string ToString() => Profile.Binding.TaxId + " • " + new Uri(Profile.Origin).Host;
     public string Key => Content.Hash(Encoding.UTF8.GetBytes(Profile.Origin + "|" + Profile.Binding));
 }
 public sealed record CertificateOption(string Thumbprint, string Label);
 public static class Settings
 {
-    const string RegistryPath = @"HKEY_LOCAL_MACHINE\SOFTWARE\Escriture\Monitor";
-    public static string RegistryValue(string key, string fallback = "") =>
-        Microsoft.Win32.Registry.GetValue(RegistryPath, key, fallback) as string ?? fallback;
+    static string NativeRegistry(string path, string name, string fallback)
+    {
+        var view = Environment.Is64BitOperatingSystem ? Microsoft.Win32.RegistryView.Registry64 : Microsoft.Win32.RegistryView.Registry32;
+        using var machine = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, view);
+        using var key = machine.OpenSubKey(path);
+        return key?.GetValue(name) as string ?? fallback;
+    }
+    public static string RegistryValue(string key, string fallback = "") => NativeRegistry(@"SOFTWARE\Escriture\Monitor", key, fallback);
     public static bool Dedicated => RegistryValue("AccountMode") == "dedicated";
     public static DataProtectionScope Scope => Dedicated ? DataProtectionScope.LocalMachine : DataProtectionScope.CurrentUser;
     public static StoreLocation CertStore => Dedicated ? StoreLocation.LocalMachine : StoreLocation.CurrentUser;
-    public static readonly string InstallRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Escriture Monitor");
+    public static readonly string InstallRoot = Path.Combine(
+        NativeRegistry(@"SOFTWARE\Microsoft\Windows\CurrentVersion", "ProgramFilesDir", Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)), "Escriture Monitor");
     public static bool Owner => RegistryValue("OperatorSid") == System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value;
     public static string Origin => RegistryValue("Origin", "https://escriture.codisplan.com.br");
     static readonly string Legacy = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Escriture", "Monitor");
