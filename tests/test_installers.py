@@ -3,8 +3,9 @@ from hashlib import sha256
 import base64
 from io import BytesIO
 from zipfile import ZipFile
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
+from Cryptodome.Hash import SHA256
+from Cryptodome.PublicKey import ECC
+from Cryptodome.Signature import DSS
 import json
 import os
 from pathlib import Path
@@ -95,8 +96,9 @@ class InstallerTests(unittest.TestCase):
             feed = '/distribution/monitor/windows-x64/'
             envelope = client.get(feed + 'manifest').json()
             self.assertEqual(sidecar['public_key'], envelope['public_key'])
-            key = serialization.load_der_public_key(base64.b64decode(envelope['public_key']))
-            key.verify(base64.b64decode(envelope['signature']), envelope['manifest'].encode(), ec.ECDSA(hashes.SHA256()))
+            key = ECC.import_key(base64.b64decode(envelope['public_key']))
+            DSS.new(key, 'fips-186-3', encoding='der').verify(SHA256.new(envelope['manifest'].encode()),
+                                                            base64.b64decode(envelope['signature']))
             row = json.loads(envelope['manifest'])
             self.assertEqual(row['sha256'], sha256(raw).hexdigest())
             self.assertEqual(client.get(feed + 'packages/' + row['sha256']).content, raw)

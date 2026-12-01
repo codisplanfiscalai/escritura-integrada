@@ -8,8 +8,9 @@ import zipfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
+from Cryptodome.Hash import SHA256
+from Cryptodome.PublicKey import ECC
+from Cryptodome.Signature import DSS
 from fastapi import Request
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
@@ -21,8 +22,8 @@ from .minio_manager import MinioManager
 def signing_key(directory):
     path = Path(directory) / 'monitor-distribution-key.pem'
     if not path.exists():
-        key = ec.generate_private_key(ec.SECP256R1())
-        data = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+        key = ECC.generate(curve="P-256")
+        data = key.export_key(format="PEM", use_pkcs8=True).encode("ascii")
         fd, tmp = tempfile.mkstemp(dir=directory)
         try:
             with os.fdopen(fd, 'wb') as out:
@@ -35,7 +36,7 @@ def signing_key(directory):
                 pass
         finally:
             os.unlink(tmp)
-    return serialization.load_pem_private_key(path.read_bytes(), password=None)
+    return ECC.import_key(path.read_bytes())
 
 
 def register(app):
@@ -47,9 +48,9 @@ def register(app):
 
     def signed(row):
         key = signing_key(app.state.db.data_dir)
-        public = key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+        public = key.public_key().export_key(format="DER")
         manifest = json.dumps({k:row[k] for k in ('product','platform','version','sha256','size')}, separators=(',',':'))
-        signature = key.sign(manifest.encode(), ec.ECDSA(hashes.SHA256()))
+        signature = DSS.new(key, "fips-186-3", encoding="der").sign(SHA256.new(manifest.encode()))
         return dict(manifest=manifest, signature=base64.b64encode(signature).decode(), public_key=base64.b64encode(public).decode())
 
     @app.get('/distribution/monitor/windows-x64/manifest')
