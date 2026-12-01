@@ -4,16 +4,27 @@ O monitor é um aplicativo próprio em C# e WPF. A pasta `monitor/` contém o cl
 
 ## Instalação
 
-Execute o instalador Windows x64 e abra **Escriture Monitor** no menu Iniciar. Ele instala o runtime no diretório do produto e cria um atalho de inicialização na sessão do usuário. Minimizar a janela mantém o monitor ativo. Fechar a janela encerra a coleta.
+No portal Escriture, abra **Downloads → Escriture Monitor → Baixar Monitor para esta instalação**. Extraia o ZIP completo e execute o instalador como administrador. Confira a origem HTTPS apresentada durante a instalação. O EXE avulso usa `https://escriture.codisplan.com.br`.
+
+Escolha a identidade que acessará os certificados e as pastas antes do login.
+
+| Opção do instalador | Certificado A1 | Pastas de captura |
+| --- | --- | --- |
+| Conta Windows da empresa | Pessoal do usuário escolhido | Permissões dessa conta. Informe o caminho UNC para compartilhamentos. |
+| Conta própria do serviço | Pessoal do Computador Local | Conceda leitura das pastas e da chave privada ao serviço `NT SERVICE\EscritureMonitor`. |
+
+O serviço **EscritureMonitor** inicia com o Windows. Após o login do operador, o ícone da bandeja oferece **Abrir**, **Pausar/Retomar coleta**, **Verificar atualizações** e **Sair da bandeja**. Fechar a janela a recolhe. A fila fica em `%ProgramData%\EscritureMonitorData`. No primeiro uso com a conta anterior, o Monitor importa os vínculos e as filas daquela conta. Ao mudar para a conta própria do serviço, confira os A1 também no repositório do computador.
+
+A instalação em uso conserva a conta do serviço em reparos e atualizações. O Windows verifica versões ao iniciar e diariamente às 03h, no horário do computador. O atualizador confere a assinatura da distribuição e o SHA-256 do instalador antes de aplicá-lo. O instalador aguarda o encerramento do serviço e da bandeja, troca os arquivos e reinicia o serviço. A origem de atualização pertence à instalação. Para uma nova versão ser oferecida, publique um pacote com versão superior em `monitor/Desktop/Escriture.Monitor.csproj`. Preserve a chave `monitor-distribution-key.pem` no volume persistente do servidor ao migrar a instalação.
 
 1. No Escriture, em **Empresas → Sincronizador**, emita uma credencial para o estabelecimento. Use uma credencial própria para o monitor.
-2. No monitor, informe a URL HTTPS do Escriture e o token apresentado. Cadastre as pastas da empresa, uma por linha, e clique em **Validar vínculo e salvar**. Repita em **Nova instalação** para cada estabelecimento.
+2. No monitor, a URL HTTPS vem preenchida. Você pode editá-la ao criar o vínculo. Informe o token apresentado. Cadastre as pastas da empresa, uma por linha, e clique em **Validar vínculo e salvar**. Repita em **Nova instalação** para cada estabelecimento.
 3. A captura de pastas inclui XML e arquivos compactados com XML. Os documentos ficam na fila mesmo sem conexão. O recibo do Escriture distingue envio, conclusão, revisão e processamento parcial. Os originais permanecem nas pastas.
-4. Para consulta fiscal local, selecione os serviços, a UF e o certificado instalado no repositório pessoal do usuário do Windows. O monitor usa a chave do certificado nesse computador. Os documentos são encaminhados pelo token vinculado à empresa. Reserve um computador coletor por estabelecimento e serviço para compartilhar a sequência fiscal.
+4. Para consulta fiscal local, selecione os serviços, a UF e o certificado disponível para a identidade selecionada no instalador. O monitor usa a chave do certificado nesse computador. Os documentos são encaminhados pelo token vinculado à empresa. Reserve um computador coletor por estabelecimento e serviço para compartilhar a sequência fiscal.
 5. A Ciência da Emissão (210210) vem marcada por instalação. Você pode desligá-la. Atua sobre resumos elegíveis recebidos diretamente na distribuição nacional de NF-e. O envio de XML de pasta não gera manifestações. O protocolo fica na fila para o Escriture. Se a transmissão ficar sem retorno, consulte o evento antes de qualquer nova operação. A distribuição pode entregar o XML completo em uma consulta posterior.
 6. Se a coleta fiscal for feita no servidor, selecione **No servidor** e confira os parâmetros da empresa em **Recepção fiscal**. Essa modalidade acompanha a automação existente de NF-e e NFS-e nacional com o A1 cadastrado na empresa. A automação de ciência do monitor atua na consulta local. CT-e e serviços estaduais usam o computador. O modo servidor permite continuar enviando XMLs das pastas.
 
-A rota adicional GET `/integrations/v1/sync/monitor/fiscal` informa a agenda da empresa ao monitor. Publique a alteração do backend junto com o cliente para habilitar as consultas. O token da instalação permanece protegido pela DPAPI do usuário do Windows.
+A rota adicional GET `/integrations/v1/sync/monitor/fiscal` informa a agenda da empresa ao monitor. Publique a alteração do backend junto com o cliente para habilitar as consultas. O token da instalação permanece protegido pela DPAPI do Windows, com escopo da conta ou do computador conforme a identidade do serviço e acesso ao diretório de dados por ACL.
 
 ## Compilação e validação
 

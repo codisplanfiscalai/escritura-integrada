@@ -3,6 +3,10 @@
       [string]$SourceDirectory, [switch]$Silent,
       [Management.Automation.PSCredential]$ServiceCredential)
 $ErrorActionPreference='Stop'
+# Resolve the operating-system modules from protected directories, also when a PowerShell 7 caller launched setup.
+$winModules=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\Modules'
+$env:PSModulePath=((Join-Path $PSHOME 'Modules'),$winModules | Select-Object -Unique) -join [IO.Path]::PathSeparator
+$serviceControl=Join-Path ([Environment]::SystemDirectory) 'sc.exe'
 $registry='HKLM:\SOFTWARE\Escriture\Monitor'
 $root=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Escriture Monitor'
 $app=Join-Path $root 'app'
@@ -10,6 +14,7 @@ $data=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Escritu
 $name='EscritureMonitor'
 $marker=Join-Path $root 'manutencao'
 $installed=Get-ItemProperty $registry -ErrorAction SilentlyContinue
+$identityRegistry='HKLM:\SOFTWARE\Escriture\MonitorDados'
 $previous=Join-Path $root 'app.previous'
 $next=Join-Path $root 'app.next'
 $credential=$null
@@ -91,6 +96,12 @@ try {
             $accountSid=([Security.Principal.NTAccount]::new($credential.UserName)).Translate([Security.Principal.SecurityIdentifier]).Value
             $operator=$accountSid
         }
+        if (Test-Path (Join-Path $data 'empresas.json')) {
+            $prior=Get-ItemProperty $identityRegistry -ErrorAction SilentlyContinue
+            if ($prior -and ($prior.AccountMode -ne $Mode -or ($Mode -eq 'user' -and $prior.AccountSid -ne $accountSid))) {
+                throw 'Os vínculos existentes pertencem a outra identidade. Reinstale com a mesma conta para acessar os tokens e a fila.'
+            }
+        }
         $origin='https://escriture.codisplan.com.br'
         $publicKey=''
         $sidecar=Join-Path $SourceDirectory 'escriture-monitor.json'
@@ -130,7 +141,7 @@ try {
     if ($Action -eq 'Uninstall') {
         Unregister-ScheduledTask -TaskName EscritureMonitorBandeja -Confirm:$false -ErrorAction SilentlyContinue
         Unregister-ScheduledTask -TaskName EscritureMonitorUpdate -Confirm:$false -ErrorAction SilentlyContinue
-        if ($service) { & sc.exe delete $name; if($LASTEXITCODE){throw 'Falha ao remover o serviço.'} }
+        if ($service) { & $serviceControl delete $name; if($LASTEXITCODE){throw 'Falha ao remover o serviço.'} }
         if (Test-Path $registry) {Remove-Item $registry -Recurse}
         exit 0
     }
@@ -161,6 +172,9 @@ try {
             $accountSid=([Security.Principal.NTAccount]::new("NT SERVICE\$name")).Translate([Security.Principal.SecurityIdentifier]).Value
         }
         Set-DataAccess $accountSid $operator
+        $null=New-Item $identityRegistry -Force
+        New-ItemProperty $identityRegistry AccountMode -Value $Mode -Force | Out-Null
+        New-ItemProperty $identityRegistry AccountSid -Value $accountSid -Force | Out-Null
     }
     # Use the SCM API for the final, quoted path. Avoid parsing an account password or a nested quoted command line.
     $svc=Get-CimInstance Win32_Service -Filter "Name='EscritureMonitor'"
@@ -180,7 +194,7 @@ try {
     Remove-Item $marker -Force
     $marked=$false
     Start-ScheduledTask -TaskName EscritureMonitorBandeja -ErrorAction SilentlyContinue
-    & sc.exe failure $name reset= 86400 actions= restart/60000/restart/60000/restart/120000 | Out-Null
+    & $serviceControl failure $name reset= 86400 actions= restart/60000/restart/60000/restart/120000 | Out-Null
 } catch {
     $reason=$_.Exception.Message
     if ($switched) {
@@ -188,7 +202,7 @@ try {
         if (Test-Path $app) { Move-Item $app $next }
     }
     if ($oldMoved) { Move-Item $previous $app }
-    if ($created) { & sc.exe delete $name | Out-Null }
+    if ($created) { & $serviceControl delete $name | Out-Null }
     if (!$installed -and $switched -and (Test-Path $registry)) {Remove-Item $registry -Recurse}
     if ($installed -and $service) {
         Start-Service $name -ErrorAction SilentlyContinue

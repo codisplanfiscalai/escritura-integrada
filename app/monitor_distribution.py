@@ -1,6 +1,7 @@
 """Distribution of the tested Windows Monitor included in this Escriture image."""
 import base64
 import json
+import hashlib
 import os
 import tempfile
 import zipfile
@@ -14,6 +15,7 @@ from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 from . import installers
 from .core import DomainError
+from .minio_manager import MinioManager
 
 
 def signing_key(directory):
@@ -62,23 +64,53 @@ def register(app):
         return FileResponse(installers.BUNDLE / row['name'], filename=row['name'], media_type='application/octet-stream')
 
     @app.get('/api/downloads/monitor/package/windows-x64')
-    def bootstrap(request: Request, origin: str):
-        # location.origin reflects the public HTTPS address even behind a TLS proxy.
-        url = urlsplit(origin)
-        if (url.scheme != 'https' or not url.hostname or url.netloc.lower() != request.headers['host'].lower()
-                or url.username or url.password or url.path or url.query or url.fragment
-                or any(ord(c) <= 32 or c in '\\[]' for c in origin.replace('[','').replace(']',''))):
-            raise DomainError('Baixe o Monitor pela origem HTTPS desta instalação.', 422)
-        row = current()
-        key = signed(row)['public_key']
-        fd, name = tempfile.mkstemp(suffix='.zip')
-        os.close(fd)
+    def bootstrap(request: Request, origin: str, sha256: str | None = None):
         try:
-            with zipfile.ZipFile(name,'w',zipfile.ZIP_STORED) as out:
-                out.write(installers.BUNDLE / row['name'], 'Escriture-Monitor-Setup.exe')
-                out.writestr('escriture-monitor.json',json.dumps(dict(origin=origin,public_key=key)))
-        except BaseException:
-            os.unlink(name)
-            raise
+            url = urlsplit(origin)
+            valid = (origin.isascii() and all(ord(c) > 32 and c != chr(92) for c in origin)
+                     and url.scheme == 'https' and url.hostname and url.port != 0
+                     and url.netloc.lower() == request.headers.get('host', '').lower()
+                     and not (url.username or url.password or url.path or url.query or url.fragment))
+        except ValueError:
+            valid = False
+        if not valid:
+            raise DomainError('Baixe o Monitor pela origem HTTPS desta instalação.', 422)
+        active = current()
+        local = not sha256 or sha256 == active['sha256']
+        row = active
+        if local:
+            source = (installers.BUNDLE / row['name']).open('rb')
+        else:
+            copy = next((item for item in app.state.distribution.published.values()
+                         if item.row['product'] == 'monitor' and item.row['platform'] == 'windows-x64'
+                         and item.row['sha256'] == sha256), None)
+            if not copy:
+                raise DomainError('Versão indisponível. Atualize a lista de downloads.', 404)
+            row = copy.row
+            store = MinioManager.from_env(operational=True)
+            if not store or not installers.verified(store, copy.target(store), row):
+                raise DomainError('Armazenamento do instalador indisponível.', 503)
+            source = store.request('GET', **store.object_args(copy.target(store)))
+        with source as stream:
+            public_key = signed(active)['public_key']
+            with tempfile.NamedTemporaryFile(suffix='.zip', delete=False) as temporary:
+                name = temporary.name
+            try:
+                with zipfile.ZipFile(name, 'w', zipfile.ZIP_STORED) as archive:
+                    digest = hashlib.sha256()
+                    size = 0
+                    with archive.open('Escriture-Monitor-Setup.exe', 'w') as executable:
+                        while block := stream.read(1024 * 1024):
+                            size += len(block)
+                            if size > row['size']:
+                                raise DomainError('Tamanho do instalador divergente.', 503)
+                            digest.update(block)
+                            executable.write(block)
+                    if size != row['size'] or digest.hexdigest() != row['sha256']:
+                        raise DomainError('Integridade do instalador inválida.', 503)
+                    archive.writestr('escriture-monitor.json', json.dumps(dict(origin=origin, public_key=public_key)))
+            except BaseException:
+                os.unlink(name)
+                raise
         return FileResponse(name, filename='Escriture-Monitor-Windows-x64.zip', media_type='application/zip',
-                            background=BackgroundTask(os.unlink,name), headers={'Cache-Control':'no-store'})
+                            background=BackgroundTask(os.unlink, name), headers={'Cache-Control': 'no-store'})

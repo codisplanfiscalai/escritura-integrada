@@ -37,6 +37,8 @@ if(!$panel.HasExited -or (Get-Service EscritureMonitor).Status -ne 'Running' -or
 Remove-Item "$data\pausado"
 Await-State { (Get-Content "$data\atividade.json" -Raw | ConvertFrom-Json).State -eq 'Coleta ativa' }
 
+& "$PSScriptRoot\windows-update.ps1" -Installer $Installer
+
 # Exercise the same named-account setup path with an ephemeral account, without UI automation of the Windows credential dialog.
 Start-Process "$root\Desinstalar.exe" -ArgumentList "/S _?=$root" -Wait
 Await-State {!(Get-Service EscritureMonitor -ErrorAction SilentlyContinue)}

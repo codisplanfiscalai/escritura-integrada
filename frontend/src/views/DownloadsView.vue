@@ -59,8 +59,8 @@ onActivated(()=>refresh());
             <div class="table-scroll"><table><thead><tr><th>Plataforma</th><th>Versão</th><th>Tamanho</th><th>Instalador</th></tr></thead>
               <tbody><tr v-for="file in files.filter(f=>f.product===product)" :key="file.name">
                 <td>{{ platforms[file.platform] }}</td><td>{{ file.version }} <small>{{ bundled.includes(file.name) ? 'Atual' : 'Anterior' }}</small></td><td>{{ size(file.size) }}</td>
-                <td><a class="button" :href="file.product==='monitor' && bundled.includes(file.name) ? '/api/downloads/monitor/package/windows-x64?origin='+encodeURIComponent(origin) : '/api/downloads/'+encodeURIComponent(file.name)+'?sha256='+file.sha256" :title="'SHA-256 '+file.sha256" download>
-                  <Icon name="download"/> {{ file.product==='monitor' && bundled.includes(file.name) ? 'Baixar Monitor para esta instalação' : file.name.endsWith('.zip') ? 'Baixar ZIP portátil' : 'Baixar instalador' }}</a></td>
+                <td><a class="button" :href="file.product==='monitor' ? '/api/downloads/monitor/package/windows-x64?origin='+encodeURIComponent(origin)+'&sha256='+file.sha256 : '/api/downloads/'+encodeURIComponent(file.name)+'?sha256='+file.sha256" :title="'SHA-256 '+file.sha256" download>
+                  <Icon name="download"/> {{ file.product==='monitor' ? 'Baixar Monitor para esta instalação' : file.name.endsWith('.zip') ? 'Baixar ZIP portátil' : 'Baixar instalador' }}</a></td>
               </tr></tbody></table></div>
           </section>
         </template>

@@ -1,5 +1,10 @@
 """Conferência da cadeia de entrega com instaladores sintéticos."""
 from hashlib import sha256
+import base64
+from io import BytesIO
+from zipfile import ZipFile
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 import json
 import os
 from pathlib import Path
@@ -66,6 +71,36 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(sha256(response.content).hexdigest(), row['sha256'])
             self.assertIn('attachment;', response.headers['content-disposition'])
             self.assertEqual(client.get('/api/downloads/EscrituraIntegrada-0.9.1-dev.12-windows-x64.zip').status_code, 404)
+
+    def test_monitor_origin_package_and_signed_update(self):
+        folder = self.source / 'Escriture-Monitor-Windows-x64'
+        folder.mkdir()
+        raw = b'instalador de teste'
+        (folder / 'Escriture-Monitor-Windows-x64.exe').write_bytes(raw)
+        prepare(self.source, self.bundle, '0.5.0', monitor=True)
+        origin = 'https://escriture.exemplo.test:9443'
+        with TestClient(create_app(str(self.root / 'data')), base_url=origin) as client:
+            url = '/api/downloads/monitor/package/windows-x64'
+            self.assertEqual(client.get(url, params={'origin': origin}).status_code, 401)
+            self.assertEqual(client.post('/api/setup', json={'username':'operador','password':'Acesso-Teste-123!'}).status_code, 200)
+            for invalid in ('https://outro.test', 'http://escriture.exemplo.test:9443', 'https://['):
+                self.assertEqual(client.get(url, params={'origin': invalid}).status_code, 422)
+            response = client.get(url, params={'origin': origin, 'sha256': sha256(raw).hexdigest()})
+            self.assertEqual(response.status_code, 200, response.text[:120] if response.status_code != 200 else '')
+            with ZipFile(BytesIO(response.content)) as archive:
+                self.assertEqual(archive.read('Escriture-Monitor-Setup.exe'), raw)
+                sidecar = json.loads(archive.read('escriture-monitor.json'))
+                self.assertEqual(sidecar['origin'], origin)
+            client.cookies.clear()
+            feed = '/distribution/monitor/windows-x64/'
+            envelope = client.get(feed + 'manifest').json()
+            self.assertEqual(sidecar['public_key'], envelope['public_key'])
+            key = serialization.load_der_public_key(base64.b64decode(envelope['public_key']))
+            key.verify(base64.b64decode(envelope['signature']), envelope['manifest'].encode(), ec.ECDSA(hashes.SHA256()))
+            row = json.loads(envelope['manifest'])
+            self.assertEqual(row['sha256'], sha256(raw).hexdigest())
+            self.assertEqual(client.get(feed + 'packages/' + row['sha256']).content, raw)
+            self.assertEqual(client.get(feed + 'packages/' + '0' * 64).status_code, 404)
 
     def test_sync_windows_asset_from_a_different_version_aborts_staging(self):
         with self.assertRaisesRegex(ValueError, 'não corresponde à versão 0.6.0'):

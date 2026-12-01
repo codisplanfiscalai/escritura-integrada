@@ -20,10 +20,14 @@ public sealed class CollectorService : ServiceBase
     string[] watched = [];
     public CollectorService() { ServiceName = NameInWindows; CanShutdown = true; AutoLog = false; }
     protected override void OnStart(string[] args) => worker = Task.Run(() => Run(stopping.Token));
-    protected override void OnShutdown() => OnStop();
+    protected override void OnShutdown() => StopWorker();
     protected override void OnStop()
     {
         RequestAdditionalTime(30000);
+        StopWorker();
+    }
+    void StopWorker()
+    {
         stopping.Cancel();
         worker?.GetAwaiter().GetResult();
     }
