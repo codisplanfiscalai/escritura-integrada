@@ -1,10 +1,10 @@
-# Monitor de documentos Escriture para Windows
+# Escriture Monitor para Windows
 
 O monitor é um aplicativo próprio em C# e WPF. A pasta `monitor/` contém o cliente, a fila SQLite e o instalador. A integração NF-Stock do portal e o sincronizador Tauri podem operar em paralelo.
 
 ## Instalação
 
-Execute o instalador Windows x64 e abra **Monitor Escriture** no menu Iniciar. Ele instala o runtime no diretório do produto e cria um atalho de inicialização na sessão do usuário. Minimizar a janela mantém o monitor ativo. Fechar a janela encerra a coleta.
+Execute o instalador Windows x64 e abra **Escriture Monitor** no menu Iniciar. Ele instala o runtime no diretório do produto e cria um atalho de inicialização na sessão do usuário. Minimizar a janela mantém o monitor ativo. Fechar a janela encerra a coleta.
 
 1. No Escriture, em **Empresas → Sincronizador**, emita uma credencial para o estabelecimento. Use uma credencial própria para o monitor.
 2. No monitor, informe a URL HTTPS do Escriture e o token apresentado. Cadastre as pastas da empresa, uma por linha, e clique em **Validar vínculo e salvar**. Repita em **Nova instalação** para cada estabelecimento.

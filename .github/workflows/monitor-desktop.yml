@@ -33,6 +33,10 @@ jobs:
           $target = "$env:RUNNER_TEMP\EscritureMonitor"
           $setup = Start-Process build/Escriture-Monitor-Windows-x64.exe -ArgumentList '/S',"/D=$target" -Wait -PassThru
           if ($setup.ExitCode) { throw 'Erro ao instalar.' }
+          $exe = Get-Item "$target\Escriture.Monitor.exe"
+          if ($exe.VersionInfo.ProductName -ne 'Escriture Monitor') { throw 'Identidade do executável divergente.' }
+          $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'Escriture Monitor.lnk'
+          if (!(Test-Path $link)) { throw 'Atalho do Escriture Monitor ausente.' }
           $app = Start-Process "$target\Escriture.Monitor.exe" -PassThru
           try {
             if (!$app.WaitForInputIdle(20000)) { throw 'Janela indisponível.' }
@@ -42,6 +46,7 @@ jobs:
               $app.Refresh()
             }
             if ($app.HasExited -or !$app.MainWindowHandle) { throw 'Monitor não abriu.' }
+            if ($app.MainWindowTitle -ne 'Escriture Monitor') { throw 'Identidade da janela divergente.' }
           } finally {
             if (!$app.HasExited) { $app.CloseMainWindow(); $app.WaitForExit(10000) }
           }

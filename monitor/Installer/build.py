@@ -26,5 +26,6 @@ with tempfile.TemporaryDirectory() as work:
     manifest.write_text('\n'.join(script), encoding='utf-8')
     import os
     option = '/D' if os.name == 'nt' else '-D'
-    subprocess.run([args.makensis, option+'PUBLISH_FILES='+str(root / '*'), option+'OUTPUT='+str(args.output.resolve()),
+    icon = Path(__file__).resolve().parents[1] / 'Desktop' / 'Brand' / 'escriture-monitor.ico'
+    subprocess.run([args.makensis, option+'MONITOR_ICON='+str(icon), option+'PUBLISH_FILES='+str(root / '*'), option+'OUTPUT='+str(args.output.resolve()),
                     option+'FILELIST='+str(manifest), str(Path(__file__).with_name('monitor.nsi'))], check=True)

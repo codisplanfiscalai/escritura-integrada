@@ -1,6 +1,9 @@
 Unicode true
 RequestExecutionLevel user
-Name "Monitor de documentos Escriture"
+Name "Escriture Monitor"
+Icon "${MONITOR_ICON}"
+UninstallIcon "${MONITOR_ICON}"
+BrandingText "Escriture Monitor"
 OutFile "${OUTPUT}"
 InstallDir "$LOCALAPPDATA\Programs\Escriture Monitor"
 SetCompressor /SOLID lzma
@@ -10,16 +13,19 @@ Section "Monitor"
   SetShellVarContext current
   SetOutPath "$INSTDIR"
   File /r /x "*.pdb" "${PUBLISH_FILES}"
-  CreateShortcut "$SMPROGRAMS\Monitor Escriture.lnk" "$INSTDIR\Escriture.Monitor.exe"
-  CreateShortcut "$SMSTARTUP\Monitor Escriture.lnk" "$INSTDIR\Escriture.Monitor.exe" "--minimizado"
+  Rename "$SMPROGRAMS\Monitor Escriture.lnk" "$SMPROGRAMS\Escriture Monitor.lnk"
+  Rename "$SMSTARTUP\Monitor Escriture.lnk" "$SMSTARTUP\Escriture Monitor.lnk"
+  CreateShortcut "$SMPROGRAMS\Escriture Monitor.lnk" "$INSTDIR\Escriture.Monitor.exe"
+  CreateShortcut "$SMSTARTUP\Escriture Monitor.lnk" "$INSTDIR\Escriture.Monitor.exe" "--minimizado"
   WriteUninstaller "$INSTDIR\Desinstalar.exe"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\EscritureMonitor" "DisplayName" "Monitor de documentos Escriture"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\EscritureMonitor" "DisplayIcon" "$INSTDIR\Escriture.Monitor.exe,0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\EscritureMonitor" "DisplayName" "Escriture Monitor"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\EscritureMonitor" "UninstallString" '"$INSTDIR\Desinstalar.exe"'
 SectionEnd
 Section "Uninstall"
   SetShellVarContext current
-  Delete "$SMSTARTUP\Monitor Escriture.lnk"
-  Delete "$SMPROGRAMS\Monitor Escriture.lnk"
+  Delete "$SMSTARTUP\Escriture Monitor.lnk"
+  Delete "$SMPROGRAMS\Escriture Monitor.lnk"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\EscritureMonitor"
   !include "${FILELIST}"
   Delete "$INSTDIR\Desinstalar.exe"

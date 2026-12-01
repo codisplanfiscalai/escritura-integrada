@@ -3,9 +3,14 @@
     <OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF><EnableWindowsTargeting>true</EnableWindowsTargeting>
     <Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationIcon>Brand/escriture-monitor.ico</ApplicationIcon>
+    <AssemblyTitle>Escriture Monitor</AssemblyTitle>
+    <Product>Escriture Monitor</Product>
+    <Description>Monitor de documentos fiscais do Escriture</Description>
     <AssemblyName>Escriture.Monitor</AssemblyName><Version>1.0.0</Version>
   </PropertyGroup>
   <ItemGroup>
+    <Resource Include="Brand/escriture-monitor.ico"/>
     <ProjectReference Include="../Core/Escriture.Monitor.Core.csproj" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.11" />
   </ItemGroup>
