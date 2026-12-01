@@ -36,7 +36,11 @@ jobs:
           $app = Start-Process "$target\Escriture.Monitor.exe" -PassThru
           try {
             if (!$app.WaitForInputIdle(20000)) { throw 'Janela indisponível.' }
-            $app.Refresh()
+            $limit = (Get-Date).AddSeconds(20)
+            while (!$app.HasExited -and !$app.MainWindowHandle -and (Get-Date) -lt $limit) {
+              Start-Sleep -Milliseconds 250
+              $app.Refresh()
+            }
             if ($app.HasExited -or !$app.MainWindowHandle) { throw 'Monitor não abriu.' }
           } finally {
             if (!$app.HasExited) { $app.CloseMainWindow(); $app.WaitForExit(10000) }

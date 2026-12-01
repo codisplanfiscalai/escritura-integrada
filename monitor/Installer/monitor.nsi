@@ -9,7 +9,7 @@ Page instfiles
 Section "Monitor"
   SetShellVarContext current
   SetOutPath "$INSTDIR"
-  File /r /x "*.pdb" "${PUBLISH}/*"
+  File /r /x "*.pdb" "${PUBLISH_FILES}"
   CreateShortcut "$SMPROGRAMS\Monitor Escriture.lnk" "$INSTDIR\Escriture.Monitor.exe"
   CreateShortcut "$SMSTARTUP\Monitor Escriture.lnk" "$INSTDIR\Escriture.Monitor.exe" "--minimizado"
   WriteUninstaller "$INSTDIR\Desinstalar.exe"
