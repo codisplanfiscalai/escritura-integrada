@@ -76,6 +76,8 @@ def create_app(data_dir=None, demo=False):
     application.state.auditor = worker
     application.state.demo = demo
     installers.register(application)
+    from . import monitor_distribution
+    monitor_distribution.register(application)
     from .import_package_cleanup import register as register_package_cleanup
     register_package_cleanup(application, core, actor=lambda request: request.state.session['user']['username'])
     from .operational_settings import register as register_operational_settings

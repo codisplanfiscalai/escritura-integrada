@@ -1,5 +1,10 @@
 name: Monitor Escriture para Windows
 on:
+  workflow_call:
+    inputs:
+      source_sha:
+        type: string
+        required: true
   workflow_dispatch:
   pull_request:
     paths:
@@ -16,6 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ inputs.source_sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-dotnet@v5
         with:
@@ -30,29 +36,7 @@ jobs:
           if (!(Test-Path $nsis)) { choco install nsis -y }
           python monitor/Installer/build.py build/monitor build/Escriture-Monitor-Windows-x64.exe --makensis "$nsis"
           if ($LASTEXITCODE) { throw 'Erro ao empacotar.' }
-          $target = "$env:RUNNER_TEMP\EscritureMonitor"
-          $setup = Start-Process build/Escriture-Monitor-Windows-x64.exe -ArgumentList '/S',"/D=$target" -Wait -PassThru
-          if ($setup.ExitCode) { throw 'Erro ao instalar.' }
-          $exe = Get-Item "$target\Escriture.Monitor.exe"
-          if ($exe.VersionInfo.ProductName -ne 'Escriture Monitor') { throw 'Identidade do executável divergente.' }
-          $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'Escriture Monitor.lnk'
-          if (!(Test-Path $link)) { throw 'Atalho do Escriture Monitor ausente.' }
-          $app = Start-Process "$target\Escriture.Monitor.exe" -PassThru
-          try {
-            if (!$app.WaitForInputIdle(20000)) { throw 'Janela indisponível.' }
-            $limit = (Get-Date).AddSeconds(30)
-            do {
-              $app.Refresh()
-              if ($app.HasExited) { throw "Monitor encerrou com código $($app.ExitCode)." }
-              if ($app.MainWindowHandle.ToInt64() -ne 0 -and $app.MainWindowTitle -eq 'Escriture Monitor') { break }
-              Start-Sleep -Milliseconds 250
-            } while ((Get-Date) -lt $limit)
-            if ($app.MainWindowTitle -ne 'Escriture Monitor') {
-              throw "Janela esperada ausente. Handle $($app.MainWindowHandle), título '$($app.MainWindowTitle)'."
-            }
-          } finally {
-            if (!$app.HasExited) { $app.CloseMainWindow(); $app.WaitForExit(10000) }
-          }
+          .\monitor\Tests\windows-service.ps1 -Installer (Resolve-Path build/Escriture-Monitor-Windows-x64.exe)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: Escriture-Monitor-Windows-x64

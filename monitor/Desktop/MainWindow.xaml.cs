@@ -1,33 +1,45 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using System.Threading.Channels;
+using System.Diagnostics;
+using System.ServiceProcess;
+using System.Text.Json;
 
 namespace Escriture.Monitor.Desktop;
 
 public partial class MainWindow : Window
 {
     readonly CancellationTokenSource stop = new();
-    readonly Channel<bool> wake = Channel.CreateBounded<bool>(1);
-    readonly List<FileSystemWatcher> watchers = [];
     List<Saved> profiles = [];
-    readonly Runner runner = new();
+    DateTime lastSnapshot;
     bool saving;
-    readonly SemaphoreSlim cycleLock = new(1);
+    public bool Saving => saving;
     public MainWindow()
     {
         InitializeComponent();
-        if (Environment.GetCommandLineArgs().Contains("--minimizado")) WindowState = WindowState.Minimized;
+        Closed += (_,_) => stop.Cancel();
+        CertificatesLabel.Text = Settings.Dedicated ? "Certificado do computador (chave acessível ao serviço)" : "Certificado da conta Windows do serviço";
         try
         {
+            if (!Settings.Dedicated && !Settings.Owner)
+                throw new UnauthorizedAccessException("Abra a bandeja na conta Windows selecionada na instalação.");
             profiles = Settings.Load();
             Certificates.ItemsSource = Settings.Certificates();
             Refresh(null);
-            Watch();
-            Loaded += async (_, _) => await Work();
+            if (Settings.Owner) _ = ImportPrevious();
         }
-        catch (Exception ex) { Status.Text = ex.Message; IsEnabled = false; }
-        Closed += (_, _) => { stop.Cancel(); foreach (var watcher in watchers) watcher.Dispose(); };
+        catch (Exception ex) { Status.Text=ex.Message; IsEnabled=false; }
+    }
+    async Task ImportPrevious()
+    {
+        try
+        {
+            using var lease = await Settings.Lock(stop.Token);
+            Settings.ImportPrevious();
+            profiles=Settings.Load(); Refresh(null);
+        }
+        catch (OperationCanceledException) when(stop.IsCancellationRequested) { }
+        catch (Exception ex) { Status.Text="Migração da instalação anterior: "+ex.Message; }
     }
     void Refresh(Saved? selected)
     {
@@ -39,7 +51,7 @@ public partial class MainWindow : Window
     CheckBox[] ServiceBoxes => [Nfe, Cte, Nfse, RsNfe, RsNfce, RsCte, ScNfe];
     void Clear()
     {
-        Origin.Text = ""; Token.Clear(); Paths.Text = ""; Uf.Text = "";
+        Origin.IsReadOnly = false; Origin.Text = Settings.Origin; Token.Clear(); Paths.Text = ""; Uf.Text = "";
         Local.IsChecked = true; AutoScience.IsChecked = true; Certificates.SelectedIndex = -1;
         foreach (var box in ServiceBoxes) box.IsChecked = false;
     }
@@ -48,7 +60,7 @@ public partial class MainWindow : Window
     {
         if (Profiles.SelectedItem is not Saved selected) return;
         var p = selected.Profile;
-        Origin.Text = p.Origin; Token.Clear(); Paths.Text = string.Join(Environment.NewLine, p.Folders);
+        Origin.IsReadOnly = true; Origin.Text = p.Origin; Token.Clear(); Paths.Text = string.Join(Environment.NewLine, p.Folders);
         AutoScience.IsChecked = p.AutoScience; Local.IsChecked = p.Local; Server.IsChecked = !p.Local; Uf.Text = p.Uf;
         Certificates.SelectedItem = Certificates.Items.OfType<CertificateOption>().FirstOrDefault(c => c.Thumbprint == p.Certificate);
         for (int i = 0; i < ServiceBoxes.Length; i++) ServiceBoxes[i].IsChecked = p.Services.Contains(Distribution.Services[i]);
@@ -58,7 +70,7 @@ public partial class MainWindow : Window
         if (saving) return;
         saving = true;
         IsEnabled = false;
-        await cycleLock.WaitAsync();
+
         try
         {
             var old = Profiles.SelectedItem as Saved;
@@ -87,60 +99,52 @@ public partial class MainWindow : Window
                 throw new InvalidDataException("Confira a UF para os serviços de contabilidade do RS ou SC.");
             var profile = new Profile(api.Origin.AbsoluteUri, binding, paths, local, cert?.Thumbprint ?? "", uf, services, AutoScience.IsChecked == true);
             var saved = Saved.Create(profile, token);
-            var updated = profiles.Where(s => s.Key != saved.Key).Append(saved).ToList();
+            using var lease = await Settings.Lock(stop.Token);
+            var updated = Settings.Load().Where(s => s.Key != saved.Key).Append(saved).ToList();
             Settings.Save(updated);
-            profiles = updated; Refresh(saved); Watch(); wake.Writer.TryWrite(true);
+            profiles = updated; Refresh(saved);
             Status.Text = "Vínculo validado e configuração salva para " + binding.TaxId;
         }
         catch (Exception ex) { Status.Text = ex.Message; }
-        finally { cycleLock.Release(); saving = false; IsEnabled = true; }
+        finally { saving = false; IsEnabled = true; }
     }
-    void Watch()
+    public void RefreshService()
     {
-        foreach (var watcher in watchers) watcher.Dispose();
-        watchers.Clear();
-        foreach (string folder in profiles.SelectMany(p => p.Profile.Folders).Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            try
-            {
-                var watcher = new FileSystemWatcher(folder) { IncludeSubdirectories = true, NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite };
-                watcher.Created += (_, _) => wake.Writer.TryWrite(true);
-                watcher.Renamed += (_, _) => wake.Writer.TryWrite(true);
-                watcher.Changed += (_, _) => wake.Writer.TryWrite(true);
-                watcher.Error += (_, _) => wake.Writer.TryWrite(true);
-                watchers.Add(watcher); watcher.EnableRaisingEvents = true;
-            }
-            catch (Exception ex) { Log(folder + " — " + ex.Message); }
-        }
-    }
-    void Log(string message)
-    {
-        Activity.Items.Insert(0, DateTime.Now.ToString("HH:mm:ss") + "  " + message);
-        if (Activity.Items.Count > 250) Activity.Items.RemoveAt(250);
-    }
-    async Task Work()
-    {
-        var ct = stop.Token;
         try
         {
-            while (!ct.IsCancellationRequested)
-            {
-                await cycleLock.WaitAsync(ct);
-                try
-                {
-                var snapshot = profiles.ToList();
-                var rows = await Task.Run(() => runner.Cycle(snapshot, msg => Dispatcher.BeginInvoke(() => Log(msg)), ct), ct);
-                Files.ItemsSource = rows;
-                }
-                finally { cycleLock.Release(); }
-                using var timer = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                timer.CancelAfter(TimeSpan.FromSeconds(30));
-                try { await wake.Reader.ReadAsync(timer.Token); }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
-                await Task.Delay(TimeSpan.FromSeconds(3), ct);
-            }
+            using var service = new ServiceController(CollectorService.NameInWindows);
+            ServiceState.Text = service.Status == ServiceControllerStatus.Running
+                ? (File.Exists(CollectorService.PauseFile) ? "Serviço em execução • coleta pausada" : "Serviço em execução")
+                : "Serviço Windows • " + service.Status;
+            var stamp = File.GetLastWriteTimeUtc(CollectorService.SnapshotFile);
+            if (!File.Exists(CollectorService.SnapshotFile) || stamp == lastSnapshot) return;
+            using var input = new FileStream(CollectorService.SnapshotFile,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
+            var snapshot = JsonSerializer.Deserialize<ServiceSnapshot>(input);
+            if (snapshot == null) return;
+            Files.ItemsSource=snapshot.Files; Activity.ItemsSource=snapshot.Activity; lastSnapshot=stamp;
+            if (snapshot.State == "Falha na coleta") ServiceState.Text += " • confira a atividade";
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-        catch (Exception ex) { Status.Text = ex.Message; }
+        catch (IOException) { }
+        catch (Exception ex) { ServiceState.Text = "Serviço indisponível • " + ex.Message; }
+    }
+    public void TogglePause()
+    {
+        try
+        {
+            if (File.Exists(CollectorService.PauseFile)) File.Delete(CollectorService.PauseFile);
+            else File.WriteAllText(CollectorService.PauseFile,"");
+            RefreshService();
+        }
+        catch (Exception ex) { Status.Text=ex.Message; }
+    }
+    public void RequestUpdate()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"schtasks.exe"),
+                "/Run /TN EscritureMonitorUpdate") { UseShellExecute=true,Verb="runas",WindowStyle=ProcessWindowStyle.Hidden });
+            Status.Text="Verificação de atualização solicitada.";
+        }
+        catch (Exception ex) { Status.Text=ex.Message; }
     }
 }

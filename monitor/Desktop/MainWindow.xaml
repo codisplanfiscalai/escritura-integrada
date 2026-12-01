@@ -101,7 +101,7 @@
         </Border>
         <Border DockPanel.Dock="Bottom" Background="White" Padding="24,8"
                 BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0">
-            <TextBlock x:Name="Status" Text="Pronto" Foreground="#425868" TextWrapping="Wrap"/>
+            <StackPanel><TextBlock x:Name="ServiceState" Text="Consultando serviço Windows…" FontWeight="SemiBold"/><TextBlock x:Name="Status" Text="Pronto" Foreground="#425868" TextWrapping="Wrap"/></StackPanel>
         </Border>
         <TabControl Margin="18,4,18,0" Background="Transparent" BorderThickness="0" Padding="0,10,0,0">
             <TabItem Header="Empresas e fontes">
@@ -147,7 +147,7 @@
                                     <CheckBox x:Name="AutoScience" IsChecked="True" Margin="0,6,0,12">
                                         <TextBlock Text="Registrar Ciência da Emissão ao receber resumo de NF-e na consulta local" TextWrapping="Wrap"/>
                                     </CheckBox>
-                                    <TextBlock Text="Certificado do usuário do Windows"/>
+                                    <TextBlock x:Name="CertificatesLabel" Text="Certificado do serviço Windows"/>
                                     <ComboBox x:Name="Certificates" DisplayMemberPath="Label"/>
                                     <TextBlock Text="Código IBGE da UF do estabelecimento"/>
                                     <TextBox x:Name="Uf" MaxLength="2" Width="68" HorizontalAlignment="Left" Margin="0,4,0,0"/>
