@@ -1,4 +1,4 @@
-# Escritura Sync 0.5.1
+# Escritura Sync 0.6.0
 
 O sincronizador usa o template Tauri desktop 1.2.0 fornecido pela Codisplan. A interface Vue administra um monitor Rust que mantém a fila local e entrega documentos ao Escritura por HTTPS.
 
@@ -7,6 +7,8 @@ O cadastro de empresas, o shell, a autenticação, o dashboard, as guias, a busc
 Os botões **Consultar CNPJ** e **Consultar IE** usam o cadastro local autorizado, alimentado pelo vínculo com a empresa do Escritura e pelos dados complementares do cadastro. Uma inscrição estadual ausente fica pendente.
 
 Na atualização da 0.3.0, o agente importa os usuários legados e reaproveita a fila, as origens, os tokens, os documentos e os protocolos existentes. Após autenticar, a senha legada passa ao formato do núcleo. O banco SQLite local do agente é independente do PostgreSQL do servidor.
+
+Consulte os protocolos da estação em **Fiscal → Monitor Fiscal**. Em **Instalações do sincronizador**, a última comunicação informa o número de arquivos pendentes, os erros e a pausa do monitor.
 
 ## Primeira instalação
 

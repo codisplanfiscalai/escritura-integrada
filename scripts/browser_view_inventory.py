@@ -22,40 +22,31 @@ def sidebar_checks(page, navigation, output=OUT):
     expand = page.get_by_role('button', name='Expandir menu lateral')
     expect(expand).to_have_attribute('aria-expanded', 'false')
     assert sidebar.bounding_box()['width'] < full_width / 2
-    group = navigation.locator('summary[data-group="integrations"]')
+    group = navigation.locator('summary[data-group="fiscal"]')
     group.focus()
     group.press('Enter')
-    nfstock = navigation.get_by_role('button', name='NF-Stock', exact=True)
-    expect(nfstock).to_be_visible()
+    monitor = navigation.get_by_role('button', name='Monitor Fiscal', exact=True)
+    expect(monitor).to_be_visible()
     page.keyboard.press('Escape')
-    expect(nfstock).to_be_hidden()
+    expect(monitor).to_be_hidden()
     expect(group).to_be_focused()
     group.click()
-    nfstock.click()
-    expect(page.get_by_role('heading', name='Conexão da empresa')).to_be_visible()
-    expect(nfstock).to_be_hidden()
+    monitor.click()
+    expect(page.get_by_role('heading', name='Protocolos de captura')).to_be_visible()
+    expect(monitor).to_be_hidden()
     page.screenshot(path=output / 'menu-recolhido.png', animations='disabled')
     page.reload()
     expect(expand).to_be_visible()
     expand.click()
     if group.locator('..').get_attribute('open') is None:
         group.click()
-    nfstock.click()
-    for label in ('Parâmetros da empresa', 'Parâmetros do escritório'):
-        page.get_by_role('button', name=label).click()
-        modal = page.get_by_role('dialog', name=label)
-        expect(modal).to_be_visible()
-        expect(modal.get_by_role('button', name='Salvar parâmetros' if label.endswith('escritório') else 'Salvar vínculo')).to_be_visible()
-        if label.endswith('escritório'):
-            page.screenshot(path=output / 'nfstock-parametros.png', animations='disabled')
-        page.keyboard.press('Escape')
-        expect(modal).to_have_count(0)
-    tabs = page.get_by_role('tablist', name='NF-Stock')
-    tabs.get_by_role('tab', name='Histórico').click()
-    expect(page.get_by_role('heading', name='Histórico recente')).to_be_visible()
-    tabs.get_by_role('tab', name='Pendências').click()
-    expect(page.get_by_role('heading', name='Protocolos para revisar')).to_be_visible()
-    tabs.get_by_role('tab', name='Sincronização').click()
+    monitor.click()
+    page.get_by_role('button', name='Instalações do sincronizador').click()
+    modal = page.get_by_role('dialog', name='Instalações do sincronizador')
+    expect(modal.get_by_role('button', name='Emitir token')).to_be_visible()
+    page.screenshot(path=output / 'monitor-instalacoes.png', animations='disabled')
+    page.keyboard.press('Escape')
+    expect(modal).to_have_count(0)
     page.screenshot(path=output / 'menu-expandido.png', animations='disabled')
 
 
@@ -77,8 +68,8 @@ def inspect(page, navigation, entry, mobile):
     if entry in ('catalogs', 'audit'):
         expect(pane.get_by_text('regras em rascunho', exact=True)).to_have_count(0)
     page.evaluate('() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
-    if mobile and entry == 'nfstock':
-        page.screenshot(path=OUT / 'nfstock-celular.png', animations='disabled')
+    if mobile and entry == 'fiscal-monitor':
+        page.screenshot(path=OUT / 'monitor-celular.png', animations='disabled')
     return dict(title=heading.inner_text(), overflow=pane.evaluate('el => el.scrollWidth - el.clientWidth'))
 
 
@@ -116,7 +107,7 @@ def main():
                     except Exception as error:
                         report['errors'].append(f'{entry} em {width} px: {error}')
             assert not report['errors'], report['errors']
-            print(f'{len(entries)} entradas do menu em desktop e celular, recolhimento, persistência e NF-Stock conferidos.')
+            print(f'{len(entries)} entradas do menu em desktop e celular, recolhimento, persistência e Monitor Fiscal conferidos.')
         finally:
             (OUT / 'inventory.json').write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n')
             browser.close()

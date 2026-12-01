@@ -110,7 +110,7 @@ pub fn settings_company(company_id: i64) -> Result<(String, String)> {
         .ok_or_else(|| anyhow!("Selecione uma empresa ativa."))?;
     let est = doc.replace(['.', '/', '-'], "");
     ensure!(
-        est.len() == 14 && est.bytes().all(|b| b.is_ascii_digit()),
+        crate::queue::cnpj_shape(&est),
         "Informe o CNPJ do estabelecimento no cadastro da empresa."
     );
     Ok((name, est))

@@ -149,8 +149,6 @@ def route_policy(path, method, query, payload, session):
         return None, None, True
     if re.match(r'^/api/(certificates|users|groups|access-audit|storage|docker-updates|backups|accounting-offices)(/|$)', path):
         return None, None, True
-    if path == '/api/nfstock-global':
-        return None, None, True
     if path == '/api/companies':
         return None, None, write
     if path.startswith('/api/lookups/'):
@@ -166,6 +164,8 @@ def route_policy(path, method, query, payload, session):
     root = tail.strip('/').split('/')[0]
     if root == 'accounting-responsibility-options':
         return 'system.companies', 'edit', False
+    if root == 'fiscal-monitor':
+        return 'fiscal.imports', 'export' if tail.endswith('/archive') else 'import' if write else 'read', False
     if root == 'integrations':
         return 'system.integrations', action, False
     if root in {'fiscal-sales-accounting', 'fiscal-purchases-accounting'}:

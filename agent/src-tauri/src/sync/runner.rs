@@ -29,8 +29,8 @@ fn installer_bind() -> Result<()> {
     );
     let mut config: queue::Config = serde_json::from_value(input["config"].clone())?;
     anyhow::ensure!(
-        config.est.len() == 14 && config.est.bytes().all(|digit| digit.is_ascii_digit()),
-        "Informe o CNPJ do estabelecimento com 14 dígitos."
+        queue::cnpj_shape(&config.est),
+        "Informe o CNPJ do estabelecimento com 14 caracteres."
     );
     match input["action"].as_str() {
         Some("verify") => println!(

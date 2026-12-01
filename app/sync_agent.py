@@ -1,6 +1,7 @@
 """Instalações do sincronizador. A empresa e a unidade vêm da credencial do Escritura."""
 
 import hashlib
+import json
 import secrets
 import time
 
@@ -9,7 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import intake
 from .assisted_api import bounded
-from .core import DomainError, audit, company_row
+from .core import DomainError, audit, company_row, digest, now, pack
 from .permissions import require
 
 DDL = """
@@ -20,6 +21,24 @@ CREATE TABLE IF NOT EXISTS sync_installations (
 """
 BASE = "/integrations/v1/sync"
 ADMIN = "/api/companies/{cid}/integrations/sync"
+
+
+QUEUE_SCOPE = "sync-queue-status-v1"
+
+
+def queue_report(header):
+    try:
+        if len(header) > 160:
+            raise ValueError()
+        data = json.loads(header)
+        if (not isinstance(data, dict) or set(data) != {"pending", "errors", "paused"}
+                or type(data["paused"]) is not bool
+                or any(type(data[k]) is not int for k in ("pending", "errors"))
+                or not 0 <= data["errors"] <= data["pending"] <= 2**63 - 1):
+            raise ValueError()
+        return data
+    except (ValueError, RecursionError):
+        raise DomainError("Contadores da fila local inválidos.", 422) from None
 
 
 def register(app, db, service, bearer):
@@ -35,7 +54,6 @@ def register(app, db, service, bearer):
         cred = service.authenticate(
             conn, token, cid, "assisted:ingest", limited=limited
         )
-        import json
 
         if json.loads(cred["scopes"]) != ["assisted:ingest"]:
             raise DomainError("Use um token exclusivo do sincronizador.", 403)
@@ -62,6 +80,15 @@ def register(app, db, service, bearer):
                 "UPDATE sync_installations SET last_seen=? WHERE credential=?",
                 (int(time.time()), ident),
             )
+            header = request.headers.get("X-Escriture-Queue")
+            if header is not None:
+                report = queue_report(header)
+                conn.execute(
+                    """INSERT INTO operations(company_id,scope,key,request_hash,result_json,created_at)
+                       VALUES(?,?,?,?,?,?) ON CONFLICT(company_id,scope,key) DO UPDATE SET
+                       request_hash=excluded.request_hash,result_json=excluded.result_json,created_at=excluded.created_at""",
+                    (cid, QUEUE_SCOPE, ident, digest(report), pack(report), now()),
+                )
             return dict(
                 company_id=cid,
                 company_name=company_row(conn, cid)["name"],
@@ -139,17 +166,19 @@ def register(app, db, service, bearer):
     def installations(cid: int):
         with db.read() as conn:
             rows = conn.execute(
-                """SELECT s.credential AS id,s.name,s.tax_id,s.analytics,s.last_seen,c.expires,c.revoked
+                """SELECT s.credential AS id,s.name,s.tax_id,s.analytics,s.last_seen,c.expires,c.revoked,
+                     o.result_json AS queue_status,o.created_at AS queue_reported_at
               FROM sync_installations s JOIN integration_credentials c ON c.id=s.credential
+              LEFT JOIN operations o ON o.company_id=c.company_id AND o.scope=? AND o.key=s.credential
               WHERE c.company_id=? ORDER BY c.created DESC""",
-                (cid,),
+                (QUEUE_SCOPE, cid),
             )
             units = conn.execute(
                 "SELECT id,name,tax_id FROM masters WHERE company_id=? AND kind='establishment' AND active=1 ORDER BY name",
                 (cid,),
             )
             return {
-                "installations": [dict(r) for r in rows],
+                "installations": [dict(r) | {"queue_status": json.loads(r["queue_status"]) if r["queue_status"] else None} for r in rows],
                 "units": [dict(r) for r in units],
             }
 

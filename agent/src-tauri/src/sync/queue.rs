@@ -101,10 +101,35 @@ fn endpoint(url: &str) -> String {
         format!("{base}/integrations/v1/sync")
     }
 }
-fn resolve(http: &Client, c: &Config) -> Result<Binding> {
-    let response = http
+pub(crate) fn cnpj_shape(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 14
+        && bytes[..12]
+            .iter()
+            .all(|b| b.is_ascii_digit() || b.is_ascii_uppercase())
+        && bytes[12..].iter().all(u8::is_ascii_digit)
+}
+
+fn queue_report(db: &Connection) -> Result<String> {
+    let (pending, errors): (i64, i64) = db.query_row(
+        "SELECT COUNT(*),COUNT(error) FROM queue WHERE receipt IS NULL",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let paused: bool = db.query_row("SELECT paused FROM runtime WHERE id=1", [], |row| {
+        row.get(0)
+    })?;
+    Ok(serde_json::json!({"pending":pending,"errors":errors,"paused":paused}).to_string())
+}
+
+fn resolve(http: &Client, c: &Config, report: Option<String>) -> Result<Binding> {
+    let mut request = http
         .get(format!("{}/binding", endpoint(&c.url)))
-        .bearer_auth(&c.token)
+        .bearer_auth(&c.token);
+    if let Some(report) = report {
+        request = request.header("X-Escriture-Queue", report);
+    }
+    let response = request
         .send()
         .context("Não foi possível acessar a API do Escritura")?;
     if response.status().as_u16() == 429 {
@@ -116,8 +141,7 @@ fn resolve(http: &Client, c: &Config) -> Result<Binding> {
         .context("O servidor não reconhece a API do sincronizador")?;
     ensure!(
         result.company_id > 0
-            && result.establishment.len() == 14
-            && result.establishment.bytes().all(|b| b.is_ascii_digit())
+            && cnpj_shape(&result.establishment)
             && !result.installation_id.is_empty(),
         "Identificação inválida na resposta do Escritura"
     );
@@ -157,7 +181,7 @@ pub fn verify(db: &Connection, c: &mut Config) -> Result<Binding> {
         !c.token.trim().is_empty(),
         "Informe o token emitido no cadastro da empresa"
     );
-    let result = resolve(&client()?, c)?;
+    let result = resolve(&client()?, c, None)?;
     check_establishment(&c.est, &result.establishment)?;
     if let Some(old) = old {
         ensure!(
@@ -257,7 +281,7 @@ fn refresh_policy(db: &Connection, http: &Client, c: &Config) -> Result<()> {
         return Ok(());
     }
     db.execute("UPDATE sync_options SET checked=?", [now()])?;
-    match resolve(http, c) {
+    match resolve(http, c, Some(queue_report(db)?)) {
         Ok(b) if b.company_id == c.company && b.establishment == c.est => {
             let tx = db.unchecked_transaction()?;
             policy(&tx, &b)?;
@@ -669,6 +693,29 @@ mod tests {
         net::TcpListener,
         thread,
     };
+    #[test]
+    fn status_counts_only_items_still_waiting_for_a_receipt() {
+        let db = initialize(Connection::open_in_memory().unwrap()).unwrap();
+        db.execute_batch(
+            "INSERT INTO queue(sha,name) VALUES('one','a.xml');
+                          INSERT INTO queue(sha,name,error) VALUES('two','b.xml','offline');
+                          INSERT INTO queue(sha,name,receipt) VALUES('three','c.xml','delivered');
+                          UPDATE runtime SET paused=1;",
+        )
+        .unwrap();
+        let report: serde_json::Value = serde_json::from_str(&queue_report(&db).unwrap()).unwrap();
+        assert_eq!(
+            report,
+            serde_json::json!({"pending":2,"errors":1,"paused":true})
+        );
+    }
+    #[test]
+    fn monitor_accepts_canonical_alphanumeric_establishments() {
+        assert!(cnpj_shape("AB123456000156"));
+        assert!(cnpj_shape("11222333000181"));
+        assert!(!cnpj_shape("AB1234560001AB"));
+        assert!(!cnpj_shape("AB12/456000156"));
+    }
     #[test]
     fn expected_establishment_comes_from_company_registration() {
         assert!(check_establishment("11222333000181", "11222333000262").is_err());

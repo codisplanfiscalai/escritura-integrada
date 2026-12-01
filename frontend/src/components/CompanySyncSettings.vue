@@ -116,6 +116,7 @@ function confirm(row, action) {
           <th>Instalação</th>
           <th>CNPJ</th>
           <th>Último contato</th>
+          <th>Fila local</th>
           <th>Validade</th>
           <th>Apuração local</th>
           <th>Ações</th>
@@ -131,6 +132,14 @@ function confirm(row, action) {
                 ? new Date(row.last_seen * 1000).toLocaleString('pt-BR')
                 : 'Aguardando conexão'
             }}
+          </td>
+          <td>
+            <template v-if="row.queue_status">
+              {{ row.queue_status.paused ? 'Pausado' : 'Em execução' }} · {{ row.queue_status.pending }} pendente(s),
+              {{ row.queue_status.errors }} com erro
+              <small class="cell-secondary">{{ new Date(row.queue_reported_at).toLocaleString('pt-BR') }}</small>
+            </template>
+            <span v-else>Sem informação da fila</span>
           </td>
           <td>
             {{
@@ -177,7 +186,7 @@ function confirm(row, action) {
           </td>
         </tr>
         <tr v-if="!data.installations.length">
-          <td colspan="6">Nenhuma instalação cadastrada.</td>
+          <td colspan="7">Nenhuma instalação cadastrada.</td>
         </tr>
       </tbody>
     </table>

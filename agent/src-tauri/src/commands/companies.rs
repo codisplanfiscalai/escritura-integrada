@@ -146,17 +146,15 @@ fn is_valid_cpf(value: &str) -> bool {
 }
 
 fn is_valid_cnpj(value: &str) -> bool {
-    let digits = only_digits(value);
-    if digits.len() != 14 {
+    let document = normalize_document_key(value);
+    if !crate::queue::cnpj_shape(&document) {
         return false;
     }
-
-    let bytes = digits.as_bytes();
+    let bytes = document.as_bytes();
     if bytes.iter().all(|b| *b == bytes[0]) {
         return false;
     }
-
-    let nums: Vec<u32> = digits.chars().filter_map(|c| c.to_digit(10)).collect();
+    let nums: Vec<u32> = bytes.iter().map(|b| u32::from(*b - b'0')).collect();
     let weights1 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
     let weights2 = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
 
@@ -489,15 +487,15 @@ pub async fn company_lookup_cnpj(
     documento: String,
     uf: Option<String>,
 ) -> Result<Map<String, Value>, String> {
-    let digits = only_digits(&documento);
-    if !is_valid_cnpj(&digits) {
+    let document = normalize_document_key(&documento);
+    if !is_valid_cnpj(&document) {
         return Err("Informe um CNPJ válido para consulta.".into());
     }
     let conn = open_connection(&state.db_path()?)?;
     let user = crate::identity::company_reader(&conn).map_err(|err| err.to_string())?;
     let sql=format!("{} WHERE ativo=1 AND replace(replace(replace(documento,'.',''),'/',''),'-','')=?1 AND (?2 IS NULL OR EXISTS(SELECT 1 FROM usuarios_empresas ue WHERE ue.empresa_id=empresas.id AND ue.usuario_id=?2)) ORDER BY id LIMIT 1",company_select_sql());
     let mut result = conn
-        .query_row(&sql, params![digits, user], row_to_json_map)
+        .query_row(&sql, params![document, user], row_to_json_map)
         .optional()
         .map_err(|err| err.to_string())?
         .ok_or_else(|| {

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "productName": "Escritura Sync",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "identifier": "br.com.codisplan.escritura.sync",
   "frontend": {
     "strategy": "local-bundled",

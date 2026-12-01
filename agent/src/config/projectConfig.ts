@@ -13,7 +13,7 @@ export const projectConfig = {
     windowTitle: "Escritura Sync",
     subtitle: "Escritura Integrada",
     description: "Coleta e sincronização de documentos com o Escritura Integrada.",
-    version: "0.5.1",
+    version: "0.6.0",
     mode: "desktop" as RuntimeMode,
     identifier: "br.com.codisplan.escritura.sync",
     developer: "Codisplan",

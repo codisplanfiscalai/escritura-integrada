@@ -95,6 +95,8 @@ def register_ingestion(app, db, service, bearer):
 
 
 def register(app, core, actor, check_period):
+    from .fiscal_monitor import register as register_monitor
+    register_monitor(app, core.db, actor)
     register_inbox(app, core, actor, check_period)
     register_parameters(app, core.db)
     db = core.db

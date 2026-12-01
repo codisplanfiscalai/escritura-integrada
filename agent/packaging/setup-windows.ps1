@@ -93,7 +93,7 @@ $verify.Add_Click({
     try {
         $config = @{
             url = $url.Text.Trim()
-            est = ($cnpj.Text -replace '[. /-]', '').Trim()
+            est = ($cnpj.Text -replace '[. /-]', '').Trim().ToUpperInvariant()
             token = $token.Text.Trim()
             dirs = @($folders.Lines | ForEach-Object { $_.Trim() } | Where-Object { $_ })
         }

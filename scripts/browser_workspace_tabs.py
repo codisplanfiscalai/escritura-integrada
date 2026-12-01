@@ -363,7 +363,7 @@ def main():
                     report['checks'].append('Limpar empresa mantém Visão geral/EmptyState e selecionar novamente restaura o contexto')
                     check_fiscal_and_admin_views(page, url, report)
                     sidebar_checks(page, page.get_by_role('navigation', name='Navegação principal'), OUT)
-                    report['checks'].append('Menu recolhível, teclado, preferência persistida e parâmetros do NF-Stock')
+                    report['checks'].append('Menu recolhível, teclado, preferência persistida e instalações do Monitor Fiscal')
                     assert not report['console_errors'], report['console_errors']
                     browser.close()
                     report['ok'] = True

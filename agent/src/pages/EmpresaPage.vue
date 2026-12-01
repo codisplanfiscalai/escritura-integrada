@@ -44,10 +44,6 @@ function configureCompany(id: number) {
   return router.push({ path: "/empresas", query: { empresa: String(id), configurar: section.value || "conexao" } });
 }
 
-function onlyDigits(value: string) {
-  return String(value || "").replace(/\D/g, "");
-}
-
 function defaultForm() {
   return {
     id: undefined as number | undefined,
@@ -141,9 +137,9 @@ async function consultIe() {
   lookupIeLoading.value = true;
   error.value = "";
   try {
-    const cnpj = onlyDigits(form.documento);
-    if (cnpj.length !== 14) {
-      throw new Error("Para consultar inscrição estadual, informe primeiro um CNPJ válido com 14 dígitos.");
+    const cnpj = form.documento.replace(/[. /-]/g, "").toUpperCase();
+    if (!/^[A-Z0-9]{12}[0-9]{2}$/.test(cnpj)) {
+      throw new Error("Para consultar inscrição estadual, informe primeiro um CNPJ válido com 14 caracteres.");
     }
     const payload = await lookupCompanyIe(cnpj, form.estado || null);
     applyLookupResult(payload);
