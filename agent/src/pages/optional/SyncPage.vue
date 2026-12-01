@@ -2,6 +2,7 @@
 import { computed, onMounted } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import BasePage from "../../components/base/BasePage.vue";
+import MonitorPage from "../../modules/sincronizador/pages/MonitorPage.vue";
 import QueuePage from "../../modules/sincronizador/pages/QueuePage.vue";
 import ReportsPage from "../../modules/sincronizador/pages/ReportsPage.vue";
 import FileInspection from "../../modules/sincronizador/components/FileInspection.vue";
@@ -12,6 +13,7 @@ const props = defineProps<{initialTab?: string; title?: string}>();
 const route = useRoute(), router = useRouter();
 const tabs = computed(() => [
   { key: "visao", label: "Visão fiscal" },
+  { key: "monitor", label: "Monitor Fiscal" },
   { key: "arquivos", label: "Arquivos e histórico" },
   { key: "previa", label: "Prévia de arquivos" },
   { key: "relatorios", label: "Relatórios" },
@@ -36,6 +38,7 @@ onMounted(() => { if (desktopAgent()) void refresh(); });
           :aria-current="tab.key === current ? 'page' : undefined" @click="router.replace(syncLocation(tab.key))">{{ tab.label }}</button>
       </nav>
       <FiscalOverview v-if="current === 'visao'" />
+      <MonitorPage v-else-if="current === 'monitor'" />
       <QueuePage v-else-if="current === 'arquivos'" />
       <FileInspection v-else-if="current === 'previa'" />
       <ReportsPage v-else :analysis="current === 'apuracao'" />

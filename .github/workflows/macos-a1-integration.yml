@@ -6,8 +6,8 @@ on:
       - 'native/**'
       - 'app/reception*.py'
       - 'app/nfe_manifestation.py'
-      - 'app/fiscal_monitor.py'
-      - 'tests/test_fiscal_monitor.py'
+      - 'app/nfstock.py'
+      - 'tests/test_nfstock_crypto.py'
       - 'scripts/build_native_a1.py'
       - 'scripts/build_macos.py'
       - 'tests/test_reception_native*.py'
@@ -51,7 +51,7 @@ jobs:
           python -m pip check
       - name: Validar contrato Python do helper A1
         run: python -m unittest discover -s tests -p test_reception_native.py -v
-      - name: Validar o monitor fiscal e iniciar a API no runtime da plataforma
+      - name: Validar o cofre NF-Stock e iniciar a API no runtime da plataforma
         run: |
-          PYTHONPATH=.:tests python -m unittest -v tests.test_fiscal_monitor.FiscalMonitorTests
+          python -m unittest discover -s tests -p test_nfstock_crypto.py -v
           python -m unittest discover -s tests -p test_reception_native_macos.py -v

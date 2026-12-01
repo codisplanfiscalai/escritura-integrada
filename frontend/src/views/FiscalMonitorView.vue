@@ -102,6 +102,7 @@ function archive() {
     <section class="panel panel-body">
       <h2>Fontes de captura</h2>
       <div class="actions">
+        <button v-if="can('system.integrations')" class="button" @click="navigate('nfstock')">NF-Stock</button>
         <button class="button" @click="navigate('dfe')">DF-e e manifestação</button>
         <button class="button" @click="navigate('nfse-national')">NFS-e Nacional</button>
         <button v-if="can('system.companies')" class="button" @click="settings='schedule'">Agendar coleta com certificado</button>
@@ -154,7 +155,8 @@ function archive() {
         <button v-if="can('fiscal.imports','export')" class="button small" :disabled="busy" @click="original(f.position)">Baixar arquivo</button>
       </li></ul>
       <template #footer>
-        <button v-if="can('fiscal.imports','import') && ['revisao','parcial'].includes(receipt.state)" class="button" :disabled="busy" @click="retry">Reprocessar</button>
+        <button v-if="receipt.origin==='NF-Stock' && can('system.integrations')" class="button" @click="receipt=null; navigate('nfstock')">Abrir integração NF-Stock</button>
+        <button v-if="receipt.origin!=='NF-Stock' && can('fiscal.imports','import') && ['revisao','parcial'].includes(receipt.state)" class="button" :disabled="busy" @click="retry">Reprocessar</button>
         <button v-if="can('fiscal.imports','export')" class="button" :disabled="busy" @click="original()">Baixar original</button>
         <button class="button" @click="receipt=null">Fechar</button>
       </template>

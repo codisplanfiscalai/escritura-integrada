@@ -18,7 +18,7 @@ EXPORT_LIMIT = 32 * 1024 * 1024
 
 
 def overview(conn, cid, target, origin, status, offset, search):
-    filters = ["b.company_id=?", "b.origin IN ('Agente','ERP','Monitor')"]
+    filters = ["b.company_id=?", "b.origin IN ('Agente','ERP','Monitor','NF-Stock')"]
     args = [cid]
     if target:
         target_company(conn, cid, target)
@@ -44,7 +44,7 @@ def overview(conn, cid, target, origin, status, offset, search):
             FROM intake_batches b LEFT JOIN sync_installations s ON b.origin='Agente' AND s.credential=b.credential
             WHERE {where} ORDER BY created DESC,protocol DESC LIMIT ? OFFSET ?""",
         [*args, PAGE_SIZE + 1, offset]).fetchall()
-    sources = conn.execute("SELECT DISTINCT origin FROM intake_batches WHERE company_id=? AND origin IN ('Agente','ERP','Monitor') ORDER BY origin", (cid,))
+    sources = conn.execute("SELECT DISTINCT origin FROM intake_batches WHERE company_id=? AND origin IN ('Agente','ERP','Monitor','NF-Stock') ORDER BY origin", (cid,))
     return {"rows": [dict(r) for r in rows[:PAGE_SIZE]], "more": len(rows) > PAGE_SIZE,
             "counts": counts, "establishments": sorted(establishments(conn, cid)), "sources": [r[0] for r in sources]}
 
@@ -55,7 +55,7 @@ def xml_archive(conn, cid, protocols):
         raise DomainError("Selecione até 50 protocolos para exportar.", 422)
     keys = sorted(set(protocols))
     marks = ",".join("?" for _ in keys)
-    if conn.execute(f"SELECT COUNT(*) FROM intake_batches WHERE company_id=? AND origin IN ('Agente','ERP','Monitor') AND protocol IN ({marks})",
+    if conn.execute(f"SELECT COUNT(*) FROM intake_batches WHERE company_id=? AND origin IN ('Agente','ERP','Monitor','NF-Stock') AND protocol IN ({marks})",
                     [cid, *keys]).fetchone()[0] != len(keys):
         raise DomainError("Protocolo indisponível nesta empresa.", 404)
     layouts = sorted(intake.VERSIONS)

@@ -12,7 +12,7 @@ import uvicorn
 
 from scripts.browser_assisted_v2 import open_view
 
-OUT = Path('artifacts/browser-assisted-v2/previa-documental')
+OUT = Path('artifacts/browser-assisted-v2/nfstock-previa')
 
 
 def check_viewer(browser, url, width):

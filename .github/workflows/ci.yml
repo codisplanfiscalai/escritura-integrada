@@ -69,7 +69,7 @@ jobs:
           python tests/test_postgres_migration_stage.py
           python tests/test_postgres_operational.py
           python -m unittest discover -s tests -p test_integration_intake.py -v
-          PYTHONPATH=.:tests python -m unittest tests.test_fiscal_monitor.PostgresFiscalMonitorTests tests.test_assisted_original_preview.PostgresAssistedPreviewTests -v
+          PYTHONPATH=.:tests python -m unittest tests.test_fiscal_monitor.PostgresFiscalMonitorTests tests.test_nfstock.PostgresNFStockTests tests.test_nfstock_global_assisted_preview.PostgresNFStockGlobalTests tests.test_nfstock_global_assisted_preview.PostgresAssistedPreviewTests -v
           PYTHONPATH=.:tests python -m unittest -v tests.test_web_mfa.PostgresWebMfaTests
           python tests/test_postgres_manager.py
           python tests/test_dockge_bootstrap.py

@@ -149,6 +149,8 @@ def route_policy(path, method, query, payload, session):
         return None, None, True
     if re.match(r'^/api/(certificates|users|groups|access-audit|storage|docker-updates|backups|accounting-offices)(/|$)', path):
         return None, None, True
+    if path == '/api/nfstock-global':
+        return None, None, True
     if path == '/api/companies':
         return None, None, write
     if path.startswith('/api/lookups/'):

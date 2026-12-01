@@ -89,9 +89,48 @@ class FiscalMonitorTests(unittest.TestCase):
         self.activate(self.b["id"])
         self.assertEqual([], self.client.get(self.scope("/integrations/sync", self.b["id"])).json()["installations"])
 
-    def test_old_connector_is_absent_from_startup_and_routes(self):
-        self.assertFalse(hasattr(self.app.state, "nfstock"))
-        self.assertFalse(any("nfstock" in path for path in self.app.openapi()["paths"]))
+    def test_nfstock_and_desktop_deliver_independently_to_the_same_company(self):
+        from tempfile import TemporaryDirectory
+        from app.reception_vault import CompanyA1Vault
+        from tests.test_document_preview import synthetic_xml
+
+        target = self.a["tax_id"]
+        xml = synthetic_xml("auditor_demo", target)
+        service = self.app.state.nfstock
+        vault_dir = TemporaryDirectory()
+        self.addCleanup(vault_dir.cleanup)
+        service.vault = CompanyA1Vault(self.core.db, directory=Path(vault_dir.name) / "keys")
+        calls = []
+        def fetch(crm, cnpj, token, cursor, page, **options):
+            calls.append((cnpj, cursor, page))
+            return {"total": 1, "paginas": 1, "pagina": 1, "documentos": [
+                {"nsu": 7, "modelo": "55", "xml": xml.decode()}]}
+        service.fetch = fetch
+        remote = self.scope("/integrations/nfstock")
+        configured = self.client.post(remote + "/settings", json={
+            "crm": "52", "targets": [target], "interval_minutes": 60, "token": "fixture-token"})
+        self.assertEqual(200, configured.status_code, configured.text)
+        result = self.client.post(remote + "/sync", json={"target": target})
+        self.assertEqual("completed", result.json()["state"], result.text)
+        token = self.client.post(self.scope("/integrations/sync"), json={"name": "Estação local"}).json()["token"]
+        upload = self.client.post("/integrations/v1/sync/files", params={"filename": "nota.xml"},
+                                  headers={"Authorization": "Bearer " + token}, content=xml)
+        self.assertEqual(202, upload.status_code)
+        self.assertEqual([(target, 0, 1)], calls)
+        self.assertEqual("7", self.client.get(remote).json()["states"][target]["cursor_text"])
+        route = self.scope("/fiscal-monitor")
+        self.assertEqual({"NF-Stock", "Agente"}, set(self.client.get(route).json()["sources"]))
+        rows = self.client.get(route, params={"origin": "NF-Stock"}).json()["rows"]
+        self.assertEqual(1, len(rows))
+        key = rows[0]["protocol"]
+        self.assertNotEqual(key, upload.json()["protocol"])
+        self.assertEqual(404, self.client.post(route + "/" + key + "/retry").status_code)
+        while intake.process(self.core.db):
+            pass
+        archive = self.client.get(route + "/archive", params={"protocols": key})
+        self.assertEqual(200, archive.status_code, archive.text[:120] if archive.status_code != 200 else "")
+        with zipfile.ZipFile(io.BytesIO(archive.content)) as z:
+            self.assertEqual(xml, z.read(z.namelist()[0]))
 
 
 @unittest.skipUnless(DSN, "Requires disposable PostgreSQL 17")
