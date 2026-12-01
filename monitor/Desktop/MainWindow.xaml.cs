@@ -13,7 +13,11 @@ public partial class MainWindow : Window
     List<Saved> profiles = [];
     DateTime lastSnapshot;
     bool saving;
-    public bool Saving => saving;
+    public bool PrepareToClose()
+    {
+        stop.Cancel();
+        return !saving;
+    }
     public MainWindow()
     {
         InitializeComponent();

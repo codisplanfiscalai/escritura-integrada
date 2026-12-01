@@ -88,9 +88,11 @@ try {
         $explorer=Get-CimInstance Win32_Process -Filter "Name='explorer.exe' AND SessionId=$sessionId" | Select-Object -First 1
         if ($explorer) { $ownerInfo=Invoke-CimMethod -InputObject $explorer -MethodName GetOwnerSid; if (!$ownerInfo.ReturnValue) {$operator=$ownerInfo.Sid} }
         if ($Mode -eq 'user') {
-            if ($ServiceCredential) { $credential=$ServiceCredential } else {
-            if ($Silent) { throw 'A instalação com conta Windows requer a credencial interativa.' }
-            $credential=Get-Credential -UserName ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -Message 'Conta Windows do serviço Escriture Monitor (senha da conta, inclusive antes do login)'
+            if ($ServiceCredential) {
+                $credential=$ServiceCredential
+            } else {
+                if ($Silent) { throw 'A instalação com conta Windows requer a credencial interativa.' }
+                $credential=Get-Credential -UserName ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -Message 'Conta Windows do serviço Escriture Monitor (senha da conta, inclusive antes do login)'
             }
             if (!$credential) { throw 'Configuração da conta cancelada.' }
             $accountSid=([Security.Principal.NTAccount]::new($credential.UserName)).Translate([Security.Principal.SecurityIdentifier]).Value

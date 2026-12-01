@@ -3,12 +3,13 @@ $ErrorActionPreference='Stop'
 $root=Join-Path $env:ProgramFiles 'Escriture Monitor'
 $config=Join-Path $root 'distribuicao.json'
 $original=[IO.File]::ReadAllBytes($config)
+$Installer=(Get-Item -LiteralPath $Installer).FullName
 $fixture=New-TemporaryFile
 Remove-Item $fixture
 $null=New-Item -ItemType Directory $fixture.FullName
 $server=$null
 $certificate=$null
-$signer=[Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve]::NamedCurves.nistP256)
+$signer=[Security.Cryptography.ECDsa]::Create([Security.Cryptography.ECCurve+NamedCurves]::nistP256)
 Push-Location $fixture.FullName
 try {
     $openssl=Join-Path $env:ProgramFiles 'Git\usr\bin\openssl.exe'
@@ -43,6 +44,9 @@ try {
             !(Test-Path "$root\manutencao")) { return }
     } while ((Get-Date) -lt $until)
     throw "Atualização agendada não reiniciou o serviço: $(Get-Content "$root\atualizacao.log" -Raw)"
+} catch {
+    Write-Host $_.ScriptStackTrace
+    throw
 } finally {
     Pop-Location
     if ($server -and !$server.HasExited) { $server.Kill(); $server.WaitForExit() }

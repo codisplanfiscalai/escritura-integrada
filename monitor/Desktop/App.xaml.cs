@@ -54,7 +54,7 @@ public partial class App : System.Windows.Application
         SessionEnding += (_,_)=>leaving=true;
         timer.Tick += (_,_)=>{
             var marker = Path.Combine(Settings.InstallRoot,"manutencao");
-            if (!panel.Saving && File.Exists(marker))
+            if (File.Exists(marker) && panel.PrepareToClose())
             {
                 ExitTray(); return;
             }
