@@ -30,14 +30,37 @@ def main():
         with sync_playwright() as runtime:
             browser = runtime.chromium.launch(executable_path=sys.argv[1] if len(sys.argv)>1 else None, args=['--no-sandbox'])
             for name, width in [('desktop', 1440), ('mobile', 390)]:
-                page = browser.new_page(viewport={'width': width, 'height': 900})
+                page = browser.new_page(viewport={'width': width, 'height': 900}, locale='pt-BR')
                 page.context.add_cookies([{'name': 'escritura_session', 'value': fixture.client.cookies['escritura_session'],
                     'url': address, 'httpOnly': True, 'sameSite': 'Strict'}])
-                errors, external = [], []
+                errors, external, assistant_requests = [], [], []
                 page.on('pageerror', lambda error: errors.append(str(error)))
                 page.on('request', lambda req: external.append(req.url) if not req.url.startswith(address) else None)
+                page.on('request', lambda req: assistant_requests.append(req.url) if '/assistant/v2/' in req.url else None)
                 page.goto(address, wait_until='networkidle')
-                page.get_by_role('button', name='Abrir assistente fiscal').click()
+                # A fresh session without a company must still expose the agent.
+                # Its entry guide cannot send contextless requests to the Core.
+                page.get_by_role('button', name='Limpar empresa, ano e competência (F9)', exact=True).click()
+                expect(page.locator('#active-company')).to_have_value('')
+                launcher = page.get_by_role('button', name='Abrir assistente', exact=True)
+                expect(launcher).to_have_text('Assistente')
+                expect(launcher).to_be_visible()
+                assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), name
+                page.screenshot(path=str(evidence/(name+'-entry.png')), full_page=True)
+                launcher.click()
+                guide = page.get_by_role('dialog', name='Assistente integrado', exact=True)
+                expect(guide.get_by_text('Selecione uma empresa e confira a competência', exact=False)).to_be_visible()
+                assert not assistant_requests, assistant_requests
+                page.keyboard.press('Escape')
+                expect(guide).not_to_be_visible()
+                launcher.click()
+                guide.get_by_role('button', name='Selecionar empresa e competência').click()
+                context = page.get_by_role('dialog', name='Empresa, ano e competência', exact=True)
+                context.get_by_label('Empresa', exact=True).select_option(str(fixture.a['id']))
+                context.get_by_role('button', name='Aplicar contexto', exact=True).click()
+                expect(context).not_to_be_visible()
+                expect(page.locator('#active-company')).to_have_value(str(fixture.a['id']))
+                launcher.click()
                 dialog = page.get_by_role('dialog', name='Assistente integrado')
                 expect(dialog).to_be_visible()
                 expect(dialog.get_by_label('Operação autorizada').locator('option').first).to_have_text('Consultar documentos da competência')
@@ -64,6 +87,7 @@ def main():
         with fixture.core.db.read() as conn:
             assert conn.execute('SELECT COUNT(*) FROM documents').fetchone()[0] == 0
         (evidence/'result.json').write_text(json.dumps({'desktop': True, 'mobile': True, 'chat': True,
+            'visible_without_company': True, 'native_context_picker': True, 'no_contextless_core_requests': True,
             'private_upload_analysis': True, 'native_records_before_approval': 0, 'external_requests': 0}, indent=2)+'\n')
         print('Embedded Escriture: desktop/mobile, chat, attachment, editable preview and ESC passed; no external requests.')
     except Exception as exc:

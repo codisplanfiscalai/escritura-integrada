@@ -65,7 +65,7 @@ def inspect_browser(fixture, executable):
             page.on('request', lambda r: outbound.append((r.url, r.headers)))
             page.on("pageerror", lambda e: print("Erro UI sintética:", e))
             page.goto(address, wait_until='domcontentloaded')
-            page.get_by_role('button', name='Abrir assistente fiscal').click(timeout=15000)
+            page.get_by_role('button', name='Abrir assistente', exact=True).click(timeout=15000)
             dialog = page.get_by_role('dialog', name='Assistente fiscal')
             expect(dialog).to_be_visible()
             dialog.get_by_role('button', name='Consultar pendências de XML').click()
