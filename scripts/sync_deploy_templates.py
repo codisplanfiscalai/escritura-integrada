@@ -8,6 +8,7 @@ from pathlib import Path
 
 from image_tools import ROOT, OPTIONAL_NAMES, SERVICE_IMAGE_NAMES, image_plan
 from deploy_storage import TARGETS
+from assistant_distribution import integrate
 
 
 def sync(root=ROOT, check=False):
@@ -62,6 +63,7 @@ def sync(root=ROOT, check=False):
                            "pgadmin_data": consoles["volumes"]["pgadmin_data"]}
         for name in OPTIONAL_NAMES:
             data["services"][name]["image"] = "${" + name.upper() + "_IMAGE:-" + plan["images"][name]["reference"] + "}"
+        integrate(data, root)
         wanted = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
         if path.read_text() != wanted:
             changed.append(str(path.relative_to(root)))

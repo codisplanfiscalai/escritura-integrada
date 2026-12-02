@@ -14,6 +14,14 @@ from test_core import CoreApiTests
 def main():
     fixture = CoreApiTests()
     fixture.setUp()
+    # Controlled OpenAI wire fixture: real host routes/UI, no paid API call.
+    import httpx
+    fixture.app.state.assistant_operator.state()
+    ai = fixture.app.state.assistant_operator.ai
+    ai.transport = httpx.MockTransport(lambda request: httpx.Response(200, json={
+        'status': 'completed', 'output': [{'type': 'message', 'role': 'assistant', 'content': [
+            {'type': 'output_text', 'text': 'Olá! Esta resposta valida o protocolo de conversa em homologação.'}]}]}))
+    ai.configure({'revision': 0, 'api_key': 'test-not-real-key', 'model': 'gpt-protocol-fixture', 'enabled': True})
     sock = socket.socket()
     sock.bind(('127.0.0.1', 0))
     address = f'http://127.0.0.1:{sock.getsockname()[1]}'
@@ -30,26 +38,59 @@ def main():
         with sync_playwright() as runtime:
             browser = runtime.chromium.launch(executable_path=sys.argv[1] if len(sys.argv)>1 else None, args=['--no-sandbox'])
             for name, width in [('desktop', 1440), ('mobile', 390)]:
-                page = browser.new_page(viewport={'width': width, 'height': 900})
+                page = browser.new_page(viewport={'width': width, 'height': 900}, locale='pt-BR')
                 page.context.add_cookies([{'name': 'escritura_session', 'value': fixture.client.cookies['escritura_session'],
                     'url': address, 'httpOnly': True, 'sameSite': 'Strict'}])
-                errors, external = [], []
+                errors, external, assistant_requests = [], [], []
                 page.on('pageerror', lambda error: errors.append(str(error)))
                 page.on('request', lambda req: external.append(req.url) if not req.url.startswith(address) else None)
+                page.on('request', lambda req: assistant_requests.append(req.url) if '/assistant/v2/' in req.url else None)
                 page.goto(address, wait_until='networkidle')
-                page.get_by_role('button', name='Abrir assistente fiscal').click()
+                # A fresh session without a company must still expose the agent.
+                # Its entry guide cannot send contextless requests to the Core.
+                page.get_by_role('button', name='Limpar empresa, ano e competência (F9)', exact=True).click()
+                expect(page.locator('#active-company')).to_have_value('')
+                launcher = page.get_by_role('button', name='Abrir assistente', exact=True)
+                expect(launcher).to_have_attribute('aria-label', 'Abrir assistente')
+                expect(launcher).to_be_visible()
+                assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), name
+                page.screenshot(path=str(evidence/(name+'-entry.png')), full_page=True)
+                launcher.click()
+                guide = page.get_by_role('dialog', name='Assistente integrado', exact=True)
+                expect(guide.get_by_text('Selecione uma empresa e confira a competência', exact=False)).to_be_visible()
+                assert not assistant_requests, assistant_requests
+                page.keyboard.press('Escape')
+                expect(guide).not_to_be_visible()
+                launcher.click()
+                guide.get_by_role('button', name='Selecionar empresa e competência').click()
+                context = page.get_by_role('dialog', name='Empresa, ano e competência', exact=True)
+                context.get_by_label('Empresa', exact=True).select_option(str(fixture.a['id']))
+                context.get_by_role('button', name='Aplicar contexto', exact=True).click()
+                expect(context).not_to_be_visible()
+                expect(page.locator('#active-company')).to_have_value(str(fixture.a['id']))
+                launcher.click()
                 dialog = page.get_by_role('dialog', name='Assistente integrado')
                 expect(dialog).to_be_visible()
-                expect(dialog.get_by_label('Operação autorizada').locator('option').first).to_have_text('Consultar documentos da competência')
+                expect(dialog.get_by_label('Operação autorizada')).not_to_be_visible()
+                replies=dialog.get_by_text('Olá! Esta resposta valida o protocolo', exact=False)
+                expect(dialog.get_by_role('button', name='Enviar', exact=True)).to_be_enabled()
+                previous_replies=replies.count()
                 dialog.get_by_label('Mensagem para o assistente').fill('Consultar documentos desta competência')
                 dialog.get_by_role('button', name='Enviar', exact=True).click()
-                expect(dialog.get_by_text('Encontrei estas operações permitidas.', exact=False)).to_be_visible()
+                expect(replies).to_have_count(previous_replies+1)
+                expect(replies.last).to_be_visible()
                 xml = (Path(__file__).resolve().parents[1]/'tests/fixtures/nfe_ficticia.xml').read_bytes()
                 xml = xml.replace(b'12345678000195', fixture.a['tax_id'].encode())
-                dialog.get_by_label('Anexos em lote').set_input_files({'name': 'exemplo-ficticio.xml', 'mimeType': 'application/xml', 'buffer': xml})
-                dialog.get_by_role('button', name='Anexar arquivos').click()
+                with page.expect_file_chooser() as chooser:
+                    dialog.get_by_role('button', name='Anexar arquivos', exact=True).click()
+                with page.expect_response(lambda response: response.url.endswith('/assistant/v2/attachments') and response.request.method=='POST') as upload:
+                    chooser.value.set_files({'name': 'exemplo-ficticio.xml', 'mimeType': 'application/xml', 'buffer': xml})
+                assert upload.value.status==200, upload.value.text()
                 expect(dialog.get_by_text('exemplo-ficticio.xml ·', exact=False)).to_be_visible()
-                dialog.get_by_role('button', name='Analisar seleção').click()
+                expect(dialog.get_by_role('checkbox', name='exemplo-ficticio.xml ·', exact=False)).to_be_checked()
+                with page.expect_response(lambda response: response.url.endswith('/assistant/v2/attachments/analyze')) as analysis:
+                    dialog.get_by_role('button', name='Analisar seleção').click()
+                assert analysis.value.json()['drafts'], analysis.value.json()
                 expect(dialog.get_by_role('button', name='Revisar documentos selecionados')).to_be_visible()
                 dialog.get_by_role('button', name='Revisar documentos selecionados').click()
                 expect(dialog.get_by_role('button', name='Preparar prévia')).to_be_visible()
@@ -63,7 +104,8 @@ def main():
             browser.close()
         with fixture.core.db.read() as conn:
             assert conn.execute('SELECT COUNT(*) FROM documents').fetchone()[0] == 0
-        (evidence/'result.json').write_text(json.dumps({'desktop': True, 'mobile': True, 'chat': True,
+        (evidence/'result.json').write_text(json.dumps({'desktop': True, 'mobile': True, 'chat': True, 'model_protocol_fixture': True,
+            'visible_without_company': True, 'native_context_picker': True, 'no_contextless_core_requests': True,
             'private_upload_analysis': True, 'native_records_before_approval': 0, 'external_requests': 0}, indent=2)+'\n')
         print('Embedded Escriture: desktop/mobile, chat, attachment, editable preview and ESC passed; no external requests.')
     except Exception as exc:

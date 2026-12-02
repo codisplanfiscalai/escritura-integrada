@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "protocol": "1.0",
+  "sdk": "0.4.0",
+  "image": "ghcr.io/wkarts/argws-assistant-core@sha256:5f5e465918a73877086f6875d8520c7c0885263a30731928a48ac83a9bb9fb53",
+  "version": "0.4.0",
+  "revision": "2b5d993d18bfcf340ceaaa7ca1859cd19f4140bc",
+  "channel": "main",
+  "evidence": "https://github.com/wkarts/ARGWS-Assistant-CORE/actions/runs/46994071816"
+}

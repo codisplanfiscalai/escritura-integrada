@@ -23,6 +23,17 @@ class OperatorTests(unittest.TestCase):
         self.assertEqual(expected, response.status_code, response.text)
         return response.json()
 
+    def enable_protocol_fixture(self):
+        import httpx
+        runtime = self.app.state.assistant_operator
+        runtime.state()
+        def response(request):
+            self.assertEqual('api.openai.com', request.url.host)
+            return httpx.Response(200, json={'status': 'completed', 'output': [{'type': 'message', 'role': 'assistant',
+                'content': [{'type': 'output_text', 'text': 'Resposta fictícia de homologação do protocolo.'}]}]})
+        runtime.ai.transport = httpx.MockTransport(response)
+        runtime.ai.configure({'revision': runtime.ai.settings()['revision'], 'api_key': 'test-not-real-key', 'model': 'gpt-protocol-fixture', 'enabled': True})
+
     def run_operation(self, name, arguments, approve=False):
         row = self.request('/operations', {'operation': name, 'arguments': arguments, 'client_key': uuid4().hex})
         if approve:
@@ -34,13 +45,33 @@ class OperatorTests(unittest.TestCase):
         self.assertEqual('completed', result['status'], result)
         return result['result']
 
+    def test_ai_configuration_uses_native_administration_and_masks_key(self):
+        from fastapi.testclient import TestClient
+        path = '/api/system/assistant/settings'
+        initial = self.client.get(path)
+        self.assertEqual(200, initial.status_code, initial.text)
+        response = self.client.put(path, json={'revision': initial.json()['revision'],
+            'api_key': 'test-not-real-key', 'model': 'gpt-protocol-fixture', 'enabled': True})
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertTrue(response.json()['configured'])
+        self.assertNotIn('test-not-real-key', response.text)
+        created = self.client.post('/api/users', json={'username': 'reader-ai', 'password': 'Senha-ficticia-reader-123!',
+            'role': 'custom', 'company_ids': [self.a['id']], 'permissions': []})
+        self.assertEqual(201, created.status_code, created.text)
+        with TestClient(self.app) as peer:
+            login = peer.post('/api/login', json={'username': 'reader-ai', 'password': 'Senha-ficticia-reader-123!'}).json()
+            peer.headers.update({'X-CSRF-Token': login['csrf_token']})
+            self.assertEqual(403, peer.get(path).status_code)
+            self.assertEqual(403, peer.put(path, json={'revision': 1, 'enabled': False}).status_code)
+        self.assertTrue(self.client.get(path).json()['enabled'])
+
     def test_new_chat_xml_native_post_correction_and_official_book(self):
         with self.core.db.transaction() as conn:
             conn.execute("INSERT INTO operations(company_id,scope,key,request_hash,result_json,created_at) VALUES(?,?,?,?,?,?)",
                 (self.a['id'], 'reception-company-preferences-v1', 'defaults', 'test',
                  json.dumps({'version': 1, 'nfe_environment': 'production', 'nfse_environment': 'production'}), '2026-11-01'))
         catalog = self.request('/catalog')
-        self.assertEqual('0.3.0', catalog['core_version'])
+        self.assertEqual('0.4.0', catalog['core_version'])
         self.assertFalse(catalog['remote_provider_enabled'])
         self.assertEqual('production', catalog['context']['environment'])
         raw = (Path(__file__).parent/'fixtures/nfe_ficticia.xml').read_bytes()
@@ -89,6 +120,7 @@ class OperatorTests(unittest.TestCase):
             self.skipTest('Este cenário valida o arquivo SQLite; recuperação PostgreSQL usa o fluxo pg_restore nativo.')
         from app import backup_archive
         from app._assistant_vendor.argws_assistant.store import Store
+        self.enable_protocol_fixture()
         self.request('/messages', {'text': 'Conversa privada sintética para recuperação'})
         root = Path(self.tmp.name)
         archive = root/'native-backup.zip'
@@ -121,6 +153,7 @@ class OperatorTests(unittest.TestCase):
 
     def test_peer_cannot_read_private_history_and_reader_cannot_book(self):
         from fastapi.testclient import TestClient
+        self.enable_protocol_fixture()
         self.request('/messages', {'text': 'Conversa privada sintetica do primeiro usuario'})
         row = self.request('/operations', {'operation': 'fiscal.documents.list', 'arguments': {}, 'client_key': uuid4().hex})
         created = self.client.post('/api/users', json={'username': 'peer-assistant', 'password': 'Senha-ficticia-peer-123!',

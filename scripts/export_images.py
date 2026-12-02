@@ -10,6 +10,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from assistant_distribution import lock as assistant_lock
 from image_tools import IMAGE_NAMES, read_json, run, sha256_file, validate_manifest, write_json
 
 
@@ -54,8 +55,9 @@ def save_gzip(references, output, *, compresslevel=6):
         raise
 
 
-def verify_load(manifest, archive, manifest_path):
+def verify_load(manifest, archive, manifest_path, assistant=None):
     references = [manifest["images"][name]["reference"] for name in IMAGE_NAMES]
+    if assistant: references.append(assistant['reference'])
     for reference in references:
         used = run(["docker", "ps", "--all", "--filter", "ancestor=" + reference, "--format", "{{.ID}}"], capture=True).stdout.strip()
         if used:
@@ -68,6 +70,8 @@ def verify_load(manifest, archive, manifest_path):
             raise RuntimeError("A tag ainda estava presente antes da carga; teste offline inconclusivo.")
     run(["docker", "image", "load", "--input", str(archive.resolve())])
     assert_ids(manifest)
+    if assistant and image_id(assistant['reference']) != assistant['image_id']:
+        raise RuntimeError('Core recarregado diverge da imagem verificada.')
     smoke = archive.with_suffix(".load-smoke.json")
     run([sys.executable, "scripts/smoke_images.py", "--images-manifest", manifest_path, "--output", smoke])
     return read_json(smoke)
@@ -82,16 +86,22 @@ def main():
     manifest = validate_manifest(read_json(args.images_manifest))
     assert_ids(manifest)
     references = [manifest["images"][name]["reference"] for name in IMAGE_NAMES]
+    core = assistant_lock()
+    run(['docker', 'pull', core['image']])
+    core_reference = core['image'].split('@')[0]+':'+core['version']
+    run(['docker', 'tag', core['image'], core_reference])
+    assistant = {**core, 'reference': core_reference, 'image_id': image_id(core['image'])}
+    references.append(core_reference)
     save_gzip(references, args.output)
     digest = sha256_file(args.output)
     args.output.with_suffix(args.output.suffix + ".sha256").write_text(digest + "  " + args.output.name + "\n")
     result = {"version": manifest["version"], "source_sha": manifest["source_sha"], "platform": manifest["platform"],
               "file": args.output.name, "sha256": digest, "bytes": args.output.stat().st_size,
-              "images": manifest["images"], "offline_load_verified": False}
+              "images": manifest["images"], "assistant_core": assistant, "offline_load_verified": False}
     manifest_output = args.output.with_suffix(args.output.suffix + ".manifest.json")
     write_json(manifest_output, result)
     if args.verify_load:
-        result["load_smoke"] = verify_load(manifest, args.output, args.images_manifest)
+        result["load_smoke"] = verify_load(manifest, args.output, args.images_manifest, assistant)
         result["offline_load_verified"] = result["load_smoke"].get("status") == "passed"
         write_json(manifest_output, result)
     print(json.dumps({"file": args.output.name, "sha256": digest, "offline_load_verified": result["offline_load_verified"]}))

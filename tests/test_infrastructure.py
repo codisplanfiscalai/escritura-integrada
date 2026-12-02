@@ -153,9 +153,9 @@ class InfrastructureTests(unittest.TestCase):
         for environment in ("production", "develop"):
             path = ROOT / "deploy" / environment / "compose.yaml"
             data = json.loads(path.read_text())
-            self.assertEqual(set(data["services"]), {"app", "app-data-init", "minio-data-init", *SERVICE_IMAGE_NAMES})
+            self.assertEqual(set(data["services"]), {"app", "app-data-init", "minio-data-init", "assistant-core", *SERVICE_IMAGE_NAMES})
             self.assertTrue(data["networks"]["internal"]["internal"])
-            self.assertEqual(data["services"]["app"]["networks"], ["application", "internal"])
+            self.assertEqual(data["services"]["app"]["networks"], ["application", "internal", "assistant"])
             count = 0
             for name, service in data["services"].items():
                 self.assertNotIn("build", service)
@@ -176,6 +176,14 @@ class InfrastructureTests(unittest.TestCase):
                     self.assertEqual(data['services'][target]['depends_on'][name], {'condition':'service_healthy'})
                     self.assertNotIn('ports', service)
                     self.assertNotIn('environment', service)
+                    continue
+                if name == 'assistant-core':
+                    self.assertRegex(service['image'], r'^ghcr.io/wkarts/argws-assistant-core@sha256:[a-f0-9]{64}$')
+                    self.assertNotIn('ports', service)
+                    self.assertEqual(service['user'], '10001:10001')
+                    self.assertEqual(service['pull_policy'], 'missing')
+                    self.assertTrue(data['networks']['assistant']['internal'])
+                    self.assertNotIn('assistant-core',data['services']['app']['depends_on'])
                     continue
                 if name == "opens3":
                     self.assertEqual(service['network_mode'], 'service:app')
@@ -209,6 +217,9 @@ class InfrastructureTests(unittest.TestCase):
                     if name == "app" and mount["target"] == "/run/escritura/reception-vault":
                         self.assertEqual(mount, {"type":"volume", "source":"reception_vault", "target":"/run/escritura/reception-vault"})
                         continue
+                    if name == 'app' and mount['target'] == '/run/assistant':
+                        self.assertEqual(mount, {'type':'volume','source':'assistant_transport','target':'/run/assistant','read_only':True})
+                        continue
                     self.assertEqual(mount["type"], "bind")
                     expected = "./data/${COMPOSE_PROJECT_NAME:-escritura-" + environment + "}/" + name
                     if name == "app":
@@ -237,7 +248,7 @@ class InfrastructureTests(unittest.TestCase):
         self.assertNotEqual(prod["name"], dev["name"])
         self.assertNotEqual(prod["services"]["app"]["ports"], dev["services"]["app"]["ports"])
         for data in (prod, dev):
-            self.assertEqual({"reception_vault": {}, "app_data": {}, "postgres_data": {}, "pgadmin_data": {}}, data["volumes"])
+            self.assertEqual({"reception_vault": {}, "app_data": {}, "postgres_data": {}, "pgadmin_data": {}, "assistant_state": {}, "assistant_transport": {}}, data["volumes"])
         self.assertNotEqual(prod["services"]["redis"]["volumes"], dev["services"]["redis"]["volumes"])
         self.assertEqual((ROOT / "compose.yaml").read_bytes(), (ROOT / "deploy/production/compose.yaml").read_bytes())
 
@@ -401,7 +412,8 @@ class InfrastructureTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "source"
             shutil.copytree(ROOT / "deploy", root / "deploy")
-            (root / "docs").mkdir()
+            (root / "docs/assistant").mkdir(parents=True)
+            shutil.copy2(ROOT / "docs/assistant/IA-API.md", root / "docs/assistant/IA-API.md")
             (root / "docker").mkdir()
             (root / "scripts").mkdir()
             shutil.copy2(ROOT / "scripts/deploy_storage.py", root / "scripts/deploy_storage.py")
@@ -420,14 +432,14 @@ class InfrastructureTests(unittest.TestCase):
             for entry in result["packages"]:
                 with zipfile.ZipFile(output / entry["file"]) as archive:
                     self.assertEqual({Path(n).name for n in archive.namelist()},
-                                     {"compose.yaml", "compose.ferramentas.yaml", ".env", ".env.example", "images.json", "LEIA-ME.txt", "DEPLOY.md", "STORAGE.md", "COFRE_A1.md", "deploy_storage.py", "THIRD-PARTY.md"})
+                                     {"compose.yaml", "compose.ferramentas.yaml", ".env", ".env.example", "images.json", "LEIA-ME.txt", "DEPLOY.md", "STORAGE.md", "COFRE_A1.md", "deploy_storage.py", "THIRD-PARTY.md", "ASSISTENTE.md", "assistant-image.lock.json", "compose.offline.yaml"})
                     for name in archive.namelist():
                         self.assertNotIn(poison, archive.read(name))
                     compose_name = next(name for name in archive.namelist() if Path(name).name == "compose.yaml")
                     bundled_compose = json.loads(archive.read(compose_name))
                     template = json.loads((root / "deploy" / entry["environment"] / "compose.yaml").read_text())
                     self.assertEqual(bundled_compose, template)
-                    self.assertEqual(bundled_compose['volumes'], {'reception_vault': {}, 'app_data': {}, 'postgres_data': {}, 'pgadmin_data': {}})
+                    self.assertEqual(bundled_compose['volumes'], {'reception_vault': {}, 'app_data': {}, 'postgres_data': {}, 'pgadmin_data': {}, 'assistant_state': {}, 'assistant_transport': {}})
                     self.assertNotIn('name', bundled_compose['volumes']['reception_vault'])
                     vault_mounts = [m for m in bundled_compose['services']['app']['volumes'] if isinstance(m,dict) and m['target']=='/run/escritura/reception-vault']
                     self.assertEqual(vault_mounts, [{'type': 'volume', 'source': 'reception_vault', 'target': '/run/escritura/reception-vault'}])
@@ -436,7 +448,7 @@ class InfrastructureTests(unittest.TestCase):
                     # Assert the shipped bytes, not just equality to a possibly stale template.
                     for service_name, service in bundled_compose["services"].items():
                         self.assertEqual(service["pull_policy"], "always" if service_name == "app" or service_name.endswith('-data-init') else "missing")
-                    self.assertEqual(['compose.ferramentas.yaml', 'compose.yaml'], sorted(Path(n).name for n in archive.namelist() if Path(n).suffix in {'.yaml','.yml'}))
+                    self.assertEqual(['compose.ferramentas.yaml', 'compose.offline.yaml', 'compose.yaml'], sorted(Path(n).name for n in archive.namelist() if Path(n).suffix in {'.yaml','.yml'}))
                     env_text = archive.read(next(n for n in archive.namelist() if Path(n).name == '.env')).decode()
                     env_values = dict(line.split('=',1) for line in env_text.splitlines() if line and not line.startswith('#'))
                     expected_app = data['images']['app']['reference'] if entry['environment']=='production' else data['images']['app']['repository']+':develop'

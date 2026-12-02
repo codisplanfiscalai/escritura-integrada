@@ -132,7 +132,7 @@ def route_policy(path, method, query, payload, session):
         return None, None, True
     if not write and (path == '/api/downloads' or path.startswith('/api/downloads/')):
         return None, None, False
-    if path == '/api/system/installation-identity' or path.startswith('/api/system/installation-identity/assets/'):
+    if path == '/api/system/assistant/settings' or path == '/api/system/installation-identity' or path.startswith('/api/system/installation-identity/assets/'):
         return None, None, True
     if path == '/api/sped/obligations' and method == 'GET':
         # Global metadata only; authentication remains enforced by middleware.

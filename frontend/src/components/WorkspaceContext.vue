@@ -25,6 +25,7 @@ function open() {
   show.value = true;
 }
 function close() { if (!state.contextBusy) show.value = false; }
+defineExpose({ open });
 function keyboard(event) {
   if (!['F8', 'F9'].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat || !state.session?.authenticated) return;
   event.preventDefault();

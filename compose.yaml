@@ -40,11 +40,18 @@
           "type": "volume",
           "source": "reception_vault",
           "target": "/run/escritura/reception-vault"
+        },
+        {
+          "type": "volume",
+          "source": "assistant_transport",
+          "target": "/run/assistant",
+          "read_only": true
         }
       ],
       "networks": [
         "application",
-        "internal"
+        "internal",
+        "assistant"
       ],
       "read_only": true,
       "tmpfs": [
@@ -447,18 +454,78 @@
       "security_opt": [
         "no-new-privileges:true"
       ]
+    },
+    "assistant-core": {
+      "image": "ghcr.io/wkarts/argws-assistant-core@sha256:5f5e465918a73877086f6875d8520c7c0885263a30731928a48ac83a9bb9fb53",
+      "pull_policy": "missing",
+      "init": true,
+      "user": "10001:10001",
+      "read_only": true,
+      "environment": {
+        "CORE_MODE": "gateway"
+      },
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "assistant_state",
+          "target": "/state"
+        },
+        {
+          "type": "volume",
+          "source": "assistant_transport",
+          "target": "/run/assistant"
+        }
+      ],
+      "tmpfs": [
+        "/tmp:rw,nosuid,nodev,noexec,mode=1777"
+      ],
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "networks": [
+        "assistant",
+        "assistant_inference"
+      ],
+      "restart": "unless-stopped",
+      "healthcheck": {
+        "test": [
+          "CMD",
+          "python",
+          "-c",
+          "import json,urllib.request; assert json.load(urllib.request.urlopen('http://127.0.0.1:8000/health/live',timeout=3))['protocol']=='1.0'"
+        ],
+        "interval": "10s",
+        "timeout": "4s",
+        "retries": 5
+      },
+      "logging": {
+        "driver": "json-file",
+        "options": {
+          "max-size": "10m",
+          "max-file": "3"
+        }
+      }
     }
   },
   "networks": {
     "application": {},
     "internal": {
       "internal": true
-    }
+    },
+    "assistant": {
+      "internal": true
+    },
+    "assistant_inference": {}
   },
   "volumes": {
     "reception_vault": {},
     "app_data": {},
     "postgres_data": {},
-    "pgadmin_data": {}
+    "pgadmin_data": {},
+    "assistant_state": {},
+    "assistant_transport": {}
   }
 }

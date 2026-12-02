@@ -1,0 +1,28 @@
+name: Pacote privado do Assistant Core
+on:
+  pull_request:
+    branches: [develop, main]
+permissions:
+  contents: read
+  packages: read
+jobs:
+  assistant-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Acesso de leitura ao pacote GHCR
+        env:
+          REGISTRY_TOKEN: ${{ secrets.CORE_PACKAGES_TOKEN || github.token }}
+        run: printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Testar a dependência do Compose normal
+        run: python scripts/qa_assistant_package.py --compose deploy/develop/compose.yaml --sdk app/_assistant_vendor/argws_assistant
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: assistant-package-${{ github.event.pull_request.head.sha }}
+          path: qa-artifacts/assistant-package/
+          if-no-files-found: warn

@@ -4,7 +4,7 @@ import asyncio
 from pathlib import Path
 from uuid import UUID
 
-from fastapi import APIRouter, Request, UploadFile, File
+from fastapi import APIRouter, Request, UploadFile, File, Form
 from fastapi.responses import JSONResponse, Response, FileResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from starlette.concurrency import run_in_threadpool
@@ -19,6 +19,8 @@ class Input(BaseModel):
 class Message(Input):
     text: str = Field(min_length=1, max_length=8000)
     attachments: list[str] = Field(default_factory=list, max_length=100)
+    client_key: str | None = Field(default=None, pattern=r'^[A-Za-z0-9_-]{8,100}$')
+    share_data: StrictBool = False
 
 class Prepare(Input):
     operation: str = Field(min_length=2, max_length=160)
@@ -70,6 +72,21 @@ def install(app, prefix, resolve_request, store_and_resolver):
         engine, context = resolve_request(request)
         return engine.catalog(context)
 
+    def administrator(request):
+        engine, context = resolve_request(request)
+        engine.check(context)
+        if not getattr(engine.host, 'can_configure_ai', lambda _c: False)(context):
+            raise Fault('forbidden', 'Somente a administração pode configurar a IA.', 403)
+        return engine.host.ai
+
+    @router.get('/settings')
+    def ai_settings(request: Request):
+        return administrator(request).settings()
+
+    @router.put('/settings')
+    def configure_ai(data: dict, request: Request):
+        return administrator(request).configure(data)
+
     @router.get('/conversation')
     def conversation(request: Request):
         engine, context = resolve_request(request)
@@ -89,7 +106,22 @@ def install(app, prefix, resolve_request, store_and_resolver):
     @router.post('/messages')
     def message(data: Message, request: Request):
         engine, context = resolve_request(request)
-        return engine.message(context, data.text, data.attachments)
+        return engine.message(context, data.text, data.attachments, client_key=data.client_key, share_data=data.share_data)
+
+    @router.post('/transcriptions')
+    async def transcribe(request: Request, file: UploadFile = File(...), confirmed: bool = Form(False)):
+        engine, context = await run_in_threadpool(resolve_request, request)
+        try:
+            raw = await file.read(8_000_001)
+            mime = file.content_type or ''
+        finally:
+            await file.close()
+        engine.check(context)
+        if getattr(engine.host, 'ai', None) is None:
+            raise Fault('voice_unavailable', 'Transcrição indisponível neste adaptador.', 503)
+        result = await run_in_threadpool(engine.host.ai.transcribe, raw, mime, confirmed=confirmed)
+        engine.check(context)
+        return result
 
     @router.post('/operations')
     def prepare(data: Prepare, request: Request):
@@ -190,11 +222,23 @@ def install(app, prefix, resolve_request, store_and_resolver):
 
     @app.get('/assistant-assets/{asset}', include_in_schema=False)
     def asset(asset: str):
-        if asset not in {'operator.js', 'operator.css'}:
+        if asset not in {'operator.js', 'operator.css', 'launcher.js', 'settings.js'}:
             raise Fault('asset_missing', 'Recurso não encontrado.', 404)
+        from .gateway import KEY_PATH
+        if KEY_PATH.parent.is_dir():
+            from .gateway_client import Gateway
+            try:
+                store, _ = store_and_resolver()
+                content = Gateway(store).request('/internal/assets/'+asset, binary=True)
+                return Response(content, media_type='text/javascript' if asset.endswith('.js') else 'text/css',
+                                headers={'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff'})
+            except Fault:
+                # Keep the avatar/error UI available when the service is down.
+                # Inference never silently falls back to another provider.
+                pass
         return FileResponse(Path(__file__).parent/'assets'/asset,
             media_type='text/javascript' if asset.endswith('.js') else 'text/css',
-            headers={'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff'})
+            headers={'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff'})
 
     async def worker():
         while True:

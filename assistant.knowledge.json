@@ -1,0 +1,184 @@
+[
+  {
+    "path": "README.md",
+    "title": "Visão geral do Escriture",
+    "modules": [
+      "all"
+    ]
+  },
+  {
+    "path": "docs/ESCRITURACAO_RECEPCAO_SPED_APURACAO.md",
+    "title": "Recepção, escrituração, SPED e apuração",
+    "modules": [
+      "fiscal"
+    ]
+  },
+  {
+    "path": "docs/RELATORIOS_E_MODELOS.md",
+    "title": "Relatórios e modelos oficiais",
+    "modules": [
+      "fiscal",
+      "accounting",
+      "financial"
+    ]
+  },
+  {
+    "path": "docs/INTEGRACAO_CONTABIL_ENTRADAS_SAIDAS.md",
+    "title": "Integração contábil de entradas e saídas",
+    "modules": [
+      "fiscal",
+      "accounting"
+    ]
+  },
+  {
+    "path": "docs/LIVRO_ANALITICO.md",
+    "title": "Livro analítico",
+    "modules": [
+      "accounting"
+    ]
+  },
+  {
+    "path": "docs/RATEIO_PAGAMENTOS_CONTABEIS.md",
+    "title": "Rateio de pagamentos contábeis",
+    "modules": [
+      "accounting",
+      "financial"
+    ]
+  },
+  {
+    "path": "docs/cadastros-compartilhados.md",
+    "title": "Cadastros compartilhados e vínculos",
+    "modules": [
+      "all"
+    ]
+  },
+  {
+    "path": "docs/assistant/ENTREGA.md",
+    "title": "Cobertura comprovada e limitações do adaptador",
+    "modules": [
+      "all"
+    ]
+  },
+  {
+    "path": "docs/assistant/IA-API.md",
+    "title": "Chat, anexos, voz e privacidade do assistente",
+    "modules": [
+      "all"
+    ]
+  },
+  {
+    "path": "docs/NF_STOCK.md",
+    "title": "NF-Stock: sincronização documental",
+    "modules": [
+      "fiscal"
+    ]
+  },
+  {
+    "path": "docs/RECEPCAO_INTEGRADA.md",
+    "title": "Recepção fiscal dos clientes",
+    "modules": [
+      "fiscal"
+    ]
+  },
+  {
+    "path": "docs/RECEPCAO_CONSULTA_CONTINUA.md",
+    "title": "Consulta e download por NSU",
+    "modules": [
+      "fiscal"
+    ]
+  },
+  {
+    "path": "docs/APURACAO_ASSISTIDA_INTEGRACAO.md",
+    "title": "Apuração assistida no Escritura Integrada",
+    "modules": [
+      "fiscal"
+    ]
+  },
+  {
+    "path": "docs/GERADOR_SPED_INTERFACE.md",
+    "title": "Interface do gerador SPED parcial",
+    "modules": [
+      "fiscal"
+    ]
+  },
+  {
+    "path": "docs/EFD_CONTRIBUICOES_DECLARACOES.md",
+    "title": "EFD-Contribuições referências e declarações somente leitura",
+    "modules": [
+      "fiscal"
+    ]
+  },
+  {
+    "path": "docs/SPED_OBRIGACOES_DEPENDENCIAS.md",
+    "title": "Módulo SPED interno: obrigações, dependências e cobertura",
+    "modules": [
+      "fiscal",
+      "accounting"
+    ]
+  },
+  {
+    "path": "docs/PLANO_CONTAS_INTERCAMBIO.md",
+    "title": "Plano de contas: modelo e intercâmbio",
+    "modules": [
+      "accounting"
+    ]
+  },
+  {
+    "path": "docs/GERENCIADOR_PLANOS_CONTAS.md",
+    "title": "Gerenciador de planos de contas",
+    "modules": [
+      "accounting"
+    ]
+  },
+  {
+    "path": "docs/PARAMETROS_CONTABEIS_EMPRESA.md",
+    "title": "Parâmetros contábeis por empresa",
+    "modules": [
+      "accounting"
+    ]
+  },
+  {
+    "path": "docs/ECD_CONTRATOS_PREPARACAO.md",
+    "title": "ECD: contratos explícitos de hierarquia, natureza e abertura",
+    "modules": [
+      "accounting"
+    ]
+  },
+  {
+    "path": "docs/TERCEIROS_CONTABEIS.md",
+    "title": "Terceiros nas partidas contábeis",
+    "modules": [
+      "accounting"
+    ]
+  },
+  {
+    "path": "docs/CADASTROS_E_ORIGEM_XML.md",
+    "title": "Cadastros e consulta integral do XML",
+    "modules": [
+      "all"
+    ]
+  },
+  {
+    "path": "docs/PAGAMENTOS_XML_LEGADO.md",
+    "title": "Pagamentos de notas antigas pelo XML original preservado",
+    "modules": [
+      "fiscal",
+      "accounting",
+      "financial"
+    ]
+  },
+  {
+    "path": "docs/CANCELADAS_CONFORME_LIVRO.md",
+    "title": "Documento cancelado conforme livro validado",
+    "modules": [
+      "fiscal"
+    ]
+  },
+  {
+    "path": "docs/SERIES_FISCAIS.md",
+    "title": "Séries fiscais por empresa",
+    "modules": [
+      "fiscal"
+    ]
+  }
+]

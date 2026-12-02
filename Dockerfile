@@ -29,9 +29,9 @@ RUN npm run build
 FROM ${RUNTIME_IMAGE} AS reception-runtime
 # Metadata copied into a new named volume by Docker. No key is built into images.
 USER 0:0
-RUN mkdir -p /run/escritura/reception-vault \
-    && chown 10001:10001 /run/escritura/reception-vault \
-    && chmod 0700 /run/escritura/reception-vault
+RUN mkdir -p /run/escritura/reception-vault /run/assistant \
+    && chown 10001:10001 /run/escritura/reception-vault /run/assistant \
+    && chmod 0700 /run/escritura/reception-vault /run/assistant
 COPY docker/postgres.lock /usr/share/escritura/postgres.lock
 RUN --mount=type=cache,target=/root/.cache/pip \
     --mount=type=secret,id=proxy_ca \
@@ -61,7 +61,7 @@ COPY --chown=root:root app/ ./app/
 COPY --chown=root:root scripts/run_container.py ./scripts/run_container.py
 COPY --chown=root:root VERSION ./VERSION
 COPY --from=interface --chown=root:root /frontend/dist/ ./frontend/dist/
-RUN python -c "from app._assistant_vendor.argws_assistant.integrity import verify; assert verify()['version'] == '0.3.0'"
+RUN python -c "from app._assistant_vendor.argws_assistant.integrity import verify; assert verify()['version'] == '0.4.0'"
 USER 0:0
 RUN chmod -R a+rX /app
 USER 10001:10001
