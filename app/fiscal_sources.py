@@ -13,6 +13,9 @@ from .assisted_store import BETA, xml_file
 from .core import DomainError, period
 from .operational_settings import ensure_import_allowed
 from .service_register import establishments
+from .sql_support import dialect
+
+SVRS_KEYS = 'nfce-ba-keys-v1'
 
 ORIGINS = {
     'dfe': 'from_dfe', 'adn': 'from_adn', 'svrs': "length(doc)=44 AND substr(doc,1,2)='29' AND substr(doc,21,2)='65'",
@@ -25,12 +28,25 @@ ORIGINS = {
 def selection(conn, cid, pa, method, keys=(), search=''):
     if method not in ORIGINS or len(search)>64:
         raise DomainError('Origem ou pesquisa inválida.', 422)
-    sql = positions_sql(conn) + ' SELECT doc,number,direction,xml_hash,already_booked,cancelled,service_event FROM compared WHERE ' + ORIGINS[method]
     args = [cid,BETA,period(pa),'all',cid,BETA,cid,'1',cid,BETA]
+    sql = positions_sql(conn)
     if method == 'svrs':
         units = list(establishments(conn,cid))
-        sql += ' AND substr(doc,7,14) IN ('+','.join('?' for _ in units)+')'
-        args += units
+        origin = dialect(conn, "json_extract(result_json,'$.source')", "result_json::jsonb ->> 'source'")
+        sql += f""", entered AS (
+            SELECT key,{origin} AS source FROM operations WHERE company_id=? AND scope=?
+            AND substr(key,3,4)=?
+        ), queue_keys AS (
+            SELECT doc FROM compared WHERE {ORIGINS['svrs']} UNION SELECT key FROM entered
+        ), queue AS (
+            SELECT k.doc,coalesce(nullif(c.number,''),substr(k.doc,26,9)) AS number,c.direction,c.xml_hash,
+                c.already_booked,c.cancelled,c.service_event,m.source AS entered_via,
+                EXISTS (SELECT 1 FROM evidence e WHERE e.doc=k.doc AND e.origin='API RFB' AND e.kind='debito') AS from_receita
+            FROM queue_keys k LEFT JOIN compared c ON c.doc=k.doc LEFT JOIN entered m ON m.key=k.doc
+        ) SELECT * FROM queue WHERE substr(doc,7,14) IN ("""+','.join('?' for _ in units)+')'
+        args += [cid,SVRS_KEYS,pa[2:4]+pa[5:7],*units]
+    else:
+        sql += ' SELECT doc,number,direction,xml_hash,already_booked,cancelled,service_event FROM compared WHERE ' + ORIGINS[method]
     if keys:
         sql += ' AND doc IN ('+','.join('?' for _ in keys)+')'
         args += list(keys)
@@ -94,6 +110,9 @@ def register(app, core, actor, check_period):
         return core.preview_import(cid,{'filename':'acervo-fiscal-'+pa+'.zip','period':pa,
             'content_base64':base64.b64encode(package.getvalue()).decode('ascii')},actor(request),service_origin=None,intake_options={'intake_establishment':selected_units.pop()})
 
+    from .nfce_ba import authorized_xml, register_queue
+    register_queue(app,db,path,actor,check_period)
+
     @app.post(path+'/svrs/{key}')
     async def attach(cid:int,key:str,period:str,request:Request):
         from .assisted_api import bounded
@@ -105,12 +124,11 @@ def register(app, core, actor, check_period):
                 sql,args=selection(conn,cid,period,'svrs',[key])
                 if not conn.execute(sql,args).fetchone():
                     raise DomainError('Chave de NFC-e BA fora da fila desta empresa e competência.',404)
+                if not authorized_xml(raw,key):
+                    raise DomainError('Selecione o XML autorizado da NFC-e correspondente à chave.',422)
                 try:
                     fid=xml_file(conn,cid,BETA,raw,actor(request),'Portal SVRS',establishment=key[6:20])
                 except (ValueError, KeyError, TypeError):
                     raise DomainError('Selecione o XML autorizado da NFC-e desta empresa em produção.',422) from None
-                match=conn.execute("SELECT 1 FROM rtc_rows WHERE file_id=? AND doc=? AND role='emitido'",(fid,key)).fetchone()
-                if not match:
-                    raise DomainError('O arquivo não corresponde à chave selecionada.',422)
                 return {'id':fid,'key':key}
         return await run_in_threadpool(store)

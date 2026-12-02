@@ -68,6 +68,8 @@ def main():
                         assert session['operational_settings']['require_separate_document_review'] is False
                         check('Login e contexto por sessão; confirmações e conferência separada são opcionais por padrão')
                         shot('dashboard-1440.png')
+                        from browser_fiscal_capture import run as fiscal_capture
+                        fiscal_capture(page,url,cid,nav,check,shot)
                         nav('Empresas')
                         # Edit the other company without activating it.
                         company_rows=page.locator('tbody tr');other=company_rows.filter(has_not=page.locator('.badge.success')).first
