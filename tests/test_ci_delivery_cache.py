@@ -311,7 +311,7 @@ class ImmutableReuseTests(unittest.TestCase):
 
 class BuildCompositionTests(unittest.TestCase):
     def run_build(self, *, warm=False, handoff=False, invalid_handoff=False, changed_remote=False,
-                  existing_app=False, changed_app_tag=False, changed_after_push=False):
+                  existing_app=False, changed_app_tag=False, changed_after_push=False, minio_error=None):
         temporary = tempfile.TemporaryDirectory(); self.addCleanup(temporary.cleanup)
         root = Path(temporary.name); version = (ROOT/'VERSION').read_text().strip()
         (root/'VERSION').write_text(version)
@@ -328,6 +328,8 @@ class BuildCompositionTests(unittest.TestCase):
             result = subprocess.CompletedProcess(command, 0, '', '')
             if command[:3] == ['git','rev-parse','HEAD']: result.stdout = 'a'*40
             elif command[:3] == ['docker','buildx','inspect']: result.stdout = 'Driver: docker'
+            elif command[:4] == ['docker', 'buildx', 'imagetools', 'inspect'] and minio_error:
+                return subprocess.CompletedProcess(command, 1, '', minio_error)
             elif len(command) > 1 and command[1] == 'scripts/smoke_images.py':
                 write_json(command[-1], {'status':'passed'})
             return result
@@ -342,16 +344,24 @@ class BuildCompositionTests(unittest.TestCase):
                     'labels':{'io.escritura.content-id':image['content_id'],
                               'org.opencontainers.image.revision':'a'*40,
                               'org.opencontainers.image.version':version}}
+        resolve_tag = builds.pinned_remote
+        def registry_digest(reference, *, publish, optional):
+            if minio_error and reference == handed['images']['minio']['reference']:
+                return resolve_tag(reference, publish=publish, optional=optional)
+            if warm and (not publish or existing_app or reference != handed['images']['app']['reference']):
+                return 'sha256:' + 'e' * 64
+            return None
         argv = ['build_images.py','publish' if handoff else 'validate','--version',version,'--channel','develop',
                 '--revision','a'*40,'--output',str(root/'out.json')]
         if handoff: argv += ['--handoff',str(root/'handoff')]
         with patch.object(sys,'argv',argv), patch.object(builds,'ROOT',root), patch.object(builds,'image_plan',return_value=copy.deepcopy(plan)), \
              patch.object(builds,'run',side_effect=run), patch.object(builds,'inspect_image',side_effect=inspect), \
-             patch.object(builds,'pinned_remote',return_value='sha256:'+'e'*64 if warm else None), \
-             patch.object(builds,'remote_exists',side_effect=lambda ref: bool(warm and handoff and (existing_app or ref != handed['images']['app']['reference']))), \
+             patch.object(builds,'pinned_remote',side_effect=registry_digest), patch.object(builds.time,'sleep'), \
              patch.object(builds,'verify_handoff',side_effect=ValueError('stale') if invalid_handoff else None, return_value=(handed,root/'images.tar.gz')), \
              patch.object(builds,'public_pull_probe',return_value={'public_pullable':True}):
-            if invalid_handoff or changed_remote or changed_app_tag:
+            if minio_error:
+                with self.assertRaises((ValueError, RuntimeError)): builds.main()
+            elif invalid_handoff or changed_remote or changed_app_tag:
                 with self.assertRaises(ValueError): builds.main()
             elif changed_after_push:
                 with self.assertRaisesRegex(RuntimeError, 'ID mudou após o pull'): builds.main()
@@ -390,6 +400,13 @@ class BuildCompositionTests(unittest.TestCase):
         calls = self.run_build(handoff=True, warm=True, existing_app=True)
         self.assertFalse(any(c[:2] == ['docker','push'] for c in calls))
         self.assertTrue(any(c[:2] == ['docker','pull'] and '@sha256:' in c[-1] for c in calls))
+
+    def test_missing_or_unreadable_prevalidated_minio_blocks_every_push(self):
+        for error, reads in [('manifest unknown', 1), ('unknown registry failure', 3)]:
+            with self.subTest(error=error):
+                calls = self.run_build(handoff=True, warm=True, minio_error=error)
+                self.assertEqual(reads, sum(c[:5] == ['docker', 'buildx', 'imagetools', 'inspect', '--raw'] for c in calls))
+                self.assertFalse(any(c[:2] == ['docker', 'push'] for c in calls))
 
     def test_published_digest_is_compared_to_validated_id(self):
         self.run_build(handoff=True, warm=True, changed_after_push=True)

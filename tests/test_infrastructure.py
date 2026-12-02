@@ -19,7 +19,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from deploy_storage import TARGETS
-from build_images import assert_identity, remote_exists
+from build_images import assert_identity, pinned_remote
 from export_images import save_gzip, verify_load
 from image_tools import GHCR_PREFIX, IMAGE_NAMES, OPTIONAL_NAMES, SERVICE_IMAGE_NAMES, image_plan, load_catalog, validate_manifest, validate_version
 from package_deploy import deployment_env, package, release_compose
@@ -145,9 +145,9 @@ class InfrastructureTests(unittest.TestCase):
         denied = subprocess.CompletedProcess([], 1, "", "unauthorized: authentication required")
         missing = subprocess.CompletedProcess([], 1, "", "manifest unknown")
         with mock.patch("build_images.run", return_value=denied), self.assertRaises(RuntimeError):
-            remote_exists(GHCR_PREFIX + ":0.4.0")
+            pinned_remote(GHCR_PREFIX + ":0.4.0", publish=True)
         with mock.patch("build_images.run", return_value=missing):
-            self.assertFalse(remote_exists(GHCR_PREFIX + ":0.4.0"))
+            self.assertIsNone(pinned_remote(GHCR_PREFIX + ":0.4.0", publish=True))
 
     def test_compose_only_publishes_one_app_port_without_build_or_source_mount(self):
         for environment in ("production", "develop"):
