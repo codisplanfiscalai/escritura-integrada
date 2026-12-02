@@ -27,6 +27,7 @@ class RemoteDiagnosticsTests(unittest.TestCase):
                     ('unexpected status code: 429 Too Many Requests', 'rate-limit-reported', ['429']),
                     ('HTTP 503 Service Unavailable', 'server-error-reported', ['503']),
                     ('net/http: TLS handshake timeout', 'transport-reported', []),
+                    ('Error response from daemon: Get "https://ghcr.io/v2/example/manifests/sha256:...": EOF', 'transport-reported', []),
                     ('manifest unknown', 'not-found-reported', []),
                     ('unexpected response', 'unclassified', [])]
         for output, category, statuses in examples:
@@ -47,8 +48,8 @@ class RemoteDiagnosticsTests(unittest.TestCase):
         self.assertLess(len(diagnostic), 400)
 
     def test_classification_is_bounded_but_digest_identifies_whole_output(self):
-        a = result(1, out='x' * 16384, error='HTTP 401 Unauthorized')
-        b = result(1, out='x' * 16384, error='HTTP 503 Service Unavailable')
+        a = result(1, out='HTTP 401 Unauthorized ' + 'x' * 16384)
+        b = result(1, out='HTTP 503 Service Unavailable ' + 'x' * 16384)
         da = images.remote_failure_diagnostic('resolve-manifest', a)
         db = images.remote_failure_diagnostic('resolve-manifest', b)
         self.assertEqual('unclassified', da['category'])
@@ -102,6 +103,29 @@ class RemoteDiagnosticsTests(unittest.TestCase):
         with patch.object(images, 'run', side_effect=[result(out=raw), result(1, error='ERROR: ' + REF + ': not found')]):
             with self.assertRaisesRegex(RuntimeError, 'resolve-descriptor'):
                 images.pinned_remote(REF, publish=True)
+
+    def test_pull_recovers_after_eof_even_with_long_layer_progress(self):
+        pinned = 'ghcr.io/example/redis@sha256:' + 'a' * 64
+        failure = result(1, out='layer: Pull complete\n' * 1000, error='Error response from daemon: Get "...": EOF')
+        with patch.object(images, 'run', side_effect=[failure, result()]) as run, \
+                patch.object(images.time, 'sleep') as sleep, redirect_stdout(io.StringIO()) as log:
+            images.pull_by_digest(pinned)
+            command = ['docker', 'pull', '--platform', 'linux/amd64', pinned]
+            self.assertEqual([command, command], [call.args[0] for call in run.call_args_list])
+            sleep.assert_called_once_with(2)
+            self.assertIn('transport-reported', log.getvalue())
+            self.assertNotIn('Pull complete', log.getvalue())
+
+    def test_pull_rejects_tags_and_stops_on_permissions_missing_digest_or_local_failure(self):
+        with patch.object(images, 'run') as run, self.assertRaises(ValueError):
+            images.pull_by_digest(REF)
+        run.assert_not_called()
+        pinned = 'ghcr.io/example/redis@sha256:' + 'a' * 64
+        for error in ['HTTP 403 Forbidden', 'manifest unknown', 'no space left on device']:
+            with self.subTest(error=error), patch.object(images, 'run', return_value=result(1, error=error)) as run:
+                with self.assertRaisesRegex(RuntimeError, 'pull-by-digest'):
+                    images.pull_by_digest(pinned)
+                self.assertEqual(1, run.call_count)
 
     def test_required_manifest_failure_has_diagnostic_no_retry_or_write(self):
         with patch.object(images, 'run', return_value=result(1, error='HTTP 503 Unavailable')) as run:
