@@ -5,7 +5,7 @@
     "assets/operator.js": "b255203c9c9f5e46c915f8a1479029ed05428bbb078fea7a368fab13676bd062",
     "attachments.py": "8cfdfb8f66a93fe386d772b282dd38a4fbee0ec948a6cf87c8bd4afea375e1c4",
     "contracts.py": "5c1bc9b9ab65d9bf52c589b247a907444946f82e88be7bd41012e71af52375a1",
-    "engine.py": "a15e728dcdbd705665a9de27fcf798fe05f95bbb0d939a4e88055108a6b37d2f",
+    "engine.py": "09e023d4245ce593fca8a8283cc38d31ca8f489fe9b95fe57f063d6463c2b54a",
     "http.py": "19f51c8c185d557d4599002c5c3fcd3382e2f50e33a49a29e48eb8c4e9e88aac",
     "integrity.py": "2a54adc492e6a9f46dd2d652e4f13fa08a3a43c07696fc59432d3071c11ee001",
     "monitoring.py": "dfc845eeeaa777f6e66c8233a8428b39b9ee05ac8a337ff46b68b97646affafe",
@@ -15,8 +15,8 @@
   },
   "manifest": "2.0",
   "repository": "https://github.com/wkarts/ARGWS-Assistant-CORE",
-  "revision": "3f2733792418c4d95d637ec835c9d184eac90dcf",
+  "revision": "82a95072150ebab5b1f97900793048f252284f56",
   "schema": 1,
-  "sha256": "3579f9d050381f19a962b69343859ad2f61dacdb90c2a1fc3a6629dab7bb8e1c",
+  "sha256": "54a81e309c9e7e4e62dd536fe023be3f8c4a35840fd3a24f9fc613253e70343d",
   "version": "0.3.0"
 }

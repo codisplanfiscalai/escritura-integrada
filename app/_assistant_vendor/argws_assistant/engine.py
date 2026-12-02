@@ -105,12 +105,15 @@ class Engine:
 
     def prepare(self, context, operation_id, arguments, client_key):
         operation = self.host.manifest.operation(operation_id)
-        self.check(context, operation, arguments)
+        self.check(context, operation)
         if not isinstance(client_key, str) or not re.fullmatch(r'[A-Za-z0-9_-]{8,100}', client_key):
             raise Fault('invalid_key', 'Chave de tentativa inválida.', 422)
         if len(canonical(arguments).encode()) > 256_000:
             raise Fault('arguments_size', 'Seleção acima do limite.', 413)
         validate(operation.input_schema, arguments)
+        # Native scope checks may dereference typed record identifiers. Never
+        # send malformed client values to those checks or database drivers.
+        self.check(context, operation, arguments)
         request_hash = fingerprint([operation_id, arguments])
         for previous in self.store.list(context, 'operation', limit=200):
             if previous.get('client_key') == client_key:
