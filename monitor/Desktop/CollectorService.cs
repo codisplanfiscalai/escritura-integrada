@@ -60,6 +60,36 @@ public sealed class CollectorService : ServiceBase
             catch (Exception e) { Log(path + " — " + e.Message); }
         }
     }
+    static async Task PublishActivity(ServiceSnapshot snapshot, Task nextCycle, CancellationToken ct)
+    {
+        string pendingFile = SnapshotFile + ".tmp";
+        byte[]? content = JsonSerializer.SerializeToUtf8Bytes(snapshot);
+        int delayMs = 100;
+        while (true)
+        {
+            try
+            {
+                if (content != null)
+                {
+                    File.WriteAllBytes(pendingFile, content);
+                    content = null;
+                }
+                File.Move(pendingFile, SnapshotFile, true);
+                return;
+            }
+            catch (Exception ex) when (
+                (ex is IOException && (ex.HResult & 0xffff) is 32 or 33) ||
+                (content is null && ex is UnauthorizedAccessException && (ex.HResult & 0xffff) == 5))
+            {
+                // Windows also returns ERROR_ACCESS_DENIED when replacing a destination
+                // opened without FILE_SHARE_DELETE. Surface a persistent failure at the next cycle.
+                if (nextCycle.IsCompleted || ct.IsCancellationRequested) throw;
+                await Task.WhenAny(nextCycle, Task.Delay(delayMs, ct));
+                delayMs = Math.Min(1000, delayMs * 2);
+            }
+        }
+    }
+
     async Task Run(CancellationToken ct)
     {
         var runner = new Collector(Settings.Certificate);
@@ -86,15 +116,15 @@ public sealed class CollectorService : ServiceBase
                     else files = await runner.Cycle(installations,Log,ct);
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested) { state = "Falha na coleta"; Log(ex.Message); }
-                try
-                {
-                    File.WriteAllBytes(SnapshotFile+".tmp",JsonSerializer.SerializeToUtf8Bytes(new ServiceSnapshot(state,files,history)));
-                    File.Move(SnapshotFile+".tmp",SnapshotFile,true);
-                }
-                catch (IOException) { }
                 using var timer = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timer.CancelAfter(TimeSpan.FromSeconds(30));
-                try { await changes.Reader.ReadAsync(timer.Token); }
+                var nextCycle = changes.Reader.ReadAsync(timer.Token).AsTask();
+                try { await PublishActivity(new ServiceSnapshot(state, files, history), nextCycle, timer.Token); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Log("Falha ao atualizar o arquivo de atividade: " + ex.Message);
+                }
+                try { await nextCycle; }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
                 await Task.Delay(3000,ct);
             }
