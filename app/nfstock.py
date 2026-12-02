@@ -518,6 +518,9 @@ def register(app, db):
     service = app.state.nfstock = NFStock(db)
     base = '/api/companies/{cid}/integrations/nfstock'
 
+    from .nfstock_archives import register as register_archives
+    register_archives(app,service,base)
+
     @app.get('/api/nfstock-global')
     def global_status(request: Request):
         return service.global_public(request.state.session['user']['id'])

@@ -1,5 +1,6 @@
 <script setup>
 import {computed, onActivated, onDeactivated, ref, watch} from 'vue';
+import NFStockArchives from '../components/NFStockArchives.vue';
 import SectionTabs from '../components/SectionTabs.vue';
 import BaseModal from '../components/BaseModal.vue';
 import Icon from '../components/Icon.vue';
@@ -161,21 +162,23 @@ const labels={completed:'Concluída',partial:'Parcial',failed:'Falhou'};
             <label>NSU final<input v-model.trim="rangeEnd" inputmode="numeric" pattern="[0-9]{1,19}" required></label></template>
           <div class="actions" v-if="runAllowed && config.company_enabled && (!config.global_mode || config.global_enabled)">
             <button type="button" class="button" :disabled="busy || !target" @click="request('check',{target})">Testar conexão</button>
-            <button class="button primary" :disabled="busy || !target || (searchMode!=='incremental' && unfinished)">{{searchMode==='incremental'?'Sincronizar ou retomar':'Buscar intervalo'}}</button>
+            <button class="button primary" :disabled="busy || !target || (searchMode!=='incremental' && unfinished)">{{searchMode==='incremental'?'Sincronizar ou retomar':'Sincronizar e baixar XMLs'}}</button>
           </div>
         </form>
         <section v-if="selectedJob" class="range-status" aria-label="Andamento da busca histórica">
           <div><strong>{{ selectedJob.mode==='dates'?'Período de emissão':'Intervalo de NSU' }} · {{ selectedJob.start }} a {{ selectedJob.end }}</strong>
-            <p>{{ rangeLabels[selectedJob.state] }} · {{ selectedJob.processed }} XML(s) localizado(s)<span v-if="selectedJob.missing"> · {{selectedJob.missing}} NSU(s) sem documento</span><span v-if="selectedJob.ignored"> · {{selectedJob.ignored}} sem XML fiscal suportado</span></p>
+            <p>{{ rangeLabels[selectedJob.state] }} · {{ selectedJob.archive_count || 0 }} XML(s) arquivado(s)<span v-if="selectedJob.missing"> · {{selectedJob.missing}} NSU(s) sem documento</span><span v-if="selectedJob.ignored"> · {{selectedJob.ignored}} sem XML fiscal suportado</span></p>
             <small v-if="unfinished">{{selectedJob.mode==='dates' ? modelLabels[selectedJob.model]+' · janela de '+selectedJob.position+' · página '+selectedJob.page : 'NSU '+selectedJob.position}}</small>
             <p v-if="selectedJob.detail">{{selectedJob.detail}}</p>
           </div>
+          <a v-if="selectedJob.state==='completed' && selectedJob.archive_count && can('fiscal.imports','export')" download
+            class="button primary" :href="'/api'+scope('/integrations/nfstock/ranges/'+selectedJob.id+'/originals.zip')">Baixar XMLs do período (.zip)</a>
           <div v-if="runAllowed && unfinished" class="actions">
             <button v-if="selectedJob.state==='paused'" class="button" :disabled="busy" @click="request('ranges/'+selectedJob.id+'/resume',{target})">Retomar busca</button>
             <button class="button" :disabled="busy" @click="request('ranges/'+selectedJob.id+'/cancel',{target})">Cancelar busca</button>
           </div>
         </section>
-        <p v-if="searchMode!=='incremental'" class="hint">O intervalo inclui as duas pontas. A busca continua em segundo plano e preserva o último NSU da rotina diária.</p>
+        <p v-if="searchMode!=='incremental'" class="hint">O intervalo inclui as duas pontas. Os XMLs são baixados para o Escritura em segundo plano. Ao concluir, o ZIP do período fica disponível nesta tela e no Histórico. O NSU da rotina diária é preservado.</p>
         <p class="hint">Os XMLs recebidos ficam disponíveis na recepção de integrações para conferência.</p>
       </section>
       <section v-else-if="tab==='review'" class="panel panel-body">
@@ -189,7 +192,9 @@ const labels={completed:'Concluída',partial:'Parcial',failed:'Falhou'};
           </li>
         </ul>
       </section>
-      <section v-else class="panel panel-body">
+      <template v-else>
+      <NFStockArchives :key="state.companyId"/>
+      <section class="panel panel-body">
         <h2>Histórico recente</h2>
         <div class="table-scroll" v-if="config.history.length"><table>
           <thead><tr><th>Execução</th><th>Estabelecimento</th><th>Situação</th><th>XMLs na fila</th><th>NSU confirmado</th></tr></thead>
@@ -201,6 +206,7 @@ const labels={completed:'Concluída',partial:'Parcial',failed:'Falhou'};
         </table></div>
         <p v-else>Nenhuma sincronização registrada.</p>
       </section>
+      </template>
     </div>
     <p v-else-if="busy" role="status">Consultando integração…</p>
     <BaseModal v-if="dialog==='office' && admin" title="Parâmetros do escritório" subtitle="Conexão global com a Alterdata" @close="closeDialog">

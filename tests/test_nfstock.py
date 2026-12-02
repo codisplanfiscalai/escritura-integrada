@@ -254,6 +254,47 @@ class NFStockTests(unittest.TestCase):
         ranges.change(self.cid,self.uid,self.target,job['id'],'cancel')
         self.assertEqual('cancelled',self.sync.public(self.cid,self.uid)['ranges'][0]['state'])
 
+    def test_range_zip_preserves_originals_and_previous_runs_without_new_queries(self):
+        from hashlib import sha256
+        from io import BytesIO
+        from zipfile import ZipFile
+        url=self.scope('/integrations/nfstock/ranges')
+        raws={1:self.raw,2:self.raw,3:self.raw.replace(b'</nfeProc>',b'\n</nfeProc>')}
+        calls=[]
+        def fetch(crm,target,token,nsu):
+            calls.append(int(nsu))
+            return {'nsu':int(nsu),'xml':raws[int(nsu)].decode(),'modelo':'55'}
+        self.sync.ranges.fetch_nsu=fetch
+        def start(a,b):
+            r=self.client.post(url,json={'target':self.target,'mode':'nsu','start':str(a),'end':str(b)})
+            self.assertEqual(202,r.status_code,r.text)
+            return r.json()['id']
+        first=start(1,3)
+        link=url+'/'+first+'/originals.zip'
+        self.assertEqual(404,self.client.get(link).status_code)
+        for _ in range(3):self.sync.ranges.step(self.cid,self.target)
+        second=start(3,3)
+        self.sync.ranges.step(self.cid,self.target)
+        hist=self.client.get(url+'/archives').json()['rows']
+        self.assertEqual({first:2,second:1},{r['id']:r['archive_count'] for r in hist})
+        for run,expected in ((first,[raws[1],raws[3]]),(second,[raws[3]]),(first,[raws[1],raws[3]])):
+            res=self.client.get(url+'/'+run+'/originals.zip')
+            self.assertEqual(200,res.status_code,res.text[:100] if res.status_code!=200 else '')
+            self.assertIn('attachment',res.headers['Content-Disposition'])
+            with ZipFile(BytesIO(res.content)) as z:
+                self.assertIsNone(z.testzip())
+                self.assertCountEqual(expected,[z.read(name) for name in z.namelist()])
+        self.assertEqual([1,2,3,3],calls)
+        self.activate(self.b['id'])
+        other=self.scope('/integrations/nfstock/ranges',self.b['id'])
+        self.assertEqual(404,self.client.get(other+'/'+first+'/originals.zip').status_code)
+        self.assertEqual([],self.client.get(other+'/archives').json()['rows'])
+        self.activate(self.cid)
+        with self.core.db.transaction() as c:
+            c.execute('DELETE FROM intake_batches WHERE company_id=? AND sha=?',
+                      (self.cid,sha256(raws[3]).hexdigest()))
+        self.assertEqual(409,self.client.get(link).status_code)
+
     def test_nfce_key_queue_import_rfb_retrieval_and_original_download(self):
         import io
         import re

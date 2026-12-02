@@ -12,9 +12,11 @@ Páginas já gravadas podem ser relidas após falha sem duplicar o mesmo origina
 
 ### Buscar por período ou faixa de NSU
 
-Em **Integrações → NF-Stock → Sincronização**, selecione o estabelecimento. **NSU contínuo** é a opção inicial. Em **Período de emissão**, informe as duas datas, inclusive quando pertencem a exercícios diferentes. **Ano do exercício** preenche de 1º de janeiro a 31 de dezembro. O Escritura percorre as páginas de NF-e, NFC-e, CT-e e NFS-e em janelas consecutivas de até 90 dias e solicita o XML de cada chave. A cobertura depende dos documentos disponíveis na conta Alterdata. [Contrato MS-Exportação](https://docs-nfstock.pack.alterdata.com.br/)
+Em **Integrações → NF-Stock → Sincronização**, selecione o estabelecimento. **NSU contínuo** é a opção inicial. Em **Período de emissão**, informe as duas datas, inclusive quando pertencem a exercícios diferentes. **Ano do exercício** preenche de 1º de janeiro a 31 de dezembro. Clique em **Sincronizar e baixar XMLs**. O Escritura percorre as páginas de NF-e, NFC-e, CT-e e NFS-e em janelas consecutivas de até 90 dias e solicita o XML de cada chave. A cobertura depende dos documentos disponíveis na conta Alterdata. [Contrato MS-Exportação](https://docs-nfstock.pack.alterdata.com.br/)
 
 Em **Intervalo de NSU**, informe o primeiro e o último número. Cada NSU é consultado individualmente e a tela informa os que o provedor devolveu como ausentes. A busca histórica continua após fechar a tela. Se a conta atingir o limite de consultas, o sistema aguarda e retoma da referência pendente. Depois de corrigir uma falha, use **Retomar busca**. **Cancelar busca** interrompe as próximas consultas. Os XMLs já recebidos ficam no acervo. Buscas sobrepostas reutilizam a fila de recepção e preservam o cursor da sincronização contínua.
+
+Quando a sincronização termina, **Baixar XMLs do período (.zip)** salva no computador os originais daquela execução. Os pacotes anteriores ficam em **Histórico → XMLs de períodos sincronizados**. O download é transmitido em blocos e admite ZIP64. A lista de cada execução aponta para os originais já arquivados. Repetir um download usa o acervo local. A permissão exigida é **Importações fiscais → Exportar**.
 
 ### Fila de NFC-e da Bahia
 

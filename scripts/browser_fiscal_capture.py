@@ -1,4 +1,7 @@
 """Exercise the two capture screens using only the local demo and synthetic references."""
+from io import BytesIO
+from zipfile import ZipFile
+
 from playwright.sync_api import expect
 
 
@@ -16,16 +19,38 @@ def run(page, url, cid, nav, check, shot):
     mode.select_option('dates')
     page.get_by_label('Data inicial').fill('2025-01-01')
     page.get_by_label('Data final').fill('2026-12-31')
-    page.get_by_role('button',name='Buscar intervalo').click()
+    page.get_by_role('button',name='Sincronizar e baixar XMLs').click()
     expect(page.get_by_text('Período de emissão · 2025-01-01 a 2026-12-31')).to_be_visible()
     page.get_by_role('button',name='Cancelar busca').click()
     expect(page.get_by_role('button',name='Cancelar busca')).to_have_count(0)
     mode.select_option('nsu')
     page.get_by_label('NSU inicial').fill('9007199254740993')
     page.get_by_label('NSU final').fill('9007199254740994')
-    page.get_by_role('button',name='Buscar intervalo').click()
+    page.get_by_role('button',name='Sincronizar e baixar XMLs').click()
     expect(page.get_by_text('Intervalo de NSU · 9007199254740993 a 9007199254740994')).to_be_visible()
     shot('nfstock-intervalos.png')
+    # Demo workers are off. Present a finished run and exercise the browser's native download.
+    archives_url='**/integrations/nfstock/ranges/archives?*'
+    file_url='**/integrations/nfstock/ranges/fixture-zip/originals.zip'
+    block=BytesIO()
+    with ZipFile(block,'w') as package:
+        package.writestr('nota.xml','<teste/>')
+    page.route(archives_url,lambda route:route.fulfill(json={'more':False,'rows':[{
+        'id':'fixture-zip','target':unit,'mode':'dates','start':'2025-01-01','end':'2026-12-31',
+        'archive_count':1,'updated':'2026-11-20T12:00:00Z'}]}))
+    page.route(file_url,lambda route:route.fulfill(body=block.getvalue(),content_type='application/zip',
+        headers={'Content-Disposition':'attachment; filename="nfstock-periodo.zip"'}))
+    try:
+        page.get_by_role('tab',name='Histórico',exact=True).click()
+        with page.expect_download() as downloading:
+            page.get_by_role('link',name='Baixar ZIP',exact=True).click()
+        download=downloading.value
+        assert download.suggested_filename=='nfstock-periodo.zip'
+        with ZipFile(download.path()) as z:
+            assert z.read('nota.xml')==b'<teste/>'
+    finally:
+        page.unroute(archives_url)
+        page.unroute(file_url)
     nav('NFC-e BA / SVRS')
     period=session['period']
     base='29'+period[2:4]+period[5:7]+unit+'65001'+'0'*17+'1'

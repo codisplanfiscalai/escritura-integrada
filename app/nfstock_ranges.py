@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 from .core import DomainError, audit, now
 from .importers import _xml_tree
 from .intake import queue_original
+from .nfstock_archives import ARCHIVES, MEMBERS, remember_member
 from .nfstock import CONFIG, HOST, NO_XML, PAGE_SIZE, fetch_json, original, parse_page, record, remember
 
 SCOPE = 'nfstock-range-v1'
@@ -81,7 +82,7 @@ def matches(model, key, raw):
 def public(job):
     names = ('id','target','mode','start','end','position','page','state','detail','processed','missing','ignored',
              'created','updated','retry_at')
-    return {k:job[k] for k in names} | {'model': MODELS[job['model']] if job['mode']=='dates' else None}
+    return {k:job[k] for k in names} | {'archive_count':job.get('archive_count',0),'model': MODELS[job['model']] if job['mode']=='dates' else None}
 
 
 def markers(job):
@@ -115,6 +116,8 @@ class RangeJobs:
                 DO UPDATE SET value=excluded.value""",(key,str(ready_at)))
         else:
             conn.execute('DELETE FROM meta WHERE key=?',(key,))
+            if job['state']=='completed':
+                remember(conn,cid,ARCHIVES,job['id'],public(job))
 
     def start(self, cid, uid, target, payload):
         mode, start, end = interval(payload)
@@ -128,7 +131,7 @@ class RangeJobs:
                 raise DomainError('Conclua ou cancele a busca deste estabelecimento antes de iniciar outra.',409)
             job = dict(id=secrets.token_hex(16), target=target, uid=uid, connection=config['connection'],
                        crm=config['crm'], mode=mode, start=start, end=end, position=start, model=0, page=1,
-                       pending=[], snapshot=None, listed=0, processed=0, missing=0, ignored=0,
+                       pending=[], snapshot=None, listed=0, processed=0, missing=0, ignored=0, archive_count=0,
                        state='queued', detail='', retry_at=0, lease='', lease_until=0, created=now(), updated=now())
             self.save(conn,cid,job)
             audit(conn,cid,str(uid),'start','nfstock-range',job['id'],{'target':target,'mode':mode,'start':start,'end':end})
@@ -153,7 +156,8 @@ class RangeJobs:
                 from .permissions import require
                 require(conn,uid,cid,'fiscal.imports','import')
                 clear_keys(conn,cid,job)
-                job.update(state='cancelled',pending=[])
+                conn.execute('DELETE FROM operations WHERE company_id=? AND scope=?',(cid,MEMBERS+job_id))
+                job.update(state='cancelled',pending=[],archive_count=0)
             else:
                 raise DomainError('Ação incompatível com a situação da busca.',409)
             job.update(lease='',lease_until=0,detail='',updated=now())
@@ -233,8 +237,9 @@ class RangeJobs:
                 else:
                     if not exact and not matches(MODELS[job['model']],expected,raw):
                         raise DomainError('O conteúdo do XML diverge da chave ou do modelo solicitado.',502)
-                    queue_original(conn,cid,'nfstock:'+job['connection'],job['target'],'documental',
-                                   'NF-Stock',f'nfstock-{nsu}.xml',raw)
+                    batch=queue_original(conn,cid,'nfstock:'+job['connection'],job['target'],'documental',
+                                         'NF-Stock',f'nfstock-{nsu}.xml',raw)
+                    job['archive_count']=job.get('archive_count',0)+remember_member(conn,cid,job,batch,response,nsu)
                     job['processed'] += 1
             if exact:
                 if job['position']==job['end']:
