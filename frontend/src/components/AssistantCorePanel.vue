@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, onUnmounted, ref } from 'vue';
+import { onMounted, onUnmounted, ref, watch } from 'vue';
 import BaseModal from './BaseModal.vue';
 import Icon from './Icon.vue';
 import { api, company, state } from '../lib/workspace.js';
@@ -13,17 +13,19 @@ const controller = new AbortController();
 const route = `/companies/${fixed.cid}/assistant/v1`;
 const options = { headers: { 'X-Assistant-Period': fixed.period }, signal: controller.signal };
 const catalog = ref(null), result = ref(null), orientation = ref(null), busy = ref(false), error = ref('');
+const documents = ref(null), selected = ref([]), draft = ref(null), outcome = ref(null), reason = ref('');
+const currency = cents => new Intl.NumberFormat('pt-BR', { style:'currency', currency:'BRL' }).format(cents / 100);
 const topics = {
   xml_pending: 'Como tratar documentos que aguardam XML?',
   bookkeeping: 'Como revisar antes de escriturar?',
 };
 
-async function request(path, set) {
+async function request(path, set, body) {
   if (busy.value || !canShow()) return;
   busy.value = true;
   error.value = '';
   try {
-    const data = await api(route + path, options);
+    const data = await api(route + path, { ...options, ...(body === undefined ? {} : { method:'POST', body }) });
     if (canShow()) set(data);
   } catch (exc) {
     if (canShow()) error.value = exc.message || 'Não foi possível acessar o assistente.';
@@ -34,7 +36,24 @@ async function request(path, set) {
 function load() { return request('/catalog', value => { catalog.value = value; }); }
 function run(action) {
   result.value = null; orientation.value = null;
+  if (action.id === 'book_document') {
+    draft.value = null; outcome.value = null; selected.value = [];
+    return request('/bookable-documents', value => { documents.value = value; });
+  }
   return request('/actions/' + action.id, value => { result.value = value; });
+}
+function prepare() {
+  return request('/operations/book-document/preview', value => { draft.value = value; }, { ids:selected.value });
+}
+function confirm() {
+  if (!draft.value?.can_confirm || !reason.value.trim()) return;
+  return request('/operations/book-document/confirm', value => {
+    outcome.value = value; draft.value = null; documents.value = null; selected.value = []; state.refresh++;
+  }, { preview_id:draft.value.id, preview_hash:draft.value.preview_hash, reason:reason.value.trim(), confirm:true });
+}
+function cancel() {
+  if (!draft.value) { documents.value = null; return; }
+  return request('/operations/book-document/cancel', () => { draft.value = null; documents.value = null; }, { preview_id:draft.value.id });
 }
 function learn(topic) {
   result.value = null; orientation.value = null;
@@ -42,6 +61,9 @@ function learn(topic) {
 }
 onMounted(load);
 onUnmounted(() => controller.abort());
+watch(() => [state.companyId, state.period, state.module, state.session?.user?.id], () => {
+  if (!active()) { controller.abort(); emit('close'); }
+});
 </script>
 
 <template>
@@ -70,6 +92,32 @@ onUnmounted(() => controller.abort());
         </section>
       </template>
       <button v-else-if="error && !busy" type="button" class="button outline" @click="load">Tentar novamente</button>
+      <section v-if="documents && !draft" aria-label="Selecionar documentos para escrituração">
+        <h3>Documentos conferidos da competência {{ fixed.period }}</h3>
+        <p v-if="!documents.items.length">Nenhum documento conferido disponível. Confira os documentos na escrituração fiscal.</p>
+        <label v-for="doc in documents.items" :key="doc.id" class="assistant-document">
+          <input v-model="selected" type="checkbox" :value="doc.id" :disabled="busy">
+          <span>NF {{ doc.number }} / {{ doc.series }} · {{ doc.partner_name }} · {{ currency(doc.total_cents) }}</span>
+        </label>
+        <p v-if="documents.truncated">Exibidos os primeiros 100 documentos. Os demais permanecem disponíveis na escrituração fiscal.</p>
+        <div class="assistant-actions">
+          <button class="button primary" :disabled="busy || !selected.length" @click="prepare">Avançar para conferência</button>
+          <button class="button outline" :disabled="busy" @click="cancel">Cancelar</button>
+        </div>
+      </section>
+      <section v-if="draft" aria-label="Confirmar escrituração">
+        <h3>Confira a escrituração de {{ draft.selected_count }} documento(s)</h3>
+        <p>Empresa {{ company?.name }} · competência {{ draft.period }}. A prévia expira em 15 minutos.</p>
+        <ul><li v-for="row in draft.rows" :key="row.id">Documento {{ row.number }} · {{ row.period }}</li></ul>
+        <p v-for="warning in draft.warnings" :key="warning">{{ warning }}</p>
+        <p v-for="blocker in draft.blockers" :key="blocker.code + ':' + blocker.id" class="message error">{{ blocker.message }}</p>
+        <label>Observação da escrituração<textarea v-model="reason" maxlength="1000" :disabled="busy" /></label>
+        <div class="assistant-actions">
+          <button class="button primary" :disabled="busy || !draft.can_confirm || reason.trim().length < 3" @click="confirm">Confirmar escrituração</button>
+          <button class="button outline" :disabled="busy" @click="cancel">Cancelar</button>
+        </div>
+      </section>
+      <p v-if="outcome" role="status">Escrituração concluída: {{ outcome.selected_count }} documento(s). Registro disponível na auditoria da empresa.</p>
       <div class="assistant-result" aria-live="polite">
         <section v-if="result">
           <h3>{{ result.external_write === false ? 'Prévia para conferência' : 'Pendências de XML' }}</h3>
@@ -105,4 +153,6 @@ onUnmounted(() => controller.abort());
 .assistant-result dd { margin:0; font-weight:600; font-variant-numeric:tabular-nums }
 .assistant-result .message { margin:.65rem 0 }
 .assistant-answer { white-space:pre-wrap }
+.assistant-document { display:flex; gap:.65rem; align-items:center; padding:.5rem 0 }
+.assistant-document input { width:auto; flex:none }
 </style>

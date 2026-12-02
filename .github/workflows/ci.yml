@@ -71,6 +71,7 @@ jobs:
           python -m unittest discover -s tests -p test_integration_intake.py -v
           PYTHONPATH=.:tests python -m unittest tests.test_nfstock.PostgresNFStockTests tests.test_nfstock_global_assisted_preview.PostgresNFStockGlobalTests tests.test_nfstock_global_assisted_preview.PostgresAssistedPreviewTests -v
           PYTHONPATH=.:tests python -m unittest -v tests.test_web_mfa.PostgresWebMfaTests
+          PYTHONPATH=.:tests python -m unittest -v tests.test_assistant_operations.PostgresAssistantOperationTests
           python tests/test_postgres_manager.py
           python tests/test_dockge_bootstrap.py
       - name: Provar bloqueio de retorno SQLite e recuperação nativa acima de 512 MiB
@@ -226,6 +227,22 @@ jobs:
         run: |
           python -m pip install playwright==1.62.0
           python -m playwright install --with-deps chromium
+      - name: Obter Core aprovado para a integração real
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: wkarts/ARGWS-Assistant-CORE
+          ref: b9875ad1123fc214f39286d19c5518202cf60fd7
+          path: ci-assistant-core
+          persist-credentials: false
+      - name: Validar consultas e escrituração confirmada com o Core real
+        env:
+          PYTHONPATH: .:tests
+          ASSISTANT_TEST_CORE_PYTHON: ${{ github.workspace }}/.core-venv/bin/python
+        run: |
+          python -m venv .core-venv
+          .core-venv/bin/python -m pip install -r ci-assistant-core/requirements.txt
+          export ESCRITURA_ASSISTANT_TEST_CHROMIUM="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
+          python scripts/qa_assistant_core.py ci-assistant-core
       - name: Validar fluxos no Chromium e capturar resoluções
         run: python scripts/smoke_browser.py
       - name: Validar totais fiscais por competência e filtros no Chromium

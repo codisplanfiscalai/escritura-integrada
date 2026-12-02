@@ -1,36 +1,67 @@
-# Assistente fiscal do Escriture · integração v1
+# Assistente fiscal · Core 0.2
 
-O botão **Assistente fiscal** aparece no topo do módulo Fiscal, com a empresa ativa e a permissão de leitura de importações, somente após a habilitação no servidor. O painel usa a sessão do Escriture. O navegador nunca fala diretamente com o Assistant Core e não recebe token, configuração de destino nem recurso para executar comandos livres.
+O painel usa a sessão do Escritura, a empresa e a competência ativas. Aparece no módulo Fiscal após habilitação no servidor e com permissão de leitura de importações. O navegador acessa somente o Escritura. Credenciais, autorização do Core e regras fiscais permanecem no backend.
 
-## O que funciona
+## Recursos entregues
 
-- **Consultar pendências de XML:** conta resumos sem XML integral e documentos com mais de uma versão integral no acervo **DF-e/NF-e da matriz**. Um resumo que já tem XML integral não conta como pendência nem como divergência. Eventos não são documentos a escriturar.
-- **Prévia para revisar a escrituração:** verifica XMLs completos classificados, de direção reconhecida e ainda não localizados no cadastro fiscal quando a origem é produção. Usa as permissões locais `fiscal.imports:read/import` e `fiscal.documents:book`. O botão não cria rascunho, importação, título, evento ou lançamento; só retorna contagens. Para escriturar, o operador usa a tela de DF-e e confirma pelo fluxo existente.
-- **Orientações:** perguntas predefinidas e sem texto livre. O Escriture envia somente a pergunta genérica escolhida, nunca dados, prompts com nomes/CNPJ ou metadados de documentos. Fontes do Core são exibidas como texto, não HTML. Artigos de demonstração não aparecem como orientação operacional de uma empresa.
-- O recorte usa a competência ativa como **mês de emissão da NF-e**, o ambiente padrão cadastrado e metadados previamente classificados de até 100 recibos. Competência de escrituração não é inferida. O painel avisa quando o resultado é parcial. NFSe/ADN, filial, NFStock, outros meios de ingestão, material legado não classificado, manifestação e consulta de SEFAZ não fazem parte deste recorte. Não confundir contagem zero no recorte com ausência de pendências em outras fontes.
-
-## Instalação remota ou privada (mesmo contrato/painel)
-
-Parâmetros fornecidos apenas ao processo backend, fora do Git. A instalação permanece desligada se faltar configuração válida. Não reutilize um token de API ou senha:
-
-| Parâmetro | Valor |
+| Ação | Resultado e limites |
 |---|---|
-| `ESCRITURA_ASSISTANT_ENABLED` | `0` (padrão) / `1` (habilitar) |
-| `ESCRITURA_ASSISTANT_URL` | Origem HTTPS do serviço central, sem usuário/senha, path ou query. Em rede Docker privada dedicada admite-se exatamente `http://core:8000`. |
-| `ESCRITURA_ASSISTANT_SECRET` | Segredo aleatório exclusivo de pelo menos 32 bytes. Injetado via configuração protegida, sem publicação na UI ou em histórias/logs. |
-| `ESCRITURA_ASSISTANT_INSTALLATION` | Identificador estável não sensível da instalação (minúsculas, números/hífen, 2 a 48 caracteres); exemplo `escritorio-a`. |
+| Consultar pendências de XML | Conta resumos sem XML integral e versões divergentes no acervo DF-e/NF-e da matriz. Eventos não são documentos a escriturar. |
+| Prévia para revisar a escrituração | Conta XMLs classificados ainda não localizados no cadastro fiscal, sem gravar documentos. Exige leitura/importação e permissão de escrituração. |
+| Escriturar documentos conferidos | Seleciona até 100 documentos já conferidos da competência ativa; apresenta a prévia nativa e exige observação e confirmação explícita. |
+| Orientações | Perguntas operacionais predefinidas, respondidas pelo conhecimento aprovado do Core com identificação da fonte. Nenhum dado fiscal é enviado. |
 
-- **Remoto:** use o endereço HTTPS com certificado válido. Em Docker, use o overlay [compose.assistant-remote.example.yaml](../deploy/compose.assistant-remote.example.yaml). Não combine os dois overlays. Apenas dois endpoints fixos são acessados; sem redirecionamento, sem proxy herdado do ambiente e com limites de tempo e resposta.
-- **Privado:** carregue a mesma imagem aprovada do Core, execute-a sem publicar porta, como serviço `core`, e coloque Escriture e Core em rede Docker privada dedicada. A pilha do Core usa DNS `core:8000`. Mantenha essa rede restrita aos dois serviços, sem outros containers com acesso; os dados fiscais continuam no Escriture. O Compose base permanece canônico e não habilita o assistente. O exemplo opcional [compose.assistant-private.example.yaml](../deploy/compose.assistant-private.example.yaml) agrega a rede/serviço, sem porta publicada. Defina a imagem aprovada por digest (ou tag local do artefato), política JSON e diretório privado de estado (UID 10001); valide com `docker compose -f compose.yaml -f deploy/compose.assistant-private.example.yaml config --quiet` em homologação. Não imprima a configuração resolvida, que contém segredos. O exemplo não baixa nem publica uma nova imagem.
-- O administrador do Core cadastra o emissor `escriture` com o segredo e uma lista explícita de tenants/perfis: valores `<instalação>:<id-da-empresa>` e o nome do perfil nativo do Escriture. Escopos: `catalog` mais `action:xml_pending`, `action:bookkeeping_preview` e/ou `knowledge`. Não compartilhe a mesma chave entre instalações do Escriture: o Core v1 vincula uma chave a cada emissor. Hosts distintos do mesmo produto precisam de instâncias/receptores isolados até haver chaves por instalação no contrato.
-- Nos dois modos, quando Core desativa um recurso, o host não executa. O processo Escriture exige também ACL local em cada pedido e revalida sessão, empresa, competência e perfil depois de consultar o Core. O destino não é passado pelo operador/browser.
+As duas consultas de acervo usam mês de emissão, ambiente padrão e metadados classificados de até 100 recibos, com aviso de resultado parcial. Não cobrem automaticamente NFSe/ADN, filial, NFStock, material legado, manifestação ou consultas à SEFAZ. Zero nesse recorte não significa ausência de outras pendências.
 
-## Troca de dados e limites
+A escrituração atua no cadastro fiscal nativo, com as validações de cada documento, inclusive de serviços quando presentes nesse cadastro. Reutiliza `BulkOperations` e `_book_document`: bloqueios de competência, dependências, permissões, auditoria e transação continuam pertencendo ao Escritura. Não importa XML, transmite documento, paga título ou gera integração contábil automaticamente.
 
-Host → Core: GET `/v1/contracts` e POST `/v1/knowledge/escriture/answer`. Bearer HS256 com emissor/audiência, instalação+IDs, perfil, escopo, validade 45 s e UUID de uso único. IDs não contêm nome, e-mail, CNPJ, NSU ou chave da NF-e. Nenhum conteúdo do documento nem contagem fiscal vai ao Core. Só no Escriture: rotas same-origin `/api/companies/{cid}/assistant/v1/{catalog,actions/…,knowledge/…}`, cookie de sessão, header `X-Assistant-Period` e respostas sem cache. Não há executor remoto, forwarding, abertura de porta ou alteração de contrato dos fluxos anteriores.
+## Confirmação
 
-## Validar e desligar
+1. **Escriturar documentos conferidos** → selecionar documentos → **Avançar para conferência**.
+2. Conferir empresa, competência, documentos, avisos e bloqueios; informar a observação.
+3. **Confirmar escrituração** solicita nova autorização ao Core e revalida sessão, perfil, empresa, competência e ACL local dentro da transação.
+4. A prévia persiste por 15 minutos e seu hash cobre dados/dependências. Alterações exigem nova conferência. Repetir a mesma confirmação devolve o resultado gravado sem duplicar a escrituração.
+5. **Cancelar** invalida uma prévia pendente da mesma sessão, inclusive se o Core estiver indisponível. Fechar o painel não confirma nada; trocar o contexto descarta os dados da tela. Uma operação concluída não é cancelada por esse botão.
 
-`PYTHONPATH=.:tests python -m unittest test_assistant_core.AssistantTests` roda com identificadores sintéticos, sem comunicação fiscal e sem abrir XML. Para testar a fronteira com uma cópia local do Core: `PYTHONPATH=.:tests python scripts/qa_assistant_core.py /caminho/assistant-core`. Usa receptores efêmeros em loopback e TLS sintético/DNS privado emulado, não uma instalação oficial. Para verificar o painel na mesma sessão use o frontend compilado, instale Playwright e informe o executável de teste em `ESCRITURA_ASSISTANT_TEST_CHROMIUM`. Consulte os dois botões e confirme que o resultado aparece sem documentos no Core. Troque de empresa ou competência e confirme que o painel e os resultados são descartados. Se o Core parar, as rotas do assistente falham sem retroceder para demo; os menus fiscais continuam utilizáveis.
+## Provisionamento
 
-Para rollback, desligue `ESCRITURA_ASSISTANT_ENABLED`, reinicie só o Escriture e revogue o segredo no Core quando não houver outro consumidor. Nenhuma migration, conversão de dados, limpeza de impostos, release ou alteração de tabelas é necessária.
+Usar Core 0.2 da [PR do núcleo](https://github.com/wkarts/ARGWS-Assistant-CORE/pull/2), ou versão posterior compatível, com `CORE_STATE_FILE` em volume persistente. Escrita é recusada sem esse estado. Parâmetros do backend Escritura, fora do Git:
+
+| Parâmetro | Uso |
+|---|---|
+| `ESCRITURA_ASSISTANT_ENABLED` | `1` habilita; padrão desligado. |
+| `ESCRITURA_ASSISTANT_URL` | Origem HTTPS aprovada, sem usuário/senha/caminho/query, ou exatamente `http://core:8000` em rede privada isolada. |
+| `ESCRITURA_ASSISTANT_SECRET` | Segredo exclusivo aleatório de pelo menos 32 bytes. |
+| `ESCRITURA_ASSISTANT_INSTALLATION` | Identificador estável não sensível: minúsculas, números e hífen, 2–48 caracteres. |
+| `ESCRITURA_ASSISTANT_KEY_ID` | Para Core central com várias instalações, igual ao identificador da instalação. Omitir mantém compatibilidade com a política legada de chave única. |
+
+Usar apenas um overlay: [remoto](../deploy/compose.assistant-remote.example.yaml) ou [privado](../deploy/compose.assistant-private.example.yaml). O privado não publica porta. Configurar imagem aprovada, estado persistente gravável pelo UID 10001 e política privada do Core; validar Compose com `config --quiet`, sem imprimir segredos. O Compose base permanece independente do assistente.
+
+Exemplo da política do Core para instalação `escritorio-a`, empresa 1 e perfil `admin`:
+
+```json
+{"escriture":{"installations":{"escritorio-a":{"secret_env":"CORE_HOST_ESCRITORIO_A_SECRET","tenants":{"escritorio-a:1":{"admin":["catalog","knowledge","action:xml_pending","action:bookkeeping_preview","action:book_document"]}}}}}}
+```
+
+O segredo referenciado é o mesmo cadastrado no Escritura. Cadastrar perfis/empresas reais explicitamente; não há concessão por curinga. Cada instalação possui sua chave e prefixo. Concessões do Core nunca substituem a ACL fiscal.
+
+## Fronteiras e contrato
+
+Host → Core: `GET /v1/contracts`, `POST /v1/authorizations/escriture/{ação}` com corpo vazio e `POST /v1/knowledge/escriture/answer` com pergunta genérica fixa. Bearer HS256, emissor/audiência, instalação+IDs, perfil, escopo específico, validade de 45 segundos e UUID de uso único. Sem nomes, CNPJ, NSU, chaves, XML, valores ou contagens fiscais no Core.
+
+Rotas locais: `/api/companies/{cid}/assistant/v1/catalog`, `/actions/{ação}`, `/knowledge/{tópico}`, `/bookable-documents` e `/operations/book-document/{preview,confirm,cancel}`. Cookie/CSRF e header `X-Assistant-Period` usam a sessão nativa; respostas não são armazenadas em cache. O Core publica contratos e autoriza; os efeitos acontecem no host. Novas ações exigem adaptador e executor local explícitos.
+
+O transporte não segue redirecionamentos nem proxies herdados; limita tempo, tamanho e tipo da resposta. Falhas de configuração ou autorização bloqueiam a operação, preservando os menus fiscais nativos.
+
+## Verificação e desativação
+
+```sh
+PYTHONPATH=.:tests python -m unittest tests.test_assistant_core tests.test_assistant_operations
+PYTHONPATH=.:tests python scripts/qa_assistant_core.py /caminho/assistant-core
+```
+
+A segunda prova inicia Core e Escritura reais sobre dados descartáveis e cobre TLS sintético, DNS privado emulado, escrituração confirmada e repetição. Com frontend compilado e `ESCRITURA_ASSISTANT_TEST_CHROMIUM` apontando ao Chromium instalado, verifica seleção, prévia e confirmação no navegador móvel. `ASSISTANT_TEST_CORE_PYTHON` permite runtime de teste separado. Essas opções pertencem aos scripts de teste.
+
+A CI fixa o SHA do Core, executa navegador e testes em PostgreSQL. Testes não acessam bancos reais, serviços fiscais ou credenciais de produção.
+
+Para desativar, ajustar `ESCRITURA_ASSISTANT_ENABLED=0`, reiniciar o Escritura e revogar a instalação no Core. Não há migration nova no Escritura: reutiliza-se a tabela existente de prévias em lote. Registros e auditoria de operações concluídas permanecem disponíveis.

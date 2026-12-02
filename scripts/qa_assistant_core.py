@@ -37,6 +37,13 @@ class Interop(AssistantTests):
 def inspect_browser(fixture, executable):
     from playwright.sync_api import expect, sync_playwright
     from uvicorn import Config, Server
+    from test_core import CoreApiTests
+    created = fixture.client.post(fixture.scope('/documents'), json=CoreApiTests.document(fixture, 'BROWSER-BOOK'))
+    assert created.status_code == 201, created.text
+    doc = created.json()
+    reviewed = fixture.client.post(fixture.scope(f'/documents/{doc["id"]}/review'),
+                                  json={'version':doc['version'], 'reason':'Conferência pelo navegador de teste'})
+    assert reviewed.status_code == 200, reviewed.text
     sock = socket.socket()
     sock.bind(('127.0.0.1', 0))
     address = f'http://127.0.0.1:{sock.getsockname()[1]}'
@@ -66,6 +73,17 @@ def inspect_browser(fixture, executable):
             dialog.get_by_role('button', name='Prévia para revisar a escrituração').click()
             expect(dialog.get_by_role('heading', name='Prévia para conferência')).to_be_visible()
             expect(dialog.get_by_text('Nada foi gravado', exact=False)).to_be_visible()
+            dialog.get_by_role('button', name='Escriturar documentos conferidos').click()
+            dialog.get_by_role('checkbox', name='NF BROWSER-BOOK', exact=False).check()
+            dialog.get_by_role('button', name='Avançar para conferência').click()
+            expect(dialog.get_by_role('button', name='Confirmar escrituração')).to_be_disabled()
+            with fixture.core.db.read() as conn:
+                assert conn.execute('SELECT status FROM documents WHERE id=?', (doc['id'],)).fetchone()[0] == 'reviewed'
+            dialog.get_by_label('Observação da escrituração').fill('Confirmação explícita no navegador')
+            dialog.get_by_role('button', name='Confirmar escrituração').click()
+            expect(dialog.get_by_text('Escrituração concluída: 1 documento(s).', exact=False)).to_be_visible()
+            with fixture.core.db.read() as conn:
+                assert conn.execute('SELECT status FROM documents WHERE id=?', (doc['id'],)).fetchone()[0] == 'booked'
             assert not any('v1/contracts' in url or 'authorization' in head for url, head in outbound)
             # Every first-party assistant request is same-origin, even when CORE URL is remote.
             assert any(url.startswith(address + '/api/companies/1/assistant/v1/actions/') for url, _ in outbound)
@@ -86,7 +104,7 @@ def exercise(core_path, mode):
         bind.bind(('127.0.0.1', 0))
         port = bind.getsockname()[1]
         bind.close()
-        cmd = [sys.executable, '-m', 'uvicorn', 'core.main:app', '--host', '127.0.0.1', '--port', str(port), '--no-access-log']
+        cmd = [os.environ.get('ASSISTANT_TEST_CORE_PYTHON', sys.executable), '-m', 'uvicorn', 'core.main:app', '--host', '127.0.0.1', '--port', str(port), '--no-access-log']
         if mode == 'tls':
             cert = str(scratch/'cert.pem')
             key = str(scratch/'key.pem')
@@ -96,7 +114,7 @@ def exercise(core_path, mode):
             cmd.extend(['--ssl-keyfile', key, '--ssl-certfile', cert])
         origin = f'https://127.0.0.1:{port}' if mode == 'tls' else 'http://core:8000'
         own = {**ENV, 'ESCRITURA_ASSISTANT_URL': origin}
-        grants = ['catalog', 'knowledge', 'action:xml_pending', 'action:bookkeeping_preview']
+        grants = ['catalog', 'knowledge', 'action:xml_pending', 'action:bookkeeping_preview', 'action:book_document']
         env = {k: v for k, v in os.environ.items() if not k.startswith(('CORE_', 'OPENAI_'))}
         # Remove the Escriture working directory from import resolution in the Core.
         dependencies = [str(p.resolve()) for item in os.environ.get('PYTHONPATH', '').split(os.pathsep)
@@ -140,11 +158,22 @@ def exercise(core_path, mode):
                         assert response.status_code == 200, (response.status_code, response.text)
                         return response.json()
                     cat = read('catalog')
-                    assert [a['id'] for a in cat['actions']] == ['xml_pending', 'bookkeeping_preview']
+                    assert [a['id'] for a in cat['actions']] == ['xml_pending', 'bookkeeping_preview', 'book_document']
                     assert read('actions/xml_pending')['awaiting_xml'] == 1
                     preview = read('actions/bookkeeping_preview')
                     assert preview['eligible_for_review'] == 1 and preview['external_write'] is False
                     assert 'answer' in read('knowledge/bookkeeping')
+                    from test_assistant_operations import AssistantOperationTests
+                    doc = AssistantOperationTests.document_ready(fixture)
+                    def execute(suffix, payload):
+                        response = fixture.client.post(fixture.endpoint('operations/book-document/' + suffix), json=payload, headers=HEADER)
+                        assert response.status_code == 200, response.text
+                        return response.json()
+                    booking = execute('preview', {'ids':[doc['id']]})
+                    confirmation = {'preview_id':booking['id'], 'preview_hash':booking['preview_hash'], 'confirm':True,
+                                    'reason':'Conferência sintética entre Core e Escriture'}
+                    assert execute('confirm', confirmation)['completed']
+                    assert execute('confirm', confirmation)['duplicate']
                     chrome = os.environ.get('ESCRITURA_ASSISTANT_TEST_CHROMIUM')
                     if chrome and mode == 'tls':
                         inspect_browser(fixture, chrome)
@@ -156,9 +185,9 @@ def exercise(core_path, mode):
                 assert all(a == 'escriture' and t == 'lab:1' and s == 'lab:1' and r == 'accepted'
                            for a,t,s,_,r in calls)
                 observed = [scope for _,_,_,scope,_ in calls]
-                assert observed[:5] == ['catalog'] * 4 + ['knowledge']
-                assert all(scope == 'catalog' for scope in observed[5:])
-            print(mode + ': sessão real → Escriture → Core autenticado → dois resultados locais sem escrita')
+                assert observed[:7] == ['catalog','catalog','action:xml_pending','catalog','action:bookkeeping_preview','catalog','knowledge']
+                assert observed.count('action:book_document') >= 3
+            print(mode + ': sessão, consultas, fontes operacionais e escrituração confirmada/idempotente no banco descartável OK')
         finally:
             process.terminate()
             process.communicate(timeout=10)

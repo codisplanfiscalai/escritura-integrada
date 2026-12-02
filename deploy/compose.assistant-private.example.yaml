@@ -5,7 +5,8 @@
         "ESCRITURA_ASSISTANT_ENABLED": "${ESCRITURA_ASSISTANT_ENABLED:-0}",
         "ESCRITURA_ASSISTANT_URL": "http://core:8000",
         "ESCRITURA_ASSISTANT_SECRET": "${ESCRITURA_ASSISTANT_SECRET:-}",
-        "ESCRITURA_ASSISTANT_INSTALLATION": "${ESCRITURA_ASSISTANT_INSTALLATION:-}"
+        "ESCRITURA_ASSISTANT_INSTALLATION": "${ESCRITURA_ASSISTANT_INSTALLATION:-}",
+        "ESCRITURA_ASSISTANT_KEY_ID": "${ESCRITURA_ASSISTANT_KEY_ID:-}"
       },
       "networks": [
         "assistant"
@@ -29,13 +30,13 @@
         "CORE_MODE": "locked",
         "CORE_KNOWLEDGE_PROVIDER": "local",
         "CORE_STATE_FILE": "/state/core.sqlite",
-        "CORE_HOSTS_JSON": "${ESCRITURA_ASSISTANT_CORE_POLICY:?Informe a política de acesso do Core}",
+        "CORE_HOSTS_JSON": "${ESCRITURA_ASSISTANT_CORE_POLICY:?Informe a pol\u00edtica de acesso do Core}",
         "CORE_HOST_ESCRITURE_SECRET": "${ESCRITURA_ASSISTANT_SECRET:?Informe um segredo exclusivo}"
       },
       "volumes": [
         {
           "type": "bind",
-          "source": "${ESCRITURA_ASSISTANT_CORE_STATE_DIR:?Prepare um diretório privado vazio com UID 10001}",
+          "source": "${ESCRITURA_ASSISTANT_CORE_STATE_DIR:?Prepare um diret\u00f3rio privado vazio com UID 10001}",
           "target": "/state",
           "bind": {
             "create_host_path": false

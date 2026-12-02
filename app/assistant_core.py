@@ -12,6 +12,7 @@ import time
 from typing import Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from fastapi import Request
 import httpx
@@ -27,6 +28,7 @@ PREFIX = '/api/companies/{cid}/assistant/v1'
 RULES = {
     'xml_pending': ('read', 'Consultar pendências de XML'),
     'bookkeeping_preview': ('draft', 'Prévia para revisar a escrituração'),
+    'book_document': ('write', 'Escriturar documentos conferidos'),
 }
 TOPICS = {
     'xml_pending': 'Como funciona a fila de documentos aguardando XML e a recepção DF-e?',
@@ -47,6 +49,7 @@ class CoreClient:
     origin: str
     secret: bytes
     installation: str
+    key_id: str = ''
 
     @classmethod
     def from_env(cls):
@@ -70,13 +73,16 @@ class CoreClient:
                 raise ValueError()
         except (ValueError, httpx.InvalidURL):
             raise ValueError('Configuração inválida do Assistant Core.') from None
-        return cls(origin.rstrip('/'), secret, installation)
+        key_id = os.getenv('ESCRITURA_ASSISTANT_KEY_ID', '')
+        if key_id and key_id != installation:
+            raise ValueError('A chave deve identificar a própria instalação.')
+        return cls(origin.rstrip('/'), secret, installation, key_id)
 
     def token(self, subject, cid, scope):
         def segment(value):
             return base64.urlsafe_b64encode(json.dumps(value, separators=(',', ':')).encode()).rstrip(b'=')
         now = int(time.time())
-        parts = (segment({'alg': 'HS256', 'typ': 'JWT'}), segment({
+        parts = (segment({'alg': 'HS256', 'typ': 'JWT', **({'kid': self.key_id} if self.key_id else {})}), segment({
             'iss': 'escriture', 'aud': 'assistant-core',
             'sub': f'{self.installation}:{subject["id"]}', 'tenant': f'{self.installation}:{cid}', 'role': subject['role'],
             'scope': scope, 'iat': now, 'exp': now + 45, 'jti': str(uuid4()),
@@ -88,21 +94,27 @@ class CoreClient:
     def call(self, subject, cid, scope, body=None):
         # Scope and endpoint are chosen only by this code. Never copy a browser
         # request, host, cookie or extra header to the upstream.
-        endpoint = {'catalog': '/v1/contracts', 'knowledge': '/v1/knowledge/escriture/answer'}[scope]
+        if scope.startswith('action:') and scope[7:] in RULES:
+            endpoint = '/v1/authorizations/escriture/' + scope[7:]
+            body = {}
+        else:
+            endpoint = {'catalog': '/v1/contracts', 'knowledge': '/v1/knowledge/escriture/answer'}[scope]
         method = 'GET' if scope == 'catalog' else 'POST'
-        headers = {'Authorization': 'Bearer ' + self.token(subject, cid, scope), 'Accept': 'application/json'}
+        headers = {'Authorization': 'Bearer ' + self.token(subject, cid, scope), 'Accept': 'application/json', 'Accept-Encoding': 'identity'}
+        deadline = time.monotonic() + 8
         try:
             with httpx.Client(trust_env=False, follow_redirects=False,
                               timeout=httpx.Timeout(5.0, connect=2.0)) as client:
                 with client.stream(method, self.origin + endpoint, headers=headers, json=body) as response:
                     if response.status_code == 403:
                         raise DomainError('Assistente não autorizado para este perfil e empresa.', 403, 'assistant_forbidden')
-                    if response.status_code != 200 or response.headers.get('content-type', '').split(';')[0] != 'application/json':
+                    if (response.status_code != 200 or response.headers.get('content-type', '').split(';')[0] != 'application/json'
+                            or response.headers.get('content-encoding', 'identity') != 'identity'):
                         raise fail()
                     total = bytearray()
-                    for chunk in response.iter_bytes(chunk_size=4096):
+                    for chunk in response.iter_bytes():
                         total.extend(chunk)
-                        if len(total) > MAX_REPLY_BYTES:
+                        if len(total) > MAX_REPLY_BYTES or time.monotonic() > deadline:
                             raise fail()
                     result = json.loads(total)
                     if not isinstance(result, dict):
@@ -148,9 +160,39 @@ def catalog(client, user, cid):
     spec = apps[0]
     if spec.get('contract_version') != '1.0' or not isinstance(spec.get('actions'), list):
         raise fail()
-    return {aid for aid, (mode, _label) in RULES.items() if any(
+    return {aid for aid, (mode, _label) in RULES.items() if sum(
         isinstance(item, dict) and item.get('id') == aid and item.get('mode') == mode
-        and item.get('execution') == 'host' for item in spec['actions'])}, spec.get('knowledge') is True
+        and item.get('execution') == 'host' and (mode != 'write' or item.get('confirmation') == 'required')
+        for item in spec['actions']) == 1
+        and sum(isinstance(item, dict) and item.get('id') == aid for item in spec['actions']) == 1}, spec.get('knowledge') is True
+
+
+def authorize(client, user, cid, action):
+    result = client.call(user, cid, 'action:' + action)
+    expected = {'contract_version': '1.0', 'app': 'escriture', 'action': action,
+                'execution': 'host', 'mode': RULES[action][0]}
+    if result.get('authorized') is not True or any(result.get(k) != value for k, value in expected.items()):
+        raise fail()
+    if RULES[action][0] == 'write' and result.get('confirmation') != 'required':
+        raise fail()
+
+
+class BookingSelection(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    ids: list[int] = Field(min_length=1, max_length=100)
+
+
+class BookingConfirmation(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    preview_id: str = Field(pattern=r'^[A-Za-z0-9_-]{43}$')
+    preview_hash: str = Field(pattern=r'^[a-f0-9]{64}$')
+    reason: str = Field(min_length=3, max_length=1000)
+    confirm: StrictBool
+
+
+class BookingCancellation(BaseModel):
+    model_config = ConfigDict(extra='forbid', strict=True)
+    preview_id: str = Field(pattern=r'^[A-Za-z0-9_-]{43}$')
 
 
 def summary(conn, cid, competence, preview):
@@ -245,9 +287,11 @@ def register(app, core):
         actual, _competence, preview = verify(request, cid)
         if user != actual:
             raise DomainError('O perfil de acesso mudou. Reabra o assistente.', 409, 'stale_context')
+        with core.db.read() as conn:
+            can_book = all(decision(conn, actual['id'], cid, 'fiscal.documents', a)['allowed'] for a in ('read', 'book'))
         return {'contract_version': '1.0', 'actions': [
             {'id': aid, 'mode': mode, 'label': label} for aid, (mode, label) in RULES.items()
-            if aid in actions and (aid != 'bookkeeping_preview' or preview)],
+            if aid in actions and (aid != 'bookkeeping_preview' or preview) and (aid != 'book_document' or can_book)],
             'topics': list(TOPICS) if knowledge else []}
 
     @app.get(PREFIX + '/actions/{action}')
@@ -259,11 +303,82 @@ def register(app, core):
         actions, _knowledge = catalog(client, user, cid)
         if action not in actions:
             raise DomainError('Ação não autorizada para este perfil e empresa.', 403, 'assistant_forbidden')
+        authorize(client, user, cid, action)
         with core.db.read(snapshot=True) as conn:
             actual, competence, preview = policy(core, request, cid, conn)
             if user != actual or (is_preview and not preview):
                 raise DomainError('A permissão foi alterada.', 403, 'assistant_forbidden')
             return summary(conn, cid, competence, is_preview)
+
+    def booking_access(request, cid):
+        user, competence, _ = verify(request, cid)
+        with core.db.read() as conn:
+            for action in ('read', 'book'):
+                require(conn, user['id'], cid, 'fiscal.documents', action)
+        authorize(client, user, cid, 'book_document')
+        return user, competence
+
+    def booking_service(request, cid, user):
+        from .bulk_operations import BulkOperations
+
+        class AssistantBooking(BulkOperations):
+            def _authorize(self, conn, company_id, uid, req):
+                actual, competence, _ = policy(core, request, company_id, conn)
+                if (actual != user or req['kind'] != 'documents' or req['action'] != 'book'
+                        or req['period'] != competence or req.get('scope') != 'selection'
+                        or not 1 <= len(req['ids']) <= 100):
+                    raise DomainError('Prévia incompatível com a ação e o contexto ativos.', 409, 'stale_context')
+                super()._authorize(conn, company_id, uid, req)
+        return AssistantBooking(core)
+
+    @app.get(PREFIX + '/bookable-documents')
+    def bookable(cid: int, request: Request):
+        user, _ = booking_access(request, cid)
+        with core.db.read(snapshot=True) as conn:
+            actual, competence, _ = policy(core, request, cid, conn)
+            if actual != user:
+                raise DomainError('Perfil alterado. Reabra o assistente.', 409, 'stale_context')
+            require(conn, user['id'], cid, 'fiscal.documents', 'read')
+            rows = conn.execute("""SELECT id,number,series,model,partner_name,total_cents,posting_date,version
+                FROM documents WHERE company_id=? AND period=? AND status='reviewed' ORDER BY posting_date,id LIMIT 101""",
+                (cid, competence)).fetchall()
+            return {'items': [dict(row) for row in rows[:100]], 'truncated': len(rows) > 100}
+
+    @app.post(PREFIX + '/operations/book-document/preview')
+    def booking_preview(cid: int, request: Request, payload: BookingSelection):
+        user, competence = booking_access(request, cid)
+        result = booking_service(request, cid, user).preview(cid, {
+            'kind': 'documents', 'action': 'book', 'period': competence, 'ids': payload.ids},
+            user['id'], request.state.session['user']['username'])
+        return result | {'status':'pending'}
+
+    @app.post(PREFIX + '/operations/book-document/confirm')
+    def booking_confirm(cid: int, request: Request, payload: BookingConfirmation):
+        if payload.confirm is not True:
+            raise DomainError('Confirme explicitamente a escrituração apresentada.', 422, 'confirmation_required')
+        user, _ = booking_access(request, cid)
+        result = booking_service(request, cid, user).confirm(cid, payload.model_dump(exclude={'confirm'}),
+            user['id'], request.state.session['user']['username'])
+        return result | {'status':'confirmed'}
+
+    @app.post(PREFIX + '/operations/book-document/cancel')
+    def booking_cancel(cid: int, request: Request, payload: BookingCancellation):
+        # Cancellation is local and remains possible during a Core outage.
+        user, _competence, _ = verify(request, cid)
+        with core.db.transaction() as conn:
+            actual, _, _ = policy(core, request, cid, conn)
+            if actual != user:
+                raise DomainError('Perfil alterado.', 409, 'stale_context')
+            saved = conn.execute('''SELECT * FROM bulk_previews WHERE id=? AND company_id=?
+                AND user_id=? AND token_hash=?''',
+                (payload.preview_id, cid, user['id'], digest(request.state.token.encode()))).fetchone()
+            if not saved:
+                raise DomainError('Prévia não encontrada nesta sessão e empresa.', 404, 'preview_missing')
+            booking_service(request, cid, user)._authorize(conn, cid, user['id'], json.loads(saved['request_json']))
+            if saved['result_json'] is not None:
+                raise DomainError('Operação já confirmada. Consulte os documentos escriturados.', 409, 'already_confirmed')
+            conn.execute('UPDATE bulk_previews SET expires_at=0 WHERE id=?', (payload.preview_id,))
+        return {'id':payload.preview_id, 'status':'cancelled', 'cancelled': True}
 
     @app.get(PREFIX + '/knowledge/{topic}')
     def knowledge(cid: int, request: Request, topic: Literal['xml_pending', 'bookkeeping']):

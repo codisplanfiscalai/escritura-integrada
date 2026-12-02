@@ -78,6 +78,14 @@ class AssistantTests(TestCase):
             self.on_request()
         if self.core_failure:
             return self.core_failure
+        if request.url.path.startswith('/v1/authorizations/escriture/'):
+            action = request.url.path.rsplit('/', 1)[1]
+            self.assertEqual('action:' + action, claims['scope'])
+            self.assertEqual({}, json.loads(request.content))
+            mode = {'xml_pending':'read', 'bookkeeping_preview':'draft', 'book_document':'write'}[action]
+            return httpx.Response(200 if self.granted else 403, json={
+                'contract_version':'1.0', 'app':'escriture', 'action':action, 'mode':mode,
+                'execution':'host', 'authorized':True, 'confirmation':'required' if mode == 'write' else 'none'})
         if request.url.path == '/v1/contracts':
             self.assertEqual(('GET', 'catalog', b''), (request.method, claims['scope'], request.content))
             return httpx.Response(200, json={'contract_version': '1.0', 'apps': [APP] if self.granted else []})
