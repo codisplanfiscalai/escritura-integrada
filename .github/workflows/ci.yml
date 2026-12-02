@@ -71,6 +71,7 @@ jobs:
           python -m unittest discover -s tests -p test_integration_intake.py -v
           PYTHONPATH=.:tests python -m unittest tests.test_nfstock.PostgresNFStockTests tests.test_nfstock_global_assisted_preview.PostgresNFStockGlobalTests tests.test_nfstock_global_assisted_preview.PostgresAssistedPreviewTests -v
           PYTHONPATH=.:tests python -m unittest -v tests.test_web_mfa.PostgresWebMfaTests tests.test_cbs_activation.PostgresActivationTests
+          PYTHONPATH=.:tests python -m unittest -v tests.test_assistant_operations.PostgresAssistantOperationTests tests.test_assistant_operator.PostgresOperatorTests
           python tests/test_postgres_manager.py
           python tests/test_dockge_bootstrap.py
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
@@ -237,6 +238,32 @@ jobs:
         run: |
           python -m pip install playwright==1.62.0
           python -m playwright install --with-deps chromium
+      - name: Obter Core aprovado para a integração real
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: wkarts/ARGWS-Assistant-CORE
+          ref: 82a95072150ebab5b1f97900793048f252284f56
+          path: ci-assistant-core
+          persist-credentials: false
+      - name: Validar consultas e escrituração confirmada com o Core real
+        env:
+          PYTHONPATH: .:tests
+          ASSISTANT_TEST_CORE_PYTHON: ${{ github.workspace }}/.core-venv/bin/python
+        run: |
+          python -m venv .core-venv
+          .core-venv/bin/python -m pip install -r ci-assistant-core/requirements.txt
+          export ESCRITURA_ASSISTANT_TEST_CHROMIUM="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
+          python scripts/qa_assistant_core.py ci-assistant-core
+      - name: Validar agente integrado em desktop e celular
+        env:
+          PYTHONPATH: .:tests
+        run: python scripts/qa_assistant_embedded.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: assistant-embedded-${{ github.sha }}
+          path: qa-artifacts/assistant-embedded/
+          if-no-files-found: warn
       - name: Validar fluxos no Chromium e capturar resoluções
         run: python scripts/smoke_browser.py
       - name: Validar totais fiscais por competência e filtros no Chromium

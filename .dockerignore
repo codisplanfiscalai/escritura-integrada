@@ -13,6 +13,8 @@
 !docker/mirrors/*-entrypoint.sh
 !app/
 !app/*.py
+!app/_assistant_vendor/
+!app/_assistant_vendor/**
 !app/sped_generator/
 !app/sped_generator/*.py
 !app/cbs_reference/

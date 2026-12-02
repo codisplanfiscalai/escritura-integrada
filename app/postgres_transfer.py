@@ -201,7 +201,18 @@ def capture(database,output,cancelled=lambda:False):
                                 parts=[p.strip('"') for p in seq.split('.')]
                                 r=conn.execute(sql.SQL('SELECT last_value,is_called FROM {}').format(sql.Identifier(*parts))).fetchone()
                                 sequences[table]=int(r['last_value']) if r['is_called'] else int(r['last_value'])-1
-                        manifest={'format':FORMAT,'tables':tables,'sequences':sequences,'migration_checksums':[m.checksum for m in migrations()],'sqlite_import':imported}
+                        assistant = None
+                        # Historical database-only exports have no application
+                        # directory; keep their native backup path available.
+                        data_dir = getattr(database, 'data_dir', None)
+                        if data_dir is not None and (Path(data_dir)/'assistant'/'assistant.sqlite').exists():
+                            from ._assistant_vendor.argws_assistant.recovery import capture as capture_assistant
+                            with tempfile.TemporaryDirectory(prefix='assistant-pg-backup-', dir=output.parent) as folder:
+                                private = Path(folder)/'assistant-state.zip'
+                                assistant = capture_assistant(Path(data_dir)/'assistant', private)
+                                if written+private.stat().st_size>MAX_BYTES: raise ValueError('Backup excede limite.')
+                                archive.write(private,'assistant-state.zip')
+                        manifest={'format':FORMAT,'tables':tables,'sequences':sequences,'migration_checksums':[m.checksum for m in migrations()],'sqlite_import':imported,'assistant':assistant}
                         archive.writestr('manifest.json',bounded(canonical(manifest)))
                 return manifest
         finally:
@@ -228,8 +239,22 @@ def restore_new(database,archive_path, *, verify_only=False):
                 raise ValueError('Backup/schema incompatível.')
         version = len(history)
         tables = intake_tables_at(version, plan, tables_at) if legacy else tables_at(version)
-        if names!={t+'.jsonl' for t in tables}|{'manifest.json'} or set(manifest.get('tables',{}))!=set(tables):
+        additional = {'assistant-state.zip'} if manifest.get('assistant') else set()
+        if names!={t+'.jsonl' for t in tables}|{'manifest.json'}|additional or set(manifest.get('tables',{}))!=set(tables):
             raise ValueError('Conjunto de tabelas do backup incompatível.')
+        assistant_target = None
+        if manifest.get('assistant'):
+            from ._assistant_vendor.argws_assistant.recovery import restore as restore_assistant
+            with tempfile.TemporaryDirectory(prefix='assistant-pg-restore-', dir=database.data_dir) as folder:
+                import shutil
+                private=Path(folder)/'assistant-state.zip'
+                with archive.open('assistant-state.zip') as src, private.open('xb') as dst:
+                    private.chmod(0o600);shutil.copyfileobj(src,dst)
+                restored=Path(folder)/'validated'
+                restore_assistant(private,restored,'escriture',manifest['assistant']['sha256'])
+                if not verify_only:
+                    assistant_target=database.data_dir/('assistant-'+schema)
+                    restored.rename(assistant_target)
         # CREATE SCHEMA and all contents commit atomically. Random destination is
         # never accepted from an HTTP payload; a collision fails without overwrite.
         with PostgresDatabase(database.settings).transaction() as conn:
@@ -265,7 +290,8 @@ def restore_new(database,archive_path, *, verify_only=False):
             for table in ('session_contexts','sessions','login_attempts'):
                 conn.execute(sql.SQL('DELETE FROM {}').format(sql.Identifier(table)))
             if verify_only:conn.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(schema)))
-    return {'backend':'postgresql','schema':None if verify_only else schema,'status':'verified' if verify_only else 'restored','activated':False}
+    return {'backend':'postgresql','schema':None if verify_only else schema,'status':'verified' if verify_only else 'restored','activated':False,
+            **({'assistant_state_directory':str(assistant_target)} if assistant_target else {})}
 
 
 def main():
