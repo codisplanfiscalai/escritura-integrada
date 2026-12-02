@@ -8,7 +8,7 @@ import subprocess
 
 from .github_api import GitHub
 from .release import outputs, sha, write_json
-from .versioning import MANIFESTS, OPTIONAL_MANIFESTS
+from .versioning import MANIFESTS, OPTIONAL_MANIFESTS, SemVer
 
 
 def receipt(source, version):
@@ -21,39 +21,52 @@ def find(gh, trigger, branch):
     trigger = sha(trigger)
     commit = gh.request('GET', gh.base + '/git/commits/' + trigger)
     tree = sha(commit['tree']['sha'])
+    if not commit['parents']:
+        return None
+    base = sha(commit['parents'][0]['sha'])
     pull_requests = gh.request('GET', gh.base + '/commits/' + trigger + '/pulls')
     for pr in pull_requests:
         if pr.get('merge_commit_sha') != trigger or not pr.get('merged_at') or pr['base']['ref'] != branch:
             continue
         head = sha(pr['head']['sha'])
+        head_repo = (pr['head'].get('repo') or {}).get('id')
+        if not head_repo:
+            continue
         runs = gh.request('GET', gh.base + '/actions/workflows/ci.yml/runs?event=pull_request&status=success&head_sha=' + head)
         for run in runs['workflow_runs']:
-            if run.get('head_sha') != head or run.get('conclusion') != 'success':
+            if (run.get('event') != 'pull_request' or run.get('path') != '.github/workflows/ci.yml'
+                    or run.get('conclusion') != 'success' or run.get('head_sha') != head
+                    or (run.get('head_repository') or {}).get('id') != head_repo
+                    or run.get('head_branch') != pr['head']['ref']):
                 continue
             associations = run.get('pull_requests', [])
-            if not any(link.get('number') == pr['number']
+            # GitHub may return an empty association list after the merge. A
+            # conflicting association must still be rejected. In both cases
+            # verify() checks the PR/run version, both parents and the tree.
+            if associations and not any(link.get('number') == pr['number']
                        and link.get('base', {}).get('ref') == branch
+                       and link.get('base', {}).get('sha') == base
                        and link.get('head', {}).get('sha') == head
-                       and link.get('head', {}).get('repo', {}).get('id') == pr['head']['repo']['id']
+                       and (link.get('head', {}).get('repo') or {}).get('id') == head_repo
                        for link in associations):
                 continue
-            # The workflow's checkout is GitHub's synthetic merge commit. For a
-            # merge or squash commit with the same tree, CI tested the delivered code.
-            base = next(link['base']['sha'] for link in associations if link.get('number') == pr['number'])
             sources = gh.request('GET', gh.base + f"/actions/runs/{run['id']}/artifacts")
             present = {item['name'] for item in sources['artifacts'] if not item['expired']}
             if {'pr-validation', 'linux-report', 'browser-evidence'} <= present:
-                return {'run_id': int(run['id']), 'tree_sha': tree, 'base_sha': sha(base)}
+                return {'run_id': int(run['id']), 'tree_sha': tree, 'base_sha': base, 'head_sha': head,
+                        'prerelease': f"pr.{pr['number']}.{run['run_number']}"}
     return None
 
 
-def verify(gh, data, *, expected_tree, expected_source, trigger, base):
+def verify(gh, data, *, expected_tree, expected_source, trigger, base, head, prerelease):
+    if SemVer.parse(data['version']).prerelease != tuple(prerelease.split('.')):
+        raise ValueError('O relatório pertence a outra PR ou execução.')
     if sha(data['tree_sha']) != sha(expected_tree):
         raise ValueError('A árvore testada na PR difere do merge.')
     source = sha(data['source_sha'])
     tested = gh.request('GET', gh.base + '/git/commits/' + source, missing=True)
     if (not tested or sha(tested['tree']['sha']) != expected_tree
-            or not tested['parents'] or tested['parents'][0]['sha'] != sha(base)):
+            or [p['sha'] for p in tested['parents']] != [sha(base), sha(head)]):
         raise ValueError('A evidência não corresponde ao commit de validação da PR.')
     changes = subprocess.check_output(['git', 'diff', '--name-only', '-z', sha(trigger), sha(expected_source)],
                                       text=True).split('\0')
@@ -76,7 +89,7 @@ def main():
     else:
         verify(GitHub(), json.loads(path.read_text()), expected_tree=os.environ['TESTED_TREE'],
                expected_source=os.environ['SOURCE_SHA'], trigger=os.environ['TRIGGER_SHA'],
-               base=os.environ['TESTED_BASE'])
+               base=os.environ['TESTED_BASE'], head=os.environ['TESTED_HEAD'], prerelease=os.environ['TESTED_PRERELEASE'])
 
 
 if __name__ == '__main__':

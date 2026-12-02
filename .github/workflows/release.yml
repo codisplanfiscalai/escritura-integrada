@@ -138,6 +138,8 @@ jobs:
         env:
           TESTED_TREE: ${{ steps.lookup.outputs.tree_sha }}
           TESTED_BASE: ${{ steps.lookup.outputs.base_sha }}
+          TESTED_HEAD: ${{ steps.lookup.outputs.head_sha }}
+          TESTED_PRERELEASE: ${{ steps.lookup.outputs.prerelease }}
           VALIDATION_RUN: ${{ steps.lookup.outputs.run_id }}
         run: |
           if python -m scripts.ci.validation_evidence verify; then
@@ -157,34 +159,44 @@ jobs:
   linux:
     name: Linux, testes e interface
     needs: [prepare, linux-tests, browser, pr-evidence]
-    if: ${{ !cancelled() && needs.prepare.outputs.needs_release == 'true' && needs.pr-evidence.outputs.run_id == '' }}
+    if: ${{ !cancelled() && needs.prepare.outputs.needs_release == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
       RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
       SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
+      VALIDATION_RUN: ${{ needs.pr-evidence.outputs.run_id }}
       TEST_RESULT: ${{ needs.linux-tests.result }}
       BROWSER_RESULT: ${{ needs.browser.result }}
     steps:
+      - name: Registrar a validação da PR usada pela release
+        if: env.VALIDATION_RUN != ''
+        run: echo "[CI da PR integrada]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$VALIDATION_RUN)" >> "$GITHUB_STEP_SUMMARY"
       - name: Exigir todos os testes Linux e Chromium
+        if: env.VALIDATION_RUN == ''
         run: test "$TEST_RESULT" = success && test "$BROWSER_RESULT" = success
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.VALIDATION_RUN == ''
         with:
           ref: ${{ needs.prepare.outputs.source_sha }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: env.VALIDATION_RUN == ''
         with:
           python-version: '3.12'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: env.VALIDATION_RUN == ''
         with:
           pattern: linux-shard-*
           path: artifacts/shards
           merge-multiple: true
       - name: Conferir a origem e reunir os três relatórios
+        if: env.VALIDATION_RUN == ''
         run: >-
           python -m scripts.ci.checks --version "$RELEASE_VERSION" --source-sha "$SOURCE_SHA"
           --shard-count 3 --collect artifacts/shards
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.VALIDATION_RUN == ''
         with:
           name: linux-report
           path: artifacts/linux-checks.*
@@ -401,11 +413,12 @@ jobs:
 
   monitor-installer:
     name: Distribuição do Escriture Monitor
-    needs: prepare
+    needs: [prepare, pr-evidence]
     if: needs.prepare.outputs.needs_release == 'true'
     uses: ./.github/workflows/monitor-desktop.yml
     with:
       source_sha: ${{ needs.prepare.outputs.source_sha }}
+      core_validated: ${{ needs.pr-evidence.outputs.run_id != '' }}
 
   docker:
     name: Construção e smoke Docker sem publicação
@@ -469,7 +482,7 @@ jobs:
   publish:
     name: GHCR, bundles conferidos e release
     needs: [prepare, pr-evidence, linux, windows, macos, docker]
-    if: always() && !cancelled() && needs.prepare.outputs.needs_release == 'true' && (needs.pr-evidence.outputs.run_id != '' || needs.linux.result == 'success') && ((needs.prepare.outputs.delivery_mode == 'full' && needs.windows.result == 'success' && needs.macos.result == 'success') || (github.ref == 'refs/heads/develop' && needs.prepare.outputs.delivery_mode == 'ghcr_only' && needs.windows.result == 'skipped' && needs.macos.result == 'skipped')) && needs.docker.result == 'success'
+    if: always() && !cancelled() && needs.prepare.outputs.needs_release == 'true' && needs.linux.result == 'success' && ((needs.prepare.outputs.delivery_mode == 'full' && needs.windows.result == 'success' && needs.macos.result == 'success') || (github.ref == 'refs/heads/develop' && needs.prepare.outputs.delivery_mode == 'ghcr_only' && needs.windows.result == 'skipped' && needs.macos.result == 'skipped')) && needs.docker.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
@@ -603,7 +616,7 @@ jobs:
   promote-latest:
     name: Promover alias latest após publicação estável
     needs: [prepare, pr-evidence, linux, windows, macos, docker, publish]
-    if: always() && !cancelled() && github.ref == 'refs/heads/main' && needs.prepare.outputs.branch == 'main' && needs.prepare.outputs.needs_release == 'true' && needs.prepare.result == 'success' && (needs.pr-evidence.outputs.run_id != '' || needs.linux.result == 'success') && needs.windows.result == 'success' && needs.macos.result == 'success' && needs.docker.result == 'success' && needs.publish.result == 'success'
+    if: always() && !cancelled() && github.ref == 'refs/heads/main' && needs.prepare.outputs.branch == 'main' && needs.prepare.outputs.needs_release == 'true' && needs.prepare.result == 'success' && needs.linux.result == 'success' && needs.windows.result == 'success' && needs.macos.result == 'success' && needs.docker.result == 'success' && needs.publish.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -647,7 +660,7 @@ jobs:
   promote-develop:
     name: Promover alias develop após publicação
     needs: [prepare, pr-evidence, linux, windows, macos, docker, publish]
-    if: always() && !cancelled() && github.ref == 'refs/heads/develop' && needs.prepare.outputs.branch == 'develop' && needs.prepare.outputs.needs_release == 'true' && needs.prepare.result == 'success' && (needs.pr-evidence.outputs.run_id != '' || needs.linux.result == 'success') && ((needs.prepare.outputs.delivery_mode == 'full' && needs.windows.result == 'success' && needs.macos.result == 'success') || (github.ref == 'refs/heads/develop' && needs.prepare.outputs.delivery_mode == 'ghcr_only' && needs.windows.result == 'skipped' && needs.macos.result == 'skipped')) && needs.docker.result == 'success' && needs.publish.result == 'success'
+    if: always() && !cancelled() && github.ref == 'refs/heads/develop' && needs.prepare.outputs.branch == 'develop' && needs.prepare.outputs.needs_release == 'true' && needs.prepare.result == 'success' && needs.linux.result == 'success' && ((needs.prepare.outputs.delivery_mode == 'full' && needs.windows.result == 'success' && needs.macos.result == 'success') || (github.ref == 'refs/heads/develop' && needs.prepare.outputs.delivery_mode == 'ghcr_only' && needs.windows.result == 'skipped' && needs.macos.result == 'skipped')) && needs.docker.result == 'success' && needs.publish.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

@@ -310,12 +310,14 @@ class ImmutableReuseTests(unittest.TestCase):
 
 
 class BuildCompositionTests(unittest.TestCase):
-    def run_build(self, *, warm=False, handoff=False, invalid_handoff=False, changed_remote=False):
+    def run_build(self, *, warm=False, handoff=False, invalid_handoff=False, changed_remote=False,
+                  existing_app=False, changed_app_tag=False, changed_after_push=False):
         temporary = tempfile.TemporaryDirectory(); self.addCleanup(temporary.cleanup)
         root = Path(temporary.name); version = (ROOT/'VERSION').read_text().strip()
         (root/'VERSION').write_text(version)
         plan = image_plan(version, 'develop', 'a'*40)
         handed = copy.deepcopy(plan)
+        handed['smoke'] = {'status': 'passed', 'checks': ['validated in Docker job']}
         for index, image in enumerate(handed['images'].values(),1): image['image_id'] = 'sha256:' + str(index)*64
         if handoff and warm:
             for name,item in handed['images'].items():
@@ -330,8 +332,13 @@ class BuildCompositionTests(unittest.TestCase):
                 write_json(command[-1], {'status':'passed'})
             return result
         def inspect(reference):
-            image = next(x for x in handed['images'].values() if x['reference'] == reference)
-            return {'platform':'linux/amd64','image_id':('sha256:'+'f'*64 if changed_remote and image['reference']==handed['images']['base']['reference'] else image['image_id']), 'digest':'sha256:'+'e'*64,
+            image = next(x for x in handed['images'].values()
+                         if x['reference'] == reference or reference.startswith(x['repository']+'@'))
+            is_app = image == handed['images']['app']
+            wrong_id = (changed_remote and image == handed['images']['base']
+                        or changed_app_tag and is_app and calls[-1][:2] == ['docker','tag']
+                        or changed_after_push and is_app and '@' in reference)
+            return {'platform':'linux/amd64','image_id':('sha256:'+'f'*64 if wrong_id else image['image_id']), 'digest':'sha256:'+'e'*64,
                     'labels':{'io.escritura.content-id':image['content_id'],
                               'org.opencontainers.image.revision':'a'*40,
                               'org.opencontainers.image.version':version}}
@@ -341,19 +348,26 @@ class BuildCompositionTests(unittest.TestCase):
         with patch.object(sys,'argv',argv), patch.object(builds,'ROOT',root), patch.object(builds,'image_plan',return_value=copy.deepcopy(plan)), \
              patch.object(builds,'run',side_effect=run), patch.object(builds,'inspect_image',side_effect=inspect), \
              patch.object(builds,'pinned_remote',return_value='sha256:'+'e'*64 if warm else None), \
-             patch.object(builds,'remote_exists',side_effect=lambda ref: bool(warm and handoff and ref != handed['images']['app']['reference'])), \
+             patch.object(builds,'remote_exists',side_effect=lambda ref: bool(warm and handoff and (existing_app or ref != handed['images']['app']['reference']))), \
              patch.object(builds,'verify_handoff',side_effect=ValueError('stale') if invalid_handoff else None, return_value=(handed,root/'images.tar.gz')), \
              patch.object(builds,'public_pull_probe',return_value={'public_pullable':True}):
-            if invalid_handoff or changed_remote:
+            if invalid_handoff or changed_remote or changed_app_tag:
                 with self.assertRaises(ValueError): builds.main()
-            else: self.assertEqual(builds.main(),0)
+            elif changed_after_push:
+                with self.assertRaisesRegex(RuntimeError, 'ID mudou após o pull'): builds.main()
+            else:
+                self.assertEqual(builds.main(),0)
+                if handoff:
+                    self.assertEqual(json.loads((root/'out.smoke.json').read_text()), handed['smoke'])
+                    self.assertEqual(json.loads((root/'out.json').read_text())['smoke_source'], 'same_run_handoff')
         return calls
 
     def test_cold_validate_builds_catalog_warm_validate_one_and_handoff_publish_zero(self):
         for options, expected in (({},len(IMAGE_NAMES)), ({'warm':True},1), ({'handoff':True},0), ({'handoff':True,'warm':True},0)):
             calls = self.run_build(**options)
             self.assertEqual(sum(c[:3] == ['docker','buildx','build'] for c in calls), expected)
-            self.assertEqual(sum(len(c)>1 and c[1]=='scripts/smoke_images.py' for c in calls), 1)
+            self.assertEqual(sum(len(c)>1 and c[1]=='scripts/smoke_images.py' for c in calls),
+                             0 if options.get('handoff') else 1)
             if not options:
                 pgadmin, = [c for c in calls if 'docker/mirrors/pgadmin.Dockerfile' in c]
                 self.assertTrue(any(arg.startswith('UPSTREAM_IMAGE=docker.io/dpage/pgadmin4:9.19@sha256:') for arg in pgadmin))
@@ -367,5 +381,15 @@ class BuildCompositionTests(unittest.TestCase):
         self.assertFalse(any(c[:3] in (['docker','image','load'],['docker','buildx','build']) or c[:2]==['docker','push'] for c in calls))
 
     def test_changed_remote_image_after_validate_blocks_publication(self):
-        calls = self.run_build(handoff=True,warm=True,changed_remote=True)
-        self.assertFalse(any(c[:2]==['docker','push'] for c in calls))
+        for option in ('changed_remote', 'changed_app_tag'):
+            with self.subTest(option=option):
+                calls = self.run_build(handoff=True, warm=True, existing_app=True, **{option:True})
+                self.assertFalse(any(c[:2]==['docker','push'] for c in calls))
+
+    def test_retry_with_existing_identical_app_verifies_digests_without_pushing(self):
+        calls = self.run_build(handoff=True, warm=True, existing_app=True)
+        self.assertFalse(any(c[:2] == ['docker','push'] for c in calls))
+        self.assertTrue(any(c[:2] == ['docker','pull'] and '@sha256:' in c[-1] for c in calls))
+
+    def test_published_digest_is_compared_to_validated_id(self):
+        self.run_build(handoff=True, warm=True, changed_after_push=True)

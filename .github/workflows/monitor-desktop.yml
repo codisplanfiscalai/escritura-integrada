@@ -5,21 +5,37 @@ on:
       source_sha:
         type: string
         required: true
+      core_validated:
+        type: boolean
+        default: false
   workflow_dispatch:
   pull_request:
     paths:
       - 'monitor/**'
-      - 'app/sync_agent.py'
-      - 'app/reception_automation.py'
-      - 'app/monitor_settings.py'
-      - 'app/monitor_distribution.py'
-      - 'scripts/ci/stage_downloads.py'
       - '.github/workflows/monitor-desktop.yml'
 permissions:
   contents: read
 jobs:
+  desktop-check:
+    name: Verificar interface Windows do Monitor
+    if: github.event_name == 'pull_request'
+    runs-on: windows-2022
+    timeout-minutes: 10
+    concurrency:
+      group: monitor-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet build monitor/Desktop --nologo
+
   monitor:
     name: Windows ${{ matrix.arch }} · serviço, fila e atualização
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -34,7 +50,8 @@ jobs:
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: '10.0.x'
-      - run: dotnet run --project monitor/Tests
+      - if: matrix.arch == 'x64' && !inputs.core_validated
+        run: dotnet run --project monitor/Tests
       - run: dotnet publish monitor/Desktop/Escriture.Monitor.csproj -c Release -r win-${{ matrix.arch }} --self-contained true -o build/monitor
       - name: Instalar e abrir o monitor
         shell: pwsh
@@ -50,8 +67,7 @@ jobs:
           if ([BitConverter]::ToUInt16($file, $pe+4) -ne $expected) { throw 'Arquitetura incorreta do executável.' }
           .\monitor\Tests\windows-service.ps1 -Platform windows-${{ matrix.arch }} -Installer (Resolve-Path build/Escriture-Monitor-Windows-${{ matrix.arch }}.exe)
           (Get-FileHash build/Escriture-Monitor-Windows-${{ matrix.arch }}.exe).Hash | Set-Content build/SHA256.txt -Encoding ascii
-      - if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: Escriture-Monitor-Windows-${{ matrix.arch }}
           path: |
@@ -61,6 +77,7 @@ jobs:
 
   cliente:
     name: ${{ matrix.label }} · instalação e coleta
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -80,7 +97,6 @@ jobs:
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
         with:
           dotnet-version: '10.0.x'
-      - run: dotnet run --project monitor/Tests
       - run: dotnet publish monitor/Client -c Release -r "${{ matrix.rid }}" --self-contained true -o build/monitor
       - name: Empacotar e executar o cliente instalado
         shell: bash
@@ -103,8 +119,7 @@ jobs:
           fi
           sudo "$(command -v escriture-monitor-servico)" remover
           python3 -c 'import hashlib, os; print(hashlib.sha256(open(os.environ["PACKAGE"],"rb").read()).hexdigest())' > build/SHA256.txt
-      - if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: Escriture-Monitor-${{ matrix.label }}
           path: |

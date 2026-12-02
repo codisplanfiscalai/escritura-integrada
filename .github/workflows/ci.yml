@@ -83,6 +83,7 @@ jobs:
         run: |
           python -m unittest -v tests.test_sync_agent
           python -m scripts.probes.monitor_https
+          dotnet run --no-build --project monitor/Tests
       - name: Provar bloqueio de retorno SQLite e recuperação nativa acima de 512 MiB
         env:
           PYTHONPATH: .
