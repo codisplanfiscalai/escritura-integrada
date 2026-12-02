@@ -3,7 +3,7 @@ import {computed,onUnmounted,ref,watch} from 'vue';
 import {api,can,captureContext,navigate,scope,state} from '../lib/workspace';
 const props=defineProps({source:String,label:String});
 const emit=defineEmits(['prepared']);
-const routes={dfe:'dfe',adn:'nfse-national',nfstock:'nfstock'};
+const routes={dfe:'dfe',adn:'nfse-national',nfstock:'nfstock',svrs:'nfce-ba'};
 const rows=ref([]),keys=ref([]),offset=ref(0),size=ref(30),more=ref(false),term=ref(''),query=ref('');
 const busy=ref(false), error=ref(''), notice=ref(''), attachment=ref(''), picker=ref(null);
 const allowed=computed(()=>can('fiscal.imports','import'));

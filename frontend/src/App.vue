@@ -37,6 +37,7 @@ const PostgresManagerView = defineAsyncComponent(() => import('./views/PostgresM
 const MinioAdministrationView = defineAsyncComponent(() => import('./views/MinioAdministrationView.vue'));
 const SqliteManagerView = defineAsyncComponent(() => import('./views/SqliteManagerView.vue'));
 const LocalStorageManagerView = defineAsyncComponent(() => import('./views/LocalStorageManagerView.vue'));
+const NfceBahiaView = defineAsyncComponent(() => import('./views/NfceBahiaView.vue'));
 const NFStockView = defineAsyncComponent(() => import('./views/NFStockView.vue'));
 const CertificatesView = defineAsyncComponent(() => import('./views/CertificatesView.vue'));
 const menus=[
@@ -45,6 +46,7 @@ const menus=[
 {id:'sales-accounting',label:'Integração Contábil',icon:'journal',component:FiscalSalesAccountingView,module:'fiscal',routine:'fiscal.documents'},
 {id:'nfstock',label:'NF-Stock',icon:'download',component:NFStockView,module:'integrations',routine:'system.integrations'},
 {id:'dfe',label:'DF-e',icon:'download',component:DfeView,module:'fiscal',routine:'fiscal.imports'},
+{id:'nfce-ba',label:'NFC-e BA / SVRS',icon:'download',component:NfceBahiaView,module:'fiscal',routine:'fiscal.imports'},
 {id:'nfse-national',label:'NFS-e Nacional',icon:'download',component:NfseNationalView,module:'fiscal',routine:'fiscal.imports'},
 {id:'sped-generator',label:'SPED',icon:'book',component:SpedWorkspaceView,module:'fiscal',routine:'fiscal.documents',props:{area:'fiscal'}},
 {id:'imports',label:'Importações fiscais',icon:'import',component:ImportView,module:'fiscal',routine:'fiscal.imports'},

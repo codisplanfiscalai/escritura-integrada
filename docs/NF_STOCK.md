@@ -10,6 +10,19 @@ A API usada é a **MS-Exportação**, somente leitura, com XML habilitado e sem 
 
 Páginas já gravadas podem ser relidas após falha sem duplicar o mesmo original na origem. O cursor só avança após conferir a consistência do lote. Lotes acima de 1.000 itens ou 40 páginas são sinalizados com a quantidade retornada. O NSU permanece no último valor confirmado; a aplicação não pula páginas. A cobertura retroativa e de emissão própria precisa ser verificada numa conta autorizada. O CI usa respostas simuladas. A prova de homologação da integração cobre uma carga fictícia acima de 1.000 documentos; a aceitação com uma conta real requer acesso autorizado.
 
+### Buscar por período ou faixa de NSU
+
+Em **Integrações → NF-Stock → Sincronização**, selecione o estabelecimento. **NSU contínuo** é a opção inicial. Em **Período de emissão**, informe as duas datas, inclusive quando pertencem a exercícios diferentes. **Ano do exercício** preenche de 1º de janeiro a 31 de dezembro. O Escritura percorre as páginas de NF-e, NFC-e, CT-e e NFS-e em janelas consecutivas de até 90 dias e solicita o XML de cada chave. A cobertura depende dos documentos disponíveis na conta Alterdata. [Contrato MS-Exportação](https://docs-nfstock.pack.alterdata.com.br/)
+
+Em **Intervalo de NSU**, informe o primeiro e o último número. Cada NSU é consultado individualmente e a tela informa os que o provedor devolveu como ausentes. A busca histórica continua após fechar a tela. Se a conta atingir o limite de consultas, o sistema aguarda e retoma da referência pendente. Depois de corrigir uma falha, use **Retomar busca**. **Cancelar busca** interrompe as próximas consultas. Os XMLs já recebidos ficam no acervo. Buscas sobrepostas reutilizam a fila de recepção e preservam o cursor da sincronização contínua.
+
+### Fila de NFC-e da Bahia
+
+Abra **Fiscal → NFC-e BA / SVRS**. Digite as chaves, importe um TXT ou use **Buscar na Receita** para solicitar uma consulta de débitos da CBS com a credencial da empresa. Cada referência oficial recebida aparece na competência correspondente. O mês na tela filtra o acervo local. A cobertura remota segue os períodos disponibilizados pela Receita. [Consulta de débitos da CBS](https://www.gov.br/receitafederal/pt-br/assuntos/noticias/2026/novembro/receita-federal-libera-acesso-as-novas-apis-de-apuracao-da-cbs/)
+
+O TXT aceita uma chave por linha e separadores de vírgula ou ponto e vírgula. A fila valida UF, modelo, dígito verificador, emitente e exercício. As chaves se agrupam por competência, e cada linha inválida tem um motivo. Com o NF-Stock habilitado e permissão de integração, selecione as chaves pendentes e use **Obter XMLs pelo NF-Stock**. Para obter um original no serviço **Download XML** da SVRS, abra o portal, autentique-se e anexe o XML da chave. Um XML já arquivado pode ser baixado individualmente ou em ZIP com até dez chaves da página. [Portal oficial da NFC-e](https://dfe-portal.svrs.rs.gov.br/Nfce)
+
+
 ## Atualização e retorno
 
 Preserve o diretório de chaves do cofre e seu backup junto da configuração operacional. Não há DDL novo: a conexão global usa `meta`, e vínculos/cursor continuam no armazenamento operacional existente. Antes de mudar o CRM ou habilitar a cadência mais curta, salve os parâmetros, teste um CNPJ por vez e confira o último NSU e a próxima coleta. Ao voltar código anterior, ele não usa a credencial global. Pause a integração e confira quais empresas tinham credenciais locais válidas; não presuma que as empresas novas voltem a coletar ou que desativações feitas depois da migração sejam aplicadas por versões antigas.

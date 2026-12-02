@@ -46,11 +46,17 @@ class NoRedirect(HTTPRedirectHandler):
 def fetch_page(crm, target, token, cursor, page, *, xml=True):
     filters = urlencode({'Tamanho': PAGE_SIZE if xml else 1, 'Pagina': page, 'Xml': str(xml).lower()})
     url = f'{HOST}/api/v1/{crm}/{target}/documentos/{cursor}/novos?{filters}'
+    return fetch_json(url, token)
+
+
+def fetch_json(url, token, *, missing_ok=False):
     request = RemoteRequest(url, headers={'Accept': 'application/json', 'Authorization': f'Bearer {token}'})
     try:
         with build_opener(NoRedirect()).open(request, timeout=10) as response:
             raw = response.read(LIMIT + 1)
     except HTTPError as exc:
+        if missing_ok and exc.code == 404:
+            return None
         if exc.code == 429:
             from email.utils import parsedate_to_datetime
             wait = exc.headers.get('Retry-After', '')
@@ -140,6 +146,8 @@ class NFStock:
     def __init__(self, db, fetch=fetch_page, clock=time.time, vault=None):
         self.db, self.fetch, self.clock = db, fetch, clock
         self.vault = vault or CompanyA1Vault(db)
+        from .nfstock_ranges import RangeJobs
+        self.ranges = RangeJobs(self)
 
     def token(self,cid,config,raw=None):
         identity = config['connection']
@@ -222,13 +230,15 @@ class NFStock:
             'revision': [local.get('revision', ''), global_cfg.get('revision', '')],
         }
 
-    def remote(self,config,target,cursor,page,*,xml=True):
+    def remote(self,config,target,cursor=None,page=None,*,xml=True,lookup=None):
         with self.db.transaction() as conn:
             conn.execute('UPDATE meta SET value=value WHERE key=?',(GLOBAL,))
             current = self.effective(record(conn,config['cid'],CONFIG,'integration'),metadata(conn,GLOBAL))
             if current.get('revision') != config['revision'] or not current.get('enabled'):
                 raise DomainError('Conexão global alterada. Retome a sincronização.',409,'nfstock_race')
             key = RATE + ':' + config['crm']
+            conn.execute("INSERT INTO meta(key,value) VALUES(?,'{}') ON CONFLICT DO NOTHING",(key,))
+            conn.execute('UPDATE meta SET value=value WHERE key=?',(key,))
             budget = metadata(conn,key)
             t = self.clock()
             entries = [v for v in budget.get('requests',[]) if v > t-60]
@@ -241,11 +251,14 @@ class NFStock:
         try:
             personal = config['credential_mode'] == 'company'
             token = self.token(config['cid'], config) if personal else self.token('global', config['global'])
+            if lookup is not None:
+                return lookup(config['crm'], target, token)
             return self.fetch(config['crm'], target, token, cursor, page, xml=xml)
         except DomainError as error:
             if error.status == 429:
                 with self.db.transaction() as conn:
                     conn.execute('UPDATE meta SET value=value WHERE key=?',(GLOBAL,))
+                    conn.execute('UPDATE meta SET value=value WHERE key=?',(key,))
                     budget = metadata(conn,key)
                     write_metadata(conn,key,budget|{'retry_at':max(budget.get('retry_at',0),self.clock()+getattr(error,'wait',60))})
             raise
@@ -269,6 +282,7 @@ class NFStock:
             targets = list(establishments(conn,cid))
             states = {target:record(conn,cid,CURSOR,f'{config["connection"]}:{target}')
                       for target in config.get('targets',[])}
+            ranges = self.ranges.list(conn,cid)
             review = [dict(row) for row in conn.execute(
                 "SELECT protocol,establishment,filename,state,created FROM intake_batches "
                 "WHERE company_id=? AND origin='NF-Stock' AND state IN ('parcial','revisao') "
@@ -276,7 +290,7 @@ class NFStock:
             history = [json.loads(row[0]) for row in conn.execute(
                 'SELECT result_json FROM operations WHERE company_id=? AND scope=? ORDER BY created_at DESC,key DESC LIMIT 30',
                 (cid,HISTORY))]
-        return {'crm':config.get('crm',''), 'targets':config.get('targets',[]), 'establishments':targets,
+        return {'ranges':ranges,'crm':config.get('crm',''), 'targets':config.get('targets',[]), 'establishments':targets,
                 'token_configured':bool(config.get('protected') or config.get('global')),
                 'credential_mode':config['credential_mode'], 'interval_override':config['interval_override'],
                 'local_token_configured':bool(config.get('protected')), 'revision':config['revision'],
@@ -483,6 +497,11 @@ class NFStock:
             return tasks
 
     async def run(self):
+        async with asyncio.TaskGroup() as tasks:
+            tasks.create_task(self.ranges.run())
+            tasks.create_task(self.run_incremental())
+
+    async def run_incremental(self):
         while True:
             try:
                 for item in await asyncio.to_thread(self.due):
@@ -522,6 +541,20 @@ def register(app, db):
     @app.post(base+'/reprocess')
     def reprocess(cid: int, request: Request, payload: dict = Body(...)):
         return service.reprocess(cid,request.state.session['user']['id'],payload.get('protocol'))
+
+    @app.get(base+'/ranges')
+    def range_status(cid: int, request: Request):
+        with db.read() as conn:
+            service.access(conn,cid,request.state.session['user']['id'])
+            return service.ranges.list(conn,cid)
+
+    @app.post(base+'/ranges', status_code=202)
+    def range_start(cid: int, request: Request, payload: dict = Body(...)):
+        return service.ranges.start(cid, request.state.session['user']['id'], target_input(payload), payload)
+
+    @app.post(base+'/ranges/{job_id}/{action}')
+    def range_action(cid: int, job_id: str, action: str, request: Request, payload: dict = Body(...)):
+        return service.ranges.change(cid, request.state.session['user']['id'], target_input(payload), job_id, action)
 
     @app.post(base+'/sync')
     def sync(cid: int, request: Request, payload: dict = Body(...)):

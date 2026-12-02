@@ -3,7 +3,7 @@ import {computed, onActivated, onDeactivated, ref, watch} from 'vue';
 import SectionTabs from '../components/SectionTabs.vue';
 import BaseModal from '../components/BaseModal.vue';
 import Icon from '../components/Icon.vue';
-import {api, can, company, scope, state} from '../lib/workspace';
+import {api, can, captureContext, company, scope, state} from '../lib/workspace';
 import {dateTime,taxId} from '../lib/format';
 
 const config=ref(null), target=ref(''), token=ref(''), message=ref(''), error=ref(''), busy=ref(false);
@@ -46,6 +46,28 @@ const manage=computed(()=>can('system.integrations','create'));
 const runAllowed=computed(()=>manage.value && can('fiscal.imports','import'));
 let sequence=0, active=false;
 
+const searchMode=ref('incremental'), rangeStart=ref(''), rangeEnd=ref('');
+const selectedJob=computed(()=>config.value?.ranges?.find(j=>j.target===target.value));
+const unfinished=computed(()=>selectedJob.value && !['completed','cancelled'].includes(selectedJob.value.state));
+const rangeLabels={queued:'Na fila',running:'Buscando',waiting:'Aguardando liberação',paused:'Interrompida',completed:'Concluída',cancelled:'Cancelada'};
+const modelLabels={nfe:'NF-e',nfce:'NFC-e',cte:'CT-e',nfse:'NFS-e'};
+function fullYear(){const year=state.period.slice(0,4);rangeStart.value=year+'-01-01';rangeEnd.value=year+'-12-31';}
+watch(searchMode,mode=>{rangeStart.value='';rangeEnd.value='';if(mode==='dates') fullYear();});
+let timer, polling=false;
+async function pollRanges(){
+  if(!active || busy.value || polling || dialog.value || !config.value?.ranges?.some(j=>['queued','running','waiting'].includes(j.state))) return;
+  const id=sequence,cid=state.companyId;
+  polling=true;
+  try {
+    const result=await api(scope('/integrations/nfstock/ranges',cid));
+    if(active && id===sequence && cid===state.companyId && config.value) config.value.ranges=result;
+  } catch(e) {if(active && id===sequence) error.value=e.message;}
+  finally {polling=false;}
+}
+function synchronize(){
+  return searchMode.value==='incremental' ? request('sync',{target:target.value})
+    : request('ranges',{target:target.value,mode:searchMode.value,start:rangeStart.value,end:rangeEnd.value});
+}
 function display(data) {
   config.value=data;
   crm.value=data.crm;
@@ -66,7 +88,7 @@ async function request(action, body) {
   busy.value=true;error.value='';message.value='';
   const path=scope('/integrations/nfstock'+(action ? '/'+action : ''),companyId);
   try {
-    const response=await api(path, action ? {method:'POST',body} : {});
+    const response=await api(path, action ? {method:'POST',context:captureContext(),body} : {});
     if(!current()) return;
     if(!action || action==='settings') {
       display(response);
@@ -77,7 +99,8 @@ async function request(action, body) {
       const updated=await api(scope('/integrations/nfstock',companyId));
       if(!current()) return;
       display(updated);
-      if(action==='reprocess') message.value='Protocolo devolvido à fila de conferência.';
+      if(action.startsWith('ranges')) message.value=rangeLabels[response.state]+' · busca histórica.';
+      else if(action==='reprocess') message.value='Protocolo devolvido à fila de conferência.';
       else if(response.state==='completed') message.value=`Sincronização concluída. ${response.queued} XML(s) encaminhado(s) para conferência.`;
       else error.value=response.detail;
     }
@@ -86,12 +109,12 @@ async function request(action, body) {
 }
 
 function reset() {
-  ++sequence;closeDialog();tab.value='operation';
+  ++sequence;closeDialog();tab.value='operation';searchMode.value='incremental';rangeStart.value='';rangeEnd.value='';
   config.value=null;target.value='';token.value='';message.value='';error.value='';busy.value=false;
   if(active) request('');
 }
-onActivated(()=>{if(!active){active=true;reset();}});
-onDeactivated(()=>{active=false;reset();++globalSequence;globalBusy.value=false;globalConfig.value=null;globalToken.value='';});
+onActivated(()=>{if(!active){active=true;reset();timer=setInterval(pollRanges,5000);}});
+onDeactivated(()=>{active=false;clearInterval(timer);reset();++globalSequence;globalBusy.value=false;globalConfig.value=null;globalToken.value='';});
 watch(()=>state.session?.user?.id,()=>{++globalSequence;globalBusy.value=false;globalConfig.value=null;globalToken.value='';});
 watch(()=>[state.companyId,state.session?.user?.id,state.contextBusy],reset);
 const labels={completed:'Concluída',partial:'Parcial',failed:'Falhou'};
@@ -122,16 +145,37 @@ const labels={completed:'Concluída',partial:'Parcial',failed:'Falhou'};
           <div><dt>Última execução</dt><dd>{{ config.history[0] ? dateTime(config.history[0].started_at) : 'Sem execução' }}</dd></div>
         </dl>
         <p v-if="!config.company_linked" class="hint">Revise os CNPJs nos parâmetros da empresa e salve para iniciar.</p>
-        <div v-if="config.targets.length" class="nfstock-operation">
+        <form v-if="config.targets.length" class="nfstock-operation" @submit.prevent="synchronize">
           <label>Estabelecimento<select v-model="target" :disabled="busy">
             <option v-for="cnpj in config.targets" :key="cnpj" :value="cnpj">{{ taxId(cnpj) }}</option>
           </select></label>
-          <div><small>Último NSU confirmado</small><strong>{{ config.states[target]?.cursor_text || '0' }}</strong></div>
+          <label>Tipo de busca<select v-model="searchMode" :disabled="busy">
+            <option value="incremental">NSU contínuo (padrão)</option><option value="dates">Período de emissão</option><option value="nsu">Intervalo de NSU</option>
+          </select></label>
+          <div v-if="searchMode==='incremental'"><small>Último NSU confirmado</small><strong>{{ config.states[target]?.cursor_text || '0' }}</strong></div>
+          <template v-else-if="searchMode==='dates'">
+            <label>Data inicial<input type="date" v-model="rangeStart" required></label><label>Data final<input type="date" v-model="rangeEnd" :min="rangeStart" required></label>
+            <button type="button" class="button small" @click="fullYear">Ano do exercício</button>
+          </template>
+          <template v-else><label>NSU inicial<input v-model.trim="rangeStart" inputmode="numeric" pattern="[0-9]{1,19}" required></label>
+            <label>NSU final<input v-model.trim="rangeEnd" inputmode="numeric" pattern="[0-9]{1,19}" required></label></template>
           <div class="actions" v-if="runAllowed && config.company_enabled && (!config.global_mode || config.global_enabled)">
-            <button class="button" :disabled="busy || !target" @click="request('check',{target})">Testar conexão</button>
-            <button class="button primary" :disabled="busy || !target" @click="request('sync',{target})">Sincronizar ou retomar</button>
+            <button type="button" class="button" :disabled="busy || !target" @click="request('check',{target})">Testar conexão</button>
+            <button class="button primary" :disabled="busy || !target || (searchMode!=='incremental' && unfinished)">{{searchMode==='incremental'?'Sincronizar ou retomar':'Buscar intervalo'}}</button>
           </div>
-        </div>
+        </form>
+        <section v-if="selectedJob" class="range-status" aria-label="Andamento da busca histórica">
+          <div><strong>{{ selectedJob.mode==='dates'?'Período de emissão':'Intervalo de NSU' }} · {{ selectedJob.start }} a {{ selectedJob.end }}</strong>
+            <p>{{ rangeLabels[selectedJob.state] }} · {{ selectedJob.processed }} XML(s) localizado(s)<span v-if="selectedJob.missing"> · {{selectedJob.missing}} NSU(s) sem documento</span><span v-if="selectedJob.ignored"> · {{selectedJob.ignored}} sem XML fiscal suportado</span></p>
+            <small v-if="unfinished">{{selectedJob.mode==='dates' ? modelLabels[selectedJob.model]+' · janela de '+selectedJob.position+' · página '+selectedJob.page : 'NSU '+selectedJob.position}}</small>
+            <p v-if="selectedJob.detail">{{selectedJob.detail}}</p>
+          </div>
+          <div v-if="runAllowed && unfinished" class="actions">
+            <button v-if="selectedJob.state==='paused'" class="button" :disabled="busy" @click="request('ranges/'+selectedJob.id+'/resume',{target})">Retomar busca</button>
+            <button class="button" :disabled="busy" @click="request('ranges/'+selectedJob.id+'/cancel',{target})">Cancelar busca</button>
+          </div>
+        </section>
+        <p v-if="searchMode!=='incremental'" class="hint">O intervalo inclui as duas pontas. A busca continua em segundo plano e preserva o último NSU da rotina diária.</p>
         <p class="hint">Os XMLs recebidos ficam disponíveis na recepção de integrações para conferência.</p>
       </section>
       <section v-else-if="tab==='review'" class="panel panel-body">
@@ -211,5 +255,7 @@ const labels={completed:'Concluída',partial:'Parcial',failed:'Falhou'};
 .nfstock .hint { margin-top:12px; }
 .nfstock-review { padding:0;list-style:none; }
 .nfstock-review li { padding:10px 0;border-bottom:1px solid var(--line); }
+.range-status { display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;border-block-start:1px solid var(--line);margin-top:16px;padding-top:14px; }
+.range-status p { margin:4px 0; }
 .nfstock-form { display:grid;gap:12px; }
 </style>
