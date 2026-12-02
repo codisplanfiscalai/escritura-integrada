@@ -12,6 +12,7 @@ import {OVERVIEW_TAB_ID,removeWorkspaceTab} from './lib/workspace-tabs.js';
 import Icon from './components/Icon.vue';import BaseModal from './components/BaseModal.vue';import EmptyState from './components/EmptyState.vue';
 import AssessmentsView from './views/AssessmentsView.vue';import ProsoftView from './views/ProsoftView.vue';import UsersView from './views/UsersView.vue';
 import AssistedView from './views/AssistedView.vue';
+import {prepareAssistedOverview} from './lib/assisted-overview';
 import StorageView from './views/StorageView.vue';
 import BackupsView from './views/BackupsView.vue';
 import DownloadsView from './views/DownloadsView.vue';
@@ -207,6 +208,13 @@ watch(permittedMenus,items=>{const ids=new Set(items.map(m=>m.id));openTabs.valu
 const login=ref({username:'',password:''}),loginError=ref(''),loginBusy=ref(false);
 const loginChallenge=ref(''),loginCode=ref(''),accountMfaOpen=ref(false);
 watch(()=>state.tab,id=>{if(!openTabs.value.includes(id))openTabs.value.push(id);mobileMenu.value=false;});watch(()=>state.confirm,()=>{confirmInput.value='';});
+let awaitingFirstCompany = false;
+function openAssistedAtStartup() {
+  awaitingFirstCompany = !state.companyId;
+  if (awaitingFirstCompany || state.module !== 'fiscal' || !permittedMenus.value.some(menu => menu.id === 'assisted')) return;
+  if (!openTabs.value.includes('assisted')) openTabs.value.push('assisted');
+  prepareAssistedOverview();
+}
 async function initialize(){const initialNavigation=navigationId;try{
   await refreshSession();
   if(!state.session?.authenticated || initialNavigation!==navigationId || state.editor)return;
@@ -221,10 +229,10 @@ async function initialize(){const initialNavigation=navigationId;try{
     if(permitted.has(saved.active)) { state.tab=saved.active;return; }
   }
   if(!state.companyId)state.tab='companies';
-  else if (state.module==='fiscal' && permittedMenus.value.some(m=>m.id==='assisted')) state.tab='assisted';
+  openAssistedAtStartup();
 }catch(e){loginError.value=e.message;state.loading=false;}}
-watch(()=>state.companyId, (company,previous)=>{
-  if (company && !previous && state.module==='fiscal' && state.tab==='companies' && !state.editor && permittedMenus.value.some(m=>m.id==='assisted')) state.tab='assisted';
+watch(()=>state.contextBusy, busy=>{
+  if (!busy && awaitingFirstCompany && state.companyId) openAssistedAtStartup();
 });
 onMounted(()=>{void loadIdentity().catch(()=>{});void initialize();});
 async function navigate(id){if(state.confirm||state.contextBusy)return;if(state.editor){notify('Feche a janela em edição para navegar para outra guia.','warning');return;}const target=permittedMenus.value.find(m=>m.id===id);if(!target)return;

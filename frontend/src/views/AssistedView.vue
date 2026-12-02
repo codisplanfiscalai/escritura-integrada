@@ -22,6 +22,7 @@ import {
   state,
   useResource,
 } from '../lib/workspace';
+import {readAssistedOverview} from '../lib/assisted-overview';
 import { dateTime as time } from '../lib/assisted-presentation';
 import '../styles/assisted.css';
 import { useSuggestedCompetence } from '../lib/context-preferences.js';
@@ -75,13 +76,14 @@ const job = ref(null),
 const initial = { rows: [], totals: {}, count: 0, jobs: [], last: null };
 const { data, loading, error, reload } = useResource(async () => {
   if (!state.companyId || !period.value || (!comparisonTab.value && tab.value !== 'sync')) return initial;
+  if (tab.value === 'overview') return readAssistedOverview(period.value, env.value, source.value, channel.value);
   const params = new URLSearchParams({
     env: env.value,
     period: period.value,
     query: tab.value === 'documents' ? query.value : '',
     status: tab.value === 'documents' ? status.value : '',
     direction: tab.value === 'documents' ? direction.value : '',
-    overview: String(tab.value === 'overview'),
+    overview: 'false',
     page: tab.value === 'documents' ? page.value : 1,
     source: source.value,
     channel: channel.value,
