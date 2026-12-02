@@ -32,8 +32,9 @@ instalações. Preserve o nome do projeto nas atualizações. Não execute down 
 O Compose não faz a saúde do sistema manual depender da saúde da IA.
 
 Uma versão nova do Core entra por atualização revisada do pacote do hospedeiro,
-com novo SHA/digest, sem latest nem download de código a cada início. O uso do
-candidato identificado pela PR é homologação; produção deve usar release aprovada.
+com novo SHA/digest, sem latest nem download de código a cada início. Esta revisão
+fixa a [release estável 0.4.0](https://github.com/wkarts/ARGWS-Assistant-CORE/releases/tag/0.4.0),
+com a mesma revisão e integridade no SDK e na imagem OCI.
 Obter imagem privada pode exigir acesso ao pacote GHCR no primeiro pull/build.
 Nenhuma credencial de publicação acompanha o produto.
 

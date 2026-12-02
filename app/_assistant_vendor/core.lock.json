@@ -21,7 +21,7 @@
   },
   "manifest": "2.0",
   "repository": "https://github.com/wkarts/ARGWS-Assistant-CORE",
-  "revision": "28e75d9d1a0e6dc4cdbedca08339a82a031b85cf",
+  "revision": "2b5d993d18bfcf340ceaaa7ca1859cd19f4140bc",
   "schema": 1,
   "sha256": "798b6f691adb2b2d3baa99310a755bfda8fa3f541c30142f8377c541f01a3821",
   "version": "0.4.0"
