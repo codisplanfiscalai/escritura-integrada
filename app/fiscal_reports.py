@@ -43,7 +43,17 @@ class FiscalReportsMixin:
         with self.db.read(snapshot=True) as conn:
             from .fiscal_series import settings
             digits=settings(conn,cid)["digits"]
-            company=company_row(conn,cid);docs=[self._document_values(r,digits) for r in conn.execute('SELECT * FROM documents WHERE company_id=? AND posting_date BETWEEN ? AND ? ORDER BY posting_date,id',(cid,start,end))]
+            company=company_row(conn,cid)
+            docs=[]
+            if kind != 'fiscal-assessments':
+                predicates=['company_id=?','posting_date BETWEEN ? AND ?']
+                params=[cid,start,end]
+                if direction:
+                    predicates.append('direction=?');params.append(direction)
+                if status and status != 'cancelled':
+                    predicates.append('status=?');params.append(status)
+                sql='SELECT * FROM documents WHERE '+' AND '.join(predicates)+' ORDER BY posting_date,id'
+                docs=[self._document_values(row,digits) for row in conn.execute(sql,params)]
             query=query.casefold().strip()
             docs=[d for d in docs if (not status or d['status']==status or status=='cancelled' and d.get('book_cancellation')) and (not cancelled_only or d.get('book_cancellation')) and (not direction or d['direction']==direction) and (not query or query in f"{d['number']} {d['partner_name']} {d['partner_tax_id']} {d['key']}".casefold())]
             analytical_book=kind in {'fiscal-entries','fiscal-outputs'}
