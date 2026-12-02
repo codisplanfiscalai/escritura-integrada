@@ -126,11 +126,20 @@ def register(app, core, actor, check_period):
         return assessment_basis(core,cid,period,env)
 
     @app.get(route + "/settings")
-    def settings(cid: int, env: str):
+    def settings(cid: int, env: str, request: Request):
         from .assisted_credentials import public
+        from .permissions import decision
 
         with db.read() as conn:
-            return public(db, conn, cid, env)
+            uid = request.state.session["user"]["id"]
+            can_edit = decision(conn, uid, cid, "system.companies", "edit")["allowed"]
+            can_enable = can_edit and decision(conn, uid, cid, "fiscal.assessments", "create")["allowed"]
+            return public(db, conn, cid, env) | {"can_edit":can_edit, "can_enable":can_enable}
+
+    @app.post(route + "/cbs/enable")
+    def enable_cbs(cid: int, env: str, request: Request, payload: dict = Body(...)):
+        from .assisted_activation import enable
+        return enable(db, cid, env, request.state.session["user"]["id"], actor(request), payload)
 
     @app.put(route + "/settings")
     def save_settings(cid: int, env: str, request: Request, payload: dict = Body(...)):
