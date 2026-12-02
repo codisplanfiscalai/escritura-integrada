@@ -61,6 +61,7 @@ COPY --chown=root:root app/ ./app/
 COPY --chown=root:root scripts/run_container.py ./scripts/run_container.py
 COPY --chown=root:root VERSION ./VERSION
 COPY --from=interface --chown=root:root /frontend/dist/ ./frontend/dist/
+RUN python -c "from app._assistant_vendor.argws_assistant.integrity import verify; assert verify()['version'] == '0.3.0'"
 USER 0:0
 RUN chmod -R a+rX /app
 USER 10001:10001

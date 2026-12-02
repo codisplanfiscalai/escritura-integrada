@@ -196,6 +196,16 @@ def route_policy(path, method, query, payload, session):
         return 'fiscal.imports', 'export' if tail.endswith('/original') else 'import' if write else 'read', False
     if root == 'assisted':
         return 'fiscal.assessments', ('export' if tail.endswith(('/original','/document-auxiliary')) else 'create' if write else 'read'), False
+    if root == 'assistant' and method == 'GET' and re.fullmatch(r'/assistant/v1/(catalog|actions/(xml_pending|bookkeeping_preview)|knowledge/(xml_pending|bookkeeping))', tail):
+        return 'fiscal.imports', 'read', False
+    if root == 'assistant' and tail.startswith('/assistant/v2/'):
+        # Native session and CSRF remain mandatory; each typed operation performs
+        # its own live native permission check before preparation and execution.
+        return None, None, False
+    if root == 'assistant' and tail == '/assistant/v1/bookable-documents' and method == 'GET':
+        return 'fiscal.documents', 'read', False
+    if root == 'assistant' and method == 'POST' and re.fullmatch(r'/assistant/v1/operations/book-document/(preview|confirm|cancel)', tail):
+        return 'fiscal.documents', 'book', False
     if root == 'reception':
         if tail.startswith('/reception/nfe_distribution/manifestation/'):
             return 'fiscal.imports', 'manifest', False

@@ -26,6 +26,7 @@ for package in ("PySide6", "PySide6_Essentials", "PySide6_Addons", "shiboken6"):
 
 datas += [(str(root/'app/auditor_engine/data'), 'app/auditor_engine/data')]
 datas += [(str(root/'app/data'), 'app/data')]
+datas += [(str(root/'app/_assistant_vendor'), 'app/_assistant_vendor')]
 datas += [(str(root/'app/cbs_reference'),'app/cbs_reference')]
 datas += collect_data_files('reportlab', includes=['fonts/*'])
 for package in ('BrazilFiscalReport','fpdf2','fonttools','python-barcode','phonenumbers','qrcode','lxml','cryptography','cffi','pycparser'):datas+=copy_metadata(package)
