@@ -76,4 +76,25 @@ try {
 } finally { $oldSnapshot.Dispose() }
 Await-State { (Read-Activity).State -eq 'Coleta ativa' } 10
 
-Write-Host "Retomada comprovada com o executável de referência."
+& "$PSScriptRoot\windows-update.ps1" -Installer $Installer -Platform $Platform
+
+# Exercise the same named-account setup path with an ephemeral account, without UI automation of the Windows credential dialog.
+Start-Process "$root\Desinstalar.exe" -ArgumentList "/S _?=$root" -Wait
+Await-State {!(Get-Service EscritureMonitor -ErrorAction SilentlyContinue)}
+$account='MonitorCiLocal'
+$secret=ConvertTo-SecureString ('Ci!'+[guid]::NewGuid().ToString('N')+'aB') -AsPlainText -Force
+$user=New-LocalUser -Name $account -Password $secret
+try {
+    New-Item -ItemType Directory -Force -Path "$root\app.next" | Out-Null
+    Copy-Item 'build\monitor\*' "$root\app.next" -Recurse
+    $credential=[PSCredential]::new("$env:COMPUTERNAME\$account",$secret)
+    & "$PSScriptRoot\..\Installer\MonitorSetup.ps1" -SourceDirectory $root -Mode user -ServiceCredential $credential
+    if ($LASTEXITCODE) { throw 'Falha ao instalar com identidade Windows.' }
+    $svc=Get-CimInstance Win32_Service -Filter "Name='EscritureMonitor'"
+    if ($svc.State -ne 'Running' -or $svc.StartMode -ne 'Auto' -or !$svc.StartName.EndsWith("\$account")) {throw 'Identidade de serviço incorreta.'}
+    [IO.File]::WriteAllText("$data\pausado",'')
+    Await-State { (Read-Activity).State -eq 'Coleta pausada' }
+} finally {
+    & "$PSScriptRoot\..\Installer\MonitorSetup.ps1" -Action Uninstall
+    Remove-LocalUser -SID $user.SID
+}
