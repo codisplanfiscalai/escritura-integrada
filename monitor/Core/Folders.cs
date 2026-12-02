@@ -50,13 +50,15 @@ public sealed class Folders
             if (name.Length == 0 && filename.EndsWith(".gz", StringComparison.OrdinalIgnoreCase)) name = Path.GetFileNameWithoutExtension(filename);
             bool xml = name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase);
             using var part = reader.OpenEntryStream();
-            var bytes = await Content.Read(part, xml ? Math.Min(Content.Limit, remaining) : remaining, ct);
-            remaining -= bytes.Length;
-            if (xml)
+            if (!xml)
             {
-                queue.Add(new(name, bytes));
-                captured++;
+                remaining -= await Content.CopyBounded(part, Stream.Null, remaining, ct);
+                continue;
             }
+            var bytes = await Content.Read(part, Math.Min(Content.Limit, remaining), ct);
+            remaining -= bytes.Length;
+            queue.Add(new(name, bytes));
+            captured++;
         }
         if (captured == 0) throw new InvalidDataException("Nenhum XML encontrado no pacote.");
     }

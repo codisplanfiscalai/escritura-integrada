@@ -653,7 +653,7 @@ class Core:
         result["sources"] = [{"source_hash": r["source_hash"], "source": json.loads(r["source_json"])} for r in conn.execute("SELECT * FROM document_sources WHERE company_id=? AND document_id=? ORDER BY id", (cid, item_id))]
         return result
 
-    def documents(self, cid, competence=None, *, year=None):
+    def documents(self, cid, competence=None, *, year=None, goods_only=False):
         with self.db.read(snapshot=True) as conn:
             company_row(conn, cid)
             clause, params = (" AND d.period=?", (cid, period(competence))) if competence else ("", (cid,))
@@ -661,6 +661,9 @@ class Core:
                 year = integer(year, "Exercício", 1900)
                 if year > 2199: raise DomainError("Exercício inválido.")
                 clause, params = " AND d.period BETWEEN ? AND ?", (cid, f"{year:04d}-01", f"{year:04d}-12")
+            if goods_only:
+                clause += " AND d.model<>?"
+                params += ("NFSE",)
             digits = series_settings(conn,cid)["digits"]
             documents = [self._document_values(r,digits) | {"sources": []} for r in conn.execute(
                 "SELECT d.* FROM documents d WHERE d.company_id=?" + clause + " ORDER BY d.posting_date DESC,d.id DESC", params)]

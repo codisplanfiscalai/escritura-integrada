@@ -4,35 +4,51 @@ import {version as applicationVersion} from '../package.json';
 import PwaInstall from './components/PwaInstall.vue';
 import AccountMfa from './components/AccountMfa.vue';
 import InstallationBrand from './components/InstallationBrand.vue';
-import InstallationIdentityView from './views/InstallationIdentityView.vue';
+
 import {identity,loadIdentity} from './lib/installation-identity.js';
 import WorkspaceTabs from './components/WorkspaceTabs.vue';
 import WorkspaceContext from './components/WorkspaceContext.vue';
 import {OVERVIEW_TAB_ID,removeWorkspaceTab} from './lib/workspace-tabs.js';
 import Icon from './components/Icon.vue';import BaseModal from './components/BaseModal.vue';import EmptyState from './components/EmptyState.vue';
-import AssessmentsView from './views/AssessmentsView.vue';import ProsoftView from './views/ProsoftView.vue';import UsersView from './views/UsersView.vue';
-import AssistedView from './views/AssistedView.vue';
+
 import {prepareAssistedOverview} from './lib/assisted-overview';
-import StorageView from './views/StorageView.vue';
-import BackupsView from './views/BackupsView.vue';
-import DownloadsView from './views/DownloadsView.vue';
+
 import {needsCertificateAttention} from './lib/certificates';
-import DockerUpdatesView from './views/DockerUpdatesView.vue';
-import GlobalPlansView from './views/GlobalPlansView.vue';
-import AccountingOfficesView from './views/AccountingOfficesView.vue';
-import CfopView from './views/CfopView.vue';
-import AuditorView from './views/AuditorView.vue';
-import ModuleImportView from './views/ModuleImportView.vue';
-import DfeView from './views/DfeView.vue';
-import SpedWorkspaceView from './views/SpedWorkspaceView.vue';
-import NfseNationalView from './views/NfseNationalView.vue';
-import GroupsView from './views/GroupsView.vue';
-import MastersView from './views/MastersView.vue';
-import SharedRegistrationsView from './views/SharedRegistrationsView.vue';
-import DashboardView from './views/DashboardView.vue';import CompaniesView from './views/CompaniesView.vue';import JournalView from './views/JournalView.vue';
-import FiscalSalesAccountingView from './views/FiscalSalesAccountingView.vue';
-import DocumentsView from './views/DocumentsView.vue';import FinanceView from './views/FinanceView.vue';import ImportView from './views/ImportView.vue';import ReconcileView from './views/ReconcileView.vue';import ReportsView from './views/ReportsView.vue';import SettingsView from './views/SettingsView.vue';import PeriodsView from './views/PeriodsView.vue';
+
+import DashboardView from './views/DashboardView.vue';
+
 import {state,company,api,refreshSession,activate,notify,answer,ask,can,moduleNames} from './lib/workspace';import {taxId,normalized} from './lib/format';
+
+const InstallationIdentityView = defineAsyncComponent(() => import('./views/InstallationIdentityView.vue'));
+const AssessmentsView = defineAsyncComponent(() => import('./views/AssessmentsView.vue'));
+const ProsoftView = defineAsyncComponent(() => import('./views/ProsoftView.vue'));
+const UsersView = defineAsyncComponent(() => import('./views/UsersView.vue'));
+const AssistedView = defineAsyncComponent(() => import('./views/AssistedView.vue'));
+const StorageView = defineAsyncComponent(() => import('./views/StorageView.vue'));
+const BackupsView = defineAsyncComponent(() => import('./views/BackupsView.vue'));
+const DownloadsView = defineAsyncComponent(() => import('./views/DownloadsView.vue'));
+const DockerUpdatesView = defineAsyncComponent(() => import('./views/DockerUpdatesView.vue'));
+const GlobalPlansView = defineAsyncComponent(() => import('./views/GlobalPlansView.vue'));
+const AccountingOfficesView = defineAsyncComponent(() => import('./views/AccountingOfficesView.vue'));
+const CfopView = defineAsyncComponent(() => import('./views/CfopView.vue'));
+const AuditorView = defineAsyncComponent(() => import('./views/AuditorView.vue'));
+const ModuleImportView = defineAsyncComponent(() => import('./views/ModuleImportView.vue'));
+const DfeView = defineAsyncComponent(() => import('./views/DfeView.vue'));
+const SpedWorkspaceView = defineAsyncComponent(() => import('./views/SpedWorkspaceView.vue'));
+const NfseNationalView = defineAsyncComponent(() => import('./views/NfseNationalView.vue'));
+const GroupsView = defineAsyncComponent(() => import('./views/GroupsView.vue'));
+const MastersView = defineAsyncComponent(() => import('./views/MastersView.vue'));
+const SharedRegistrationsView = defineAsyncComponent(() => import('./views/SharedRegistrationsView.vue'));
+const CompaniesView = defineAsyncComponent(() => import('./views/CompaniesView.vue'));
+const JournalView = defineAsyncComponent(() => import('./views/JournalView.vue'));
+const FiscalSalesAccountingView = defineAsyncComponent(() => import('./views/FiscalSalesAccountingView.vue'));
+const DocumentsView = defineAsyncComponent(() => import('./views/DocumentsView.vue'));
+const FinanceView = defineAsyncComponent(() => import('./views/FinanceView.vue'));
+const ImportView = defineAsyncComponent(() => import('./views/ImportView.vue'));
+const ReconcileView = defineAsyncComponent(() => import('./views/ReconcileView.vue'));
+const ReportsView = defineAsyncComponent(() => import('./views/ReportsView.vue'));
+const SettingsView = defineAsyncComponent(() => import('./views/SettingsView.vue'));
+const PeriodsView = defineAsyncComponent(() => import('./views/PeriodsView.vue'));
 const PostgresManagerView = defineAsyncComponent(() => import('./views/PostgresManagerView.vue'));
 const MinioAdministrationView = defineAsyncComponent(() => import('./views/MinioAdministrationView.vue'));
 const SqliteManagerView = defineAsyncComponent(() => import('./views/SqliteManagerView.vue'));
@@ -40,6 +56,8 @@ const LocalStorageManagerView = defineAsyncComponent(() => import('./views/Local
 const NfceBahiaView = defineAsyncComponent(() => import('./views/NfceBahiaView.vue'));
 const NFStockView = defineAsyncComponent(() => import('./views/NFStockView.vue'));
 const CertificatesView = defineAsyncComponent(() => import('./views/CertificatesView.vue'));
+const FederalView = defineAsyncComponent(() => import('./views/FederalView.vue'));
+
 const menus=[
 {id:'dashboard',label:'Visão geral',icon:'dashboard',component:DashboardView,module:null},
 {id:'documents',label:'Escrituração e documentos',icon:'documents',component:DocumentsView,module:'fiscal',routine:'fiscal.documents'},
@@ -59,6 +77,7 @@ const menus=[
 {id:'catalogs',label:'Classificações fiscais',icon:'book',component:SettingsView,module:'fiscal',routine:'fiscal.masters',props:{initialSection:'catalogs'}},
 {id:'cfop',label:'CFOP e associações',icon:'book',component:CfopView,module:'fiscal',routine:'fiscal.masters'},
 {id:'settings',label:'Parametrizações fiscais',icon:'settings',component:SettingsView,module:'fiscal',routine:'fiscal.parameters',props:{initialSection:'rules'}},
+{id:'federal-services',label:'Guias e certidões',icon:'filecheck',component:FederalView,module:'fiscal',group:'federal',routine:'fiscal.assessments'},
 {id:'assisted',label:'Apuração assistida',icon:'reports',component:AssistedView,module:'fiscal',routine:'fiscal.assessments'},
 {id:'assessments',label:'Apurações e ajustes',icon:'reports',component:AssessmentsView,module:'fiscal',routine:'fiscal.assessments'},
 {id:'fiscal-reports',label:'Livros e relatórios fiscais',icon:'reports',component:ReportsView,module:'fiscal',routine:'fiscal.reports',props:{area:'fiscal'}},
@@ -104,7 +123,7 @@ const menus=[
 const permittedMenus=computed(()=>menus
   .filter(m=>(!m.admin||state.session?.user?.role==='admin')&&(!m.routine||can(m.routine))&&(!m.tool||state.session?.tools?.includes(m.tool)))
   .map(m=>m.tool==='postgres'&&state.session?.vendor_tools?.postgres?{...m,label:'pgAdmin 4',newTab:state.session.vendor_tools.postgres}:m));
-const navGroups=computed(()=>Object.entries({registrations:'Cadastros',...moduleNames,integrations:'Integrações',tools:'Ferramentas'}).map(([id,name])=>({id,name,items:permittedMenus.value.filter(m=>m.module===id)})).filter(g=>g.items.length));
+const navGroups=computed(()=>Object.entries({registrations:'Cadastros',...moduleNames,federal:'Federal',integrations:'Integrações',tools:'Ferramentas'}).map(([id,name])=>({id,name,items:permittedMenus.value.filter(m=>(m.group||m.module)===id)})).filter(g=>g.items.length));
 
 const workspaceKey=ref(0);let navigationId=0;
 const certificateAlerts = ref(0);
@@ -151,7 +170,7 @@ watch(() => state.certificateRefresh, () => { if (certificateAdministrator.value
 onUnmounted(() => { clearInterval(certificateTimer); certificateWatch++; });
 const openTabs=ref([OVERVIEW_TAB_ID]),mobileMenu=ref(false),search=ref(''),searchOpen=ref(false),confirmInput=ref('');
 const groupIcons = {registrations:'building', fiscal:'receipt', accounting:'journal', financial:'finance',
-  social:'user', auditor:'checks', system:'gear', integrations:'link', tools:'layers'};
+  federal:'filecheck', social:'user', auditor:'checks', system:'gear', integrations:'link', tools:'layers'};
 const compactNav = ref(false), desktopNav = ref(false), railGroup = ref(''), railTop = ref(0);
 const isRail = computed(() => desktopNav.value && compactNav.value);
 const sidebar = ref(null);
@@ -298,9 +317,9 @@ function confirmAction(){if(state.confirm.required&&!confirmInput.value.trim())r
     <button :class="{selected:state.tab==='dashboard'}" :aria-current="state.tab==='dashboard' ? 'page' : undefined"
       data-view="dashboard" aria-label="Visão geral" title="Visão geral" @click="dismissRail(true);mobileMenu=false;navigate('dashboard')"><Icon name="dashboard"/><span v-if="!isRail">Visão geral</span></button>
     <details v-for="group in navGroups" :key="group.id + (isRail ? '-rail' : '')"
-      :open="isRail ? railGroup===group.id : group.id===current.module||group.id===state.module">
+      :open="isRail ? railGroup===group.id : group.id===(current.group||current.module)||(!current.group&&group.id===state.module)">
       <summary :data-group="group.id" :title="group.name" :aria-label="group.name"
-        :class="{'rail-current':group.id===current.module}" @click="selectGroup($event,group.id)">
+        :class="{'rail-current':group.id===(current.group||current.module)}" @click="selectGroup($event,group.id)">
         <Icon v-if="isRail" :name="groupIcons[group.id]"/><span v-else>{{group.name}}</span>
       </summary>
       <div class="nav-items" :style="isRail ? {top:railTop+'px','--rail-top':railTop+'px'} : undefined">
