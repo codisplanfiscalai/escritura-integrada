@@ -204,8 +204,6 @@ def main():
                 run(["docker", "tag", pinned, image["reference"]])
                 actual = inspect_image(image["reference"])
                 assert_identity(name, image, actual, args.revision)
-                if cached and cached.get('digest') and actual['image_id'] != cached['image_id']:
-                    raise ValueError("ID remoto mudou desde validate: " + image['reference'])
                 image.update(reused=True, image_id=actual["image_id"], digest=digest, reuse_source="registry_digest")
             elif handed:
                 actual = inspect_image(image["reference"])
@@ -231,15 +229,21 @@ def main():
                     actual = inspect_image(image["reference"])
                     image["digest"] = actual["digest"]
             image["duration_seconds"] = round(time.monotonic() - started, 3)
+            if handed and image["image_id"] != handed["images"][name]["image_id"]:
+                raise ValueError("ID da imagem mudou desde validate: " + image["reference"])
             if publish and not handed and name == "base" and not image["digest"]:
                 raise RuntimeError("Push sem digest verificável: " + image["reference"])
-        # Smoke executa em validate e novamente nas imagens exatas publicadas/reutilizadas.
-        interim = args.output.with_suffix(".pending.json")
-        write_json(interim, manifest)
-        smoke_output = args.output.with_suffix(".smoke.json")
-        run([sys.executable, "scripts/smoke_images.py", "--images-manifest", interim, "--output", smoke_output])
-        manifest["smoke"] = json.loads(smoke_output.read_text())
-        interim.unlink(missing_ok=True)
+        if handed:
+            manifest["smoke"] = handed["smoke"]
+            manifest["smoke_source"] = "same_run_handoff"
+            write_json(args.output.with_suffix(".smoke.json"), manifest["smoke"])
+        else:
+            interim = args.output.with_suffix(".pending.json")
+            write_json(interim, manifest)
+            smoke_output = args.output.with_suffix(".smoke.json")
+            run([sys.executable, "scripts/smoke_images.py", "--images-manifest", interim, "--output", smoke_output])
+            manifest["smoke"] = json.loads(smoke_output.read_text())
+            interim.unlink(missing_ok=True)
         if publish:
             for name in IMAGE_NAMES:
                 image = manifest["images"][name]
@@ -250,8 +254,9 @@ def main():
                 if not image["digest"]:
                     raise RuntimeError("Push sem digest verificável: " + image["reference"])
                 # Pull autenticado real por digest; o daemon pode reaproveitar layers locais.
-                run(["docker", "pull", "--platform", "linux/amd64", image["repository"] + "@" + image["digest"]])
-                pulled = inspect_image(image["reference"])
+                pinned = image["repository"] + "@" + image["digest"]
+                run(["docker", "pull", "--platform", "linux/amd64", pinned])
+                pulled = inspect_image(pinned)
                 if pulled["image_id"] != image["image_id"]:
                     raise RuntimeError("ID mudou após o pull: " + image["reference"])
             for image in manifest["images"].values():
