@@ -188,7 +188,7 @@ def route_policy(path, method, query, payload, session):
         return 'system.companies', 'edit' if write else 'read', False
     if root == 'fiscal-sources':
         return 'fiscal.imports', 'export' if tail.endswith(('/original','/originais')) else 'import' if write else 'read', False
-    if root == 'assisted' and tail.endswith(('/settings','/ibs/enable')):
+    if root == 'assisted' and tail.endswith(('/settings','/ibs/enable','/cbs/enable')):
         return 'system.companies', 'edit' if write else 'read', False
     if root == 'assisted' and '/parameters' in tail:
         return 'fiscal.parameters', 'edit' if write else 'read', False

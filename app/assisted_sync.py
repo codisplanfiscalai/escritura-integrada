@@ -3,9 +3,12 @@
 import asyncio
 import base64
 import hashlib
+import http.client
 import json
 import os
 import re
+import socket
+import ssl
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -59,6 +62,44 @@ def fetch(url, method="GET", data=None, headers=None, raw=False):
         raise DomainError(
             "Resposta CBS indisponível ou inválida.", 502, "remote_uncertain"
         ) from None
+
+
+def download_signed(url, p):
+    """Only called with the signed link returned by Receita over its authenticated API."""
+    from .integrations import public_addresses
+    try:
+        if not isinstance(url, str) or len(url) > 16384 or any(ord(c) < 33 for c in url):
+            raise ValueError()
+        u = urlsplit(url)
+        if (u.scheme != "https" or not u.hostname or u.port not in (None, 443)
+                or u.username is not None or u.password is not None or u.fragment):
+            raise ValueError()
+        if p["download_hosts"]:
+            if u.hostname not in p["download_hosts"]:
+                raise DomainError("Host de download fora dos autorizados no perfil.", 502)
+            return fetch(url, raw=True)
+        if (p.get("download_mode") != "receita" or not re.fullmatch(
+                r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}", u.hostname)):
+            raise ValueError()
+        address = public_addresses(u.hostname)[0]
+        # Pin the validated public address while checking the certificate for the original host.
+        conn = http.client.HTTPSConnection(u.hostname, timeout=25)
+        try:
+            with socket.create_connection((address,443),timeout=25) as raw:
+                conn.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=u.hostname)
+                path = (u.path or "/") + ("?" + u.query if u.query else "")
+                conn.request("GET", path)
+                response = conn.getresponse()
+                if response.status != 200:
+                    raise DomainError("O armazenamento da Receita recusou o download do retorno.", 502)
+                body = response.read(MAX_BYTES + 1)
+                if len(body) > MAX_BYTES:
+                    raise DomainError("O arquivo de retorno da CBS excede o tamanho aceito.", 502)
+                return body
+        finally:
+            conn.close()
+    except (ValueError, OSError, http.client.HTTPException):
+        raise DomainError("Endereço de download da CBS inválido ou indisponível.", 502) from None
 
 
 def token(p):
@@ -194,22 +235,11 @@ def step(db):
                 detail = status
             elif status == "CONCLUIDA":
                 link = fetch(url + "/download/" + ticket, headers=headers)
-                u = urlsplit(link["urlAssinada"])
-                if (
-                    u.scheme != "https"
-                    or u.hostname not in p["download_hosts"]
-                    or u.username
-                    or u.password
-                    or u.port not in (None, 443)
-                ):
-                    raise DomainError(
-                        "Host de download fora dos autorizados no perfil.", 502
-                    )
                 if link.get("urlAssinadaExpiraEm") and datetime.fromisoformat(
                     link["urlAssinadaExpiraEm"]
                 ) <= datetime.now(timezone.utc):
                     raise DomainError("Link de download expirado.", 502)
-                raw = fetch(link["urlAssinada"], raw=True)
+                raw = download_signed(link["urlAssinada"], p)
                 state = "concluida"
             else:
                 raise ValueError()

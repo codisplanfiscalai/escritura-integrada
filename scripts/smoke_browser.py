@@ -30,7 +30,7 @@ def main():
             url=f'http://127.0.0.1:{port}'
             env=dict(os.environ,ESCRITURA_DATA_DIR=folder,ESCRITURA_DEMO='1')
             with (OUT/'server.log').open('w') as logfile:
-                process=subprocess.Popen([sys.executable,'-m','uvicorn','app.api:app','--host','127.0.0.1','--port',str(port)],cwd=ROOT,env=env,stdout=logfile,stderr=logfile)
+                process=subprocess.Popen([sys.executable,'-m','uvicorn','scripts.browser_cbs_activation:demo_app','--factory','--host','127.0.0.1','--port',str(port)],cwd=ROOT,env=env,stdout=logfile,stderr=logfile)
                 for _ in range(60):
                     try:
                         with urllib.request.urlopen(url+'/api/health',timeout=1):break
@@ -74,6 +74,8 @@ def main():
                         # Edit the other company without activating it.
                         company_rows=page.locator('tbody tr');other=company_rows.filter(has_not=page.locator('.badge.success')).first
                         other.get_by_role('button',name='Editar empresa',exact=False).click()
+                        from browser_cbs_activation import exercise as exercise_cbs
+                        exercise_cbs(page,check,shot)
                         page.get_by_label('Nome fantasia / apelido',exact=True).fill('Outra empresa — teste de edição')
                         page.get_by_role('button',name='Salvar empresa',exact=True).click()
                         expect(page.get_by_role('dialog')).to_have_count(0)
