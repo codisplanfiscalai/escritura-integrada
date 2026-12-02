@@ -21,18 +21,14 @@ from image_handoff import archive_names, export_handoff, verify_handoff
 
 
 def remote_failure_diagnostic(stage, result):
-    """Classify command-reported evidence, never print registry output/secrets.
-
-    The labels are hints, not a diagnosis of the incident. No retry, fallback,
-    credential change or permission to overwrite follows from this information.
-    """
+    """Classify command-reported evidence without exposing registry output."""
     stdout, stderr = result.stdout or "", result.stderr or ""
     output = stdout + "\n" + stderr
     # Inspect only a bounded prefix. The digest still identifies the entire
     # captured output for comparison without persisting its possibly private text.
     message = output[:16384].lower()
-    statuses = sorted(set(re.findall(r"(?:http(?:/\d(?:\.\d)?)?\s+|status(?:\s+code)?\s*[:=]?\s+)([45]\d\d)\b", message)))
-    if any(value in message for value in ("unauthorized", "authentication required", "access denied", "forbidden", "failed to authorize")) or set(statuses) & {"401", "403"}:
+    statuses = sorted(set(re.findall(r"(?:http(?:/\d(?:\.\d)?)?\s+|status(?:\s+code)?\s*[:=]?\s+|:\s+)([45]\d\d)\b", message)))
+    if any(value in message for value in ("unauthorized", "authentication required", "denied", "forbidden", "failed to authorize", "insufficient_scope", "insufficient scope")) or set(statuses) & {"401", "403"}:
         category = "authorization-reported"
     elif "429" in statuses or "too many requests" in message or "rate limit" in message:
         category = "rate-limit-reported"
@@ -44,9 +40,9 @@ def remote_failure_diagnostic(stage, result):
         category = "not-found-reported"
     else:
         category = "unclassified"
-    return json.dumps({"stage": stage, "returncode": result.returncode,
-                       "category": category, "reported_http_statuses": statuses,
-                       "output_sha256": hashlib.sha256(output.encode()).hexdigest()}, sort_keys=True)
+    return {"stage": stage, "returncode": result.returncode,
+            "category": category, "reported_http_statuses": statuses,
+            "output_sha256": hashlib.sha256(output.encode()).hexdigest()}
 
 
 def inspect_image(reference):
@@ -59,14 +55,18 @@ def inspect_image(reference):
             "platform": data.get("Os", "") + "/" + data.get("Architecture", "")}
 
 
-def remote_exists(reference):
-    result = run(["docker", "manifest", "inspect", reference], capture=True, check=False)
-    if result.returncode == 0:
+def manifest_missing(reference, result):
+    """Recognize a missing manifest, never a generic 404 from auth or a proxy."""
+    message = "\n".join(part.strip() for part in (result.stderr, result.stdout) if part and part.strip())
+    message = message.removeprefix("ERROR: ")
+    if message in {"manifest unknown", "MANIFEST_UNKNOWN", "manifest unknown: manifest unknown",
+                   "no such manifest: " + reference, reference + ": not found"}:
         return True
-    message = (result.stderr + result.stdout).lower()
-    if any(x in message for x in ("manifest unknown", "no such manifest", "manifest_unknown", "not found")):
-        return False
-    raise RuntimeError("Não foi possível verificar a imutabilidade de " + reference + ". Confira autenticação/permissões GHCR e conectividade. Nenhuma tag será sobrescrita sem essa verificação. " + remote_failure_diagnostic("check-immutable-tag", result))
+    repository, _, tag = reference.rpartition(":")
+    host, _, path = repository.partition("/")
+    endpoint = "https://" + host + "/v2/" + path + "/manifests/" + tag
+    return message in {f"unexpected status from {method} request to {endpoint}: 404 Not Found"
+                       for method in ("HEAD", "GET")}
 
 
 def assert_identity(name, wanted, actual, revision):
@@ -101,25 +101,45 @@ def public_pull_probe(repository, digest):
                 "note": "Verificação anônima inconclusiva: " + type(exc).__name__}
 
 
-def pinned_remote(reference, *, optional=False):
-    """Resolve once, then pull by digest; never trust an alias or a tag alone."""
-    result = run(["docker", "buildx", "imagetools", "inspect", "--raw", reference], capture=True, check=False)
-    if result.returncode:
-        if optional:
+def inspect_remote(reference, *, descriptor=False, publish=False, optional=False):
+    """Retry only registry reads. Once a tag is found its descriptor is required."""
+    stage = "resolve-descriptor" if descriptor else "resolve-manifest"
+    options = [reference, "--format", "{{json .Manifest}}"] if descriptor else ["--raw", reference]
+    command = ["docker", "buildx", "imagetools", "inspect", *options]
+    attempts = 3 if publish else 1
+    for attempt in range(1, attempts + 1):
+        result = run(command, capture=True, check=False)
+        if result.returncode == 0:
+            return result.stdout
+        if optional and not publish:
             print("Cache remoto indisponível; construção e smoke continuam: " + reference, flush=True)
             return None
-        raise RuntimeError("Falha ao resolver manifesto imutável: " + reference + ". " + remote_failure_diagnostic("resolve-manifest", result))
-    raw = result.stdout.strip().encode()
+        diagnostic = remote_failure_diagnostic(stage, result)
+        category = diagnostic["category"]
+        if publish and not descriptor and category == "not-found-reported" and manifest_missing(reference, result):
+            return None
+        if attempt == attempts or category not in {"transport-reported", "rate-limit-reported", "server-error-reported", "unclassified"}:
+            break
+        print(f"Falha na leitura de {reference}. Nova tentativa {attempt + 1}/{attempts}. "
+              + json.dumps(diagnostic, sort_keys=True), flush=True)
+        time.sleep(2 ** attempt)
+    raise RuntimeError("Falha ao verificar a imutabilidade de " + reference + ". " + json.dumps(diagnostic, sort_keys=True))
+
+
+def pinned_remote(reference, *, optional=False, publish=False):
+    """Resolve the tag with Buildx and verify its digest before pulling."""
+    content = inspect_remote(reference, publish=publish, optional=optional)
+    if content is None:
+        return None
+    raw = content.strip().encode()
     data = json.loads(raw)
     if data.get("mediaType") not in ("application/vnd.oci.image.manifest.v1+json", "application/vnd.docker.distribution.manifest.v2+json"):
         raise ValueError("Cache remoto não é uma imagem de plataforma única: " + reference)
     # --raw preserves registry bytes, including a possible final newline.
     # The descriptor's digest is obtained independently, avoiding whitespace normalization.
-    descriptor = run(["docker", "buildx", "imagetools", "inspect", reference, "--format", "{{json .Manifest}}"], capture=True, check=False)
-    if descriptor.returncode:
-        raise RuntimeError("Falha ao resolver descritor imutável: " + reference + ". " + remote_failure_diagnostic("resolve-descriptor", descriptor))
-    digest = json.loads(descriptor.stdout)["digest"]
-    if not DIGEST.fullmatch(digest) or digest not in {"sha256:" + hashlib.sha256(result.stdout.encode()).hexdigest(), "sha256:" + hashlib.sha256(raw).hexdigest()}:
+    descriptor = inspect_remote(reference, descriptor=True, publish=publish)
+    digest = json.loads(descriptor)["digest"]
+    if not DIGEST.fullmatch(digest) or digest not in {"sha256:" + hashlib.sha256(content.encode()).hexdigest(), "sha256:" + hashlib.sha256(raw).hexdigest()}:
         raise ValueError("Digest do manifesto remoto não confere: " + reference)
     return digest
 
@@ -192,12 +212,12 @@ def main():
         for name in IMAGE_NAMES:
             started = time.monotonic()
             image = manifest["images"][name]
-            exists = publish and remote_exists(image["reference"])
-            digest = pinned_remote(image["reference"]) if exists else (pinned_remote(image["reference"], optional=True) if not publish and name != "app" else None)
+            digest = None
+            if publish or name != "app":
+                digest = pinned_remote(image["reference"], publish=publish, optional=not publish)
             cached = handed['images'][name] if handed else None
-            if cached and cached.get('digest'):
-                if not exists or digest != cached['digest']:
-                    raise ValueError("Tag/digest remoto mudou desde validate: " + image['reference'])
+            if cached and cached.get('digest') and digest != cached['digest']:
+                raise ValueError("Tag/digest remoto mudou desde validate: " + image['reference'])
             if digest:
                 pinned = image["repository"] + "@" + digest
                 run(["docker", "pull", "--platform", "linux/amd64", pinned])

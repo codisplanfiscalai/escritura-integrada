@@ -31,7 +31,7 @@ class RemoteDiagnosticsTests(unittest.TestCase):
                     ('unexpected response', 'unclassified', [])]
         for output, category, statuses in examples:
             with self.subTest(output=output):
-                diagnostic = json.loads(images.remote_failure_diagnostic('resolve-manifest', result(1, error=output)))
+                diagnostic = images.remote_failure_diagnostic('resolve-manifest', result(1, error=output))
                 self.assertEqual(category, diagnostic['category'])
                 self.assertEqual(statuses, diagnostic['reported_http_statuses'])
                 self.assertEqual('resolve-manifest', diagnostic['stage'])
@@ -41,7 +41,7 @@ class RemoteDiagnosticsTests(unittest.TestCase):
     def test_no_stdout_stderr_credentials_paths_or_control_bytes_are_logged(self):
         secrets = ['synthetic-private-password', 'synthetic-private-token', 'private-user', '/private/example']
         output = 'HTTP 401 Unauthorized\x1b[31m\nAuthorization: Bearer ' + secrets[1] + '\n' + ' '.join(secrets)
-        diagnostic = images.remote_failure_diagnostic('resolve-manifest', result(1, out=output, error=output))
+        diagnostic = json.dumps(images.remote_failure_diagnostic('resolve-manifest', result(1, out=output, error=output)))
         for value in secrets + ['Authorization', '\x1b', 'Bearer']:
             self.assertNotIn(value, diagnostic)
         self.assertLess(len(diagnostic), 400)
@@ -49,24 +49,59 @@ class RemoteDiagnosticsTests(unittest.TestCase):
     def test_classification_is_bounded_but_digest_identifies_whole_output(self):
         a = result(1, out='x' * 16384, error='HTTP 401 Unauthorized')
         b = result(1, out='x' * 16384, error='HTTP 503 Service Unavailable')
-        da = json.loads(images.remote_failure_diagnostic('resolve-manifest', a))
-        db = json.loads(images.remote_failure_diagnostic('resolve-manifest', b))
+        da = images.remote_failure_diagnostic('resolve-manifest', a)
+        db = images.remote_failure_diagnostic('resolve-manifest', b)
         self.assertEqual('unclassified', da['category'])
         self.assertNotEqual(da['output_sha256'], db['output_sha256'])
 
-    def test_immutable_probe_unknown_errors_fail_closed_once(self):
-        for output in ['HTTP 401 Unauthorized', 'HTTP 503 Unavailable', 'TLS handshake timeout', 'unknown failure']:
+    def test_publish_accepts_only_explicit_missing_manifest_responses(self):
+        endpoint = 'https://ghcr.io/v2/codisplanfiscalai/escritura-integrada-minio/manifests/synthetic-test'
+        for output in ['manifest unknown', 'ERROR: ' + REF + ': not found',
+                       'ERROR: unexpected status from HEAD request to ' + endpoint + ': 404 Not Found']:
             with self.subTest(output=output), patch.object(images, 'run', return_value=result(1, error=output)) as run:
-                with self.assertRaisesRegex(RuntimeError, 'check-immutable-tag'):
-                    images.remote_exists(REF)
-                self.assertEqual(1, run.call_count)
-                self.assertEqual(['docker', 'manifest', 'inspect', REF], run.call_args.args[0])
+                self.assertIsNone(images.pinned_remote(REF, publish=True))
+                self.assertEqual([['docker', 'buildx', 'imagetools', 'inspect', '--raw', REF]],
+                                 [call.args[0] for call in run.call_args_list])
 
-    def test_existing_and_missing_probe_behavior_is_preserved(self):
-        with patch.object(images, 'run', return_value=result(0)):
-            self.assertTrue(images.remote_exists(REF))
-        with patch.object(images, 'run', return_value=result(1, error='manifest unknown')):
-            self.assertFalse(images.remote_exists(REF))
+    def test_authentication_and_unrelated_not_found_errors_do_not_free_a_tag(self):
+        for output in ['HTTP 401 Unauthorized', 'denied: insufficient_scope', 'ERROR: other/image:tag: not found',
+                       'HTTP 404 Not Found', 'failed to authorize: HTTP 404 Not Found',
+                       'unexpected status from GET request to https://ghcr.io/token: 404 Not Found',
+                       'ERROR: ' + REF + ': not found\nHTTP 403 Forbidden']:
+            with self.subTest(output=output), patch.object(images, 'run', return_value=result(1, error=output)) as run:
+                with self.assertRaisesRegex(RuntimeError, 'resolve-manifest'):
+                    images.pinned_remote(REF, publish=True)
+                self.assertEqual(1, run.call_count)
+
+    def test_publication_retries_only_read_commands_and_recovers(self):
+        raw = json.dumps({'mediaType': 'application/vnd.oci.image.manifest.v1+json'})
+        digest = 'sha256:' + hashlib.sha256(raw.encode()).hexdigest()
+        for output in ['HTTP 503 Unavailable', '429 Too Many Requests', 'TLS handshake timeout', 'unknown failure']:
+            responses = [result(1, error=output), result(out=raw),
+                         result(1, error=output), result(out=json.dumps({'digest': digest}))]
+            with self.subTest(output=output), patch.object(images, 'run', side_effect=responses) as run, \
+                    patch.object(images.time, 'sleep') as sleep, redirect_stdout(io.StringIO()):
+                self.assertEqual(digest, images.pinned_remote(REF, publish=True))
+                commands = [call.args[0] for call in run.call_args_list]
+                self.assertEqual([['docker', 'buildx', 'imagetools', 'inspect', '--raw', REF]] * 2
+                                 + [['docker', 'buildx', 'imagetools', 'inspect', REF, '--format', '{{json .Manifest}}']] * 2,
+                                 commands)
+                self.assertEqual(2, sleep.call_count)
+
+    def test_persistent_inconclusive_publication_lookup_fails_closed_after_three_reads(self):
+        with patch.object(images, 'run', return_value=result(1, error='synthetic-private-token')) as run, \
+                patch.object(images.time, 'sleep') as sleep, redirect_stdout(io.StringIO()) as out:
+            with self.assertRaisesRegex(RuntimeError, 'unclassified') as raised:
+                images.pinned_remote(REF, publish=True)
+            self.assertEqual(3, run.call_count)
+            self.assertEqual(2, sleep.call_count)
+            self.assertNotIn('synthetic-private-token', out.getvalue() + str(raised.exception))
+
+    def test_disappearing_descriptor_never_frees_a_tag(self):
+        raw = json.dumps({'mediaType': 'application/vnd.oci.image.manifest.v1+json'})
+        with patch.object(images, 'run', side_effect=[result(out=raw), result(1, error='ERROR: ' + REF + ': not found')]):
+            with self.assertRaisesRegex(RuntimeError, 'resolve-descriptor'):
+                images.pinned_remote(REF, publish=True)
 
     def test_required_manifest_failure_has_diagnostic_no_retry_or_write(self):
         with patch.object(images, 'run', return_value=result(1, error='HTTP 503 Unavailable')) as run:
