@@ -56,7 +56,15 @@ def main():
     assert 'assistant-core' not in resolved['services']['app'].get('depends_on',{})
     mounts=resolved['services']['app']['volumes']
     assert any(m['target']=='/run/assistant' and m['source']=='assistant_transport' and m.get('read_only') for m in mounts)
-    run(['docker','pull',lock['image']])
+    evidence=ROOT/'qa-artifacts/assistant-package';evidence.mkdir(parents=True,exist_ok=True)
+    try:
+        run(['docker','pull',lock['image']])
+    except subprocess.CalledProcessError as exc:
+        # Never include credentials or Docker's complete environment in evidence.
+        denied=any(word in (exc.stderr or '').lower() for word in ('denied','unauthorized','forbidden'))
+        status='registry_access_denied' if denied else 'registry_pull_failed'
+        (evidence/'result.json').write_text(json.dumps({'status':status,'core':lock,'paid_api_calls':0},indent=2)+'\n')
+        raise SystemExit('Core GHCR: acesso de leitura negado. Autorize o repositório consumidor no pacote ou configure CORE_PACKAGES_TOKEN com read:packages.' if denied else 'Core GHCR: não foi possível obter o digest fixado; verifique disponibilidade e existência da imagem.') from None
     unique='assistant-qa-'+uuid4().hex[:10];projects=[unique+'-a',unique+'-b'];offline=unique+':offline'
     run(['docker','tag',lock['image'],offline]);service['image']=offline;service['pull_policy']='never'
     spec={'services':{'assistant-core':service},'networks':{'assistant':{'internal':True},'assistant_inference':{}},

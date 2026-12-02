@@ -17,7 +17,10 @@ onMounted(async()=>{try{await load();if(!active())return;panel=window.ARGWSOpera
   onSettings:state.session.user.role==='admin'?()=>emit('settings'):undefined,
   request:async(path,options)=>{if(!active())throw new DOMException('Contexto alterado','AbortError');const data=await api(`/companies/${fixed.company}/assistant/v2${path}`,{...options,signal:controller.signal,headers:{'X-Assistant-Period':fixed.period}});if(!active())throw new DOMException('Contexto alterado','AbortError');return data;},
   download:async(path,name)=>{if(!active()||!path.startsWith(`/api/companies/${fixed.company}/assistant/v2/artifacts/`))throw Error('Link fora do contexto ativo.');const blob=await api(path.slice(4),{headers:{'X-Assistant-Period':fixed.period},responseType:'blob',signal:controller.signal});if(!active())return;const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();URL.revokeObjectURL(url);}
-});}catch(exc){if(active())error.value=exc.message;}});
+});
+const dialog=root.value.querySelector('.argws-operator');
+dialog.setAttribute('role','dialog');dialog.setAttribute('aria-label','Assistente integrado');dialog.setAttribute('aria-modal','false');
+}catch(exc){if(active())error.value=exc.message;}});
 onUnmounted(()=>{controller.abort();panel?.destroy();if(previousFocus?.isConnected)previousFocus.focus();});
 </script>
-<template><Teleport to="body"><aside aria-label="Assistente integrado" role="dialog" aria-modal="false"><div v-if="error" class="argws-operator argws-dock"><p role="alert">{{error}}</p><button @click="emit('close')">Fechar assistente</button></div><div ref="root"></div></aside></Teleport></template>
+<template><Teleport to="body"><div><div v-if="error" class="argws-operator argws-dock" role="dialog" aria-label="Assistente integrado" aria-modal="false"><p role="alert">{{error}}</p><button @click="emit('close')">Fechar assistente</button></div><div ref="root"></div></div></Teleport></template>
