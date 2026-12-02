@@ -1,130 +1,28 @@
-name: Escriture Monitor multiplataforma
+name: Ensaio da retomada com o binário de referência
 on:
   push:
     branches: [ci/monitor-win-46889235663]
-  workflow_call:
-    inputs:
-      source_sha:
-        type: string
-        required: true
-      core_validated:
-        type: boolean
-        default: false
-  workflow_dispatch:
-  pull_request:
-    paths:
-      - 'monitor/**'
-      - '.github/workflows/monitor-desktop.yml'
 permissions:
   contents: read
+  actions: read
 jobs:
-  desktop-check:
-    name: Verificar interface Windows do Monitor
-    if: github.event_name == 'pull_request'
+  test:
+    name: Windows x86 · disputar a leitura do arquivo de atividade
     runs-on: windows-2022
     timeout-minutes: 10
-    concurrency:
-      group: monitor-pr-${{ github.event.pull_request.number }}
-      cancel-in-progress: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          dotnet-version: '10.0.x'
-      - run: dotnet build monitor/Desktop --nologo
-
-  monitor:
-    name: Windows ${{ matrix.arch }} · serviço, fila e atualização
-    if: github.event_name != 'pull_request'
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [x86]
-    runs-on: windows-2022
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ inputs.source_sha || github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
-        with:
-          dotnet-version: '10.0.x'
-      - if: matrix.arch == 'x64' && !inputs.core_validated
-        run: dotnet run --project monitor/Tests
-      - run: dotnet publish monitor/Desktop/Escriture.Monitor.csproj -c Release -r win-${{ matrix.arch }} --self-contained true -o build/monitor
-      - name: Instalar e abrir o monitor
+          name: Escriture-Monitor-Windows-x86
+          run-id: 46900407656
+          github-token: ${{ github.token }}
+          path: build
+      - name: Reproduzir a retomada após atualização com leitor concorrente
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
-          if (!(Test-Path $nsis)) { choco install nsis -y }
-          python monitor/Installer/build.py build/monitor build/Escriture-Monitor-Windows-${{ matrix.arch }}.exe --arch ${{ matrix.arch }} --makensis "$nsis"
-          if ($LASTEXITCODE) { throw 'Erro ao empacotar.' }
-          $file = [IO.File]::ReadAllBytes((Resolve-Path build/monitor/Escriture.Monitor.exe))
-          $pe = [BitConverter]::ToInt32($file, 0x3c)
-          $expected = if ('${{ matrix.arch }}' -eq 'x86') { 0x014c } else { 0x8664 }
-          if ([BitConverter]::ToUInt16($file, $pe+4) -ne $expected) { throw 'Arquitetura incorreta do executável.' }
-          .\monitor\Tests\windows-service.ps1 -Platform windows-${{ matrix.arch }} -Installer (Resolve-Path build/Escriture-Monitor-Windows-${{ matrix.arch }}.exe)
-          (Get-FileHash build/Escriture-Monitor-Windows-${{ matrix.arch }}.exe).Hash | Set-Content build/SHA256.txt -Encoding ascii
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: Escriture-Monitor-Windows-${{ matrix.arch }}
-          path: |
-            build/Escriture-Monitor-Windows-${{ matrix.arch }}.exe
-            build/SHA256.txt
-          if-no-files-found: error
-
-  cliente:
-    name: ${{ matrix.label }} · instalação e coleta
-    if: github.event_name != 'pull_request' && github.event_name != 'push'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {runner: ubuntu-24.04, platform: linux-amd64, rid: linux-x64, label: Linux-amd64, suffix: deb}
-          - {runner: macos-15, platform: macos-arm64, rid: osx-arm64, label: macOS-arm64, suffix: pkg}
-          - {runner: macos-15-intel, platform: macos-x64, rid: osx-x64, label: macOS-x64, suffix: pkg}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
-    env:
-      PACKAGE: build/Escriture-Monitor-${{ matrix.label }}.${{ matrix.suffix }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ inputs.source_sha || github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
-        with:
-          dotnet-version: '10.0.x'
-      - run: dotnet publish monitor/Client -c Release -r "${{ matrix.rid }}" --self-contained true -o build/monitor
-      - name: Empacotar e executar o cliente instalado
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 monitor/Installer/portable.py "${{ matrix.platform }}" build/monitor "$PACKAGE"
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            sudo dpkg -i "$PACKAGE"
-          else
-            sudo installer -pkg "$PACKAGE" -target /
-          fi
-          escriture-monitor ajuda
-          escriture-monitor listar
-          escriture-monitor ciclo
-          sudo "$(command -v escriture-monitor-servico)" instalar "$(id -un)"
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            systemctl is-active escriture-monitor.service
-          else
-            sudo launchctl print system/br.com.escriture.monitor
-          fi
-          sudo "$(command -v escriture-monitor-servico)" remover
-          python3 -c 'import hashlib, os; print(hashlib.sha256(open(os.environ["PACKAGE"],"rb").read()).hexdigest())' > build/SHA256.txt
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: Escriture-Monitor-${{ matrix.label }}
-          path: |
-            ${{ env.PACKAGE }}
-            build/SHA256.txt
-          if-no-files-found: error
+          $file = Get-Item build/Escriture-Monitor-Windows-x86.exe
+          if ((Get-FileHash $file).Hash -ne (Get-Content build/SHA256.txt -Raw).Trim()) { throw 'Instalador divergente.' }
+          .\monitor\Tests\windows-service.ps1 -Installer $file.FullName -Platform windows-x86
