@@ -1,130 +1,28 @@
-name: Escriture Monitor multiplataforma
+name: Diagnóstico da substituição do arquivo de atividade
 on:
   push:
     branches: [ci/monitor-win-46889235663]
-  workflow_call:
-    inputs:
-      source_sha:
-        type: string
-        required: true
-      core_validated:
-        type: boolean
-        default: false
-  workflow_dispatch:
-  pull_request:
-    paths:
-      - 'monitor/**'
-      - '.github/workflows/monitor-desktop.yml'
 permissions:
   contents: read
 jobs:
-  desktop-check:
-    name: Verificar interface Windows do Monitor
-    if: github.event_name == 'pull_request'
+  compartilhamento:
     runs-on: windows-2022
-    timeout-minutes: 10
-    concurrency:
-      group: monitor-pr-${{ github.event.pull_request.number }}
-      cancel-in-progress: true
+    timeout-minutes: 3
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
-        with:
-          dotnet-version: '10.0.x'
-      - run: dotnet build monitor/Desktop --nologo
-
-  monitor:
-    name: Windows ${{ matrix.arch }} · serviço, fila e atualização
-    if: github.event_name != 'pull_request'
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [x64, x86]
-    runs-on: windows-2022
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: 0b291a9449958c12c6e624a064a00be67a6ffc72
-          persist-credentials: false
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
-        with:
-          dotnet-version: '10.0.x'
-      - if: github.event_name != 'push' && matrix.arch == 'x64' && !inputs.core_validated
-        run: dotnet run --project monitor/Tests
-      - run: dotnet publish monitor/Desktop/Escriture.Monitor.csproj -c Release -r win-${{ matrix.arch }} --self-contained true -o build/monitor
-      - name: Instalar e abrir o monitor
+      - name: Observar o código Win32 com um leitor aberto
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
-          if (!(Test-Path $nsis)) { choco install nsis -y }
-          python monitor/Installer/build.py build/monitor build/Escriture-Monitor-Windows-${{ matrix.arch }}.exe --arch ${{ matrix.arch }} --makensis "$nsis"
-          if ($LASTEXITCODE) { throw 'Erro ao empacotar.' }
-          $file = [IO.File]::ReadAllBytes((Resolve-Path build/monitor/Escriture.Monitor.exe))
-          $pe = [BitConverter]::ToInt32($file, 0x3c)
-          $expected = if ('${{ matrix.arch }}' -eq 'x86') { 0x014c } else { 0x8664 }
-          if ([BitConverter]::ToUInt16($file, $pe+4) -ne $expected) { throw 'Arquitetura incorreta do executável.' }
-          .\monitor\Tests\windows-service.ps1 -Platform windows-${{ matrix.arch }} -Installer (Resolve-Path build/Escriture-Monitor-Windows-${{ matrix.arch }}.exe)
-          (Get-FileHash build/Escriture-Monitor-Windows-${{ matrix.arch }}.exe).Hash | Set-Content build/SHA256.txt -Encoding ascii
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: Escriture-Monitor-Windows-${{ matrix.arch }}
-          path: |
-            build/Escriture-Monitor-Windows-${{ matrix.arch }}.exe
-            build/SHA256.txt
-          if-no-files-found: error
-
-  cliente:
-    name: ${{ matrix.label }} · instalação e coleta
-    if: github.event_name != 'pull_request' && github.event_name != 'push'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {runner: ubuntu-24.04, platform: linux-amd64, rid: linux-x64, label: Linux-amd64, suffix: deb}
-          - {runner: macos-15, platform: macos-arm64, rid: osx-arm64, label: macOS-arm64, suffix: pkg}
-          - {runner: macos-15-intel, platform: macos-x64, rid: osx-x64, label: macOS-x64, suffix: pkg}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
-    env:
-      PACKAGE: build/Escriture-Monitor-${{ matrix.label }}.${{ matrix.suffix }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: 0b291a9449958c12c6e624a064a00be67a6ffc72
-          persist-credentials: false
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
-        with:
-          dotnet-version: '10.0.x'
-      - run: dotnet publish monitor/Client -c Release -r "${{ matrix.rid }}" --self-contained true -o build/monitor
-      - name: Empacotar e executar o cliente instalado
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 monitor/Installer/portable.py "${{ matrix.platform }}" build/monitor "$PACKAGE"
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            sudo dpkg -i "$PACKAGE"
-          else
-            sudo installer -pkg "$PACKAGE" -target /
-          fi
-          escriture-monitor ajuda
-          escriture-monitor listar
-          escriture-monitor ciclo
-          sudo "$(command -v escriture-monitor-servico)" instalar "$(id -un)"
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            systemctl is-active escriture-monitor.service
-          else
-            sudo launchctl print system/br.com.escriture.monitor
-          fi
-          sudo "$(command -v escriture-monitor-servico)" remover
-          python3 -c 'import hashlib, os; print(hashlib.sha256(open(os.environ["PACKAGE"],"rb").read()).hexdigest())' > build/SHA256.txt
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: Escriture-Monitor-${{ matrix.label }}
-          path: |
-            ${{ env.PACKAGE }}
-            build/SHA256.txt
-          if-no-files-found: error
+          $ErrorActionPreference='Stop'
+          $snapshot=Join-Path $env:RUNNER_TEMP 'snapshot.json'
+          $next="$snapshot.tmp"
+          [IO.File]::WriteAllText($snapshot,'pausado')
+          [IO.File]::WriteAllText($next,'ativo')
+          $read=[IO.File]::Open($snapshot,'Open','Read','ReadWrite')
+          try {
+            [IO.File]::Move($next,$snapshot,$true)
+          } catch {
+            $ex=$_.Exception.GetBaseException()
+            Write-Host "MOVE WIN32=$($ex.HResult -band 65535) TYPE=$($ex.GetType().Name)"
+          } finally { $read.Dispose() }
+          [IO.File]::Move($next,$snapshot,$true)
+          if ([IO.File]::ReadAllText($snapshot) -ne 'ativo') { throw 'Estado divergente' }
