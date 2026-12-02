@@ -65,7 +65,7 @@ public sealed class CollectorService : ServiceBase
         string pendingFile = SnapshotFile + ".tmp";
         byte[]? content = JsonSerializer.SerializeToUtf8Bytes(snapshot);
         int delayMs = 100;
-        do
+        while (true)
         {
             try
             {
@@ -77,14 +77,17 @@ public sealed class CollectorService : ServiceBase
                 File.Move(pendingFile, SnapshotFile, true);
                 return;
             }
-            catch (IOException ex) when ((ex.HResult & 0xffff) is 32 or 33)
+            catch (Exception ex) when (
+                (ex is IOException && (ex.HResult & 0xffff) is 32 or 33) ||
+                (content is null && ex is UnauthorizedAccessException && (ex.HResult & 0xffff) == 5))
             {
-                // An open reader can temporarily prevent replacement on Windows.
-                // Retry only the file operation, yielding to the next collection or stop.
+                // Windows also returns ERROR_ACCESS_DENIED when replacing a destination
+                // opened without FILE_SHARE_DELETE. Surface a persistent failure at the next cycle.
+                if (nextCycle.IsCompleted || ct.IsCancellationRequested) throw;
                 await Task.WhenAny(nextCycle, Task.Delay(delayMs, ct));
                 delayMs = Math.Min(1000, delayMs * 2);
             }
-        } while (!nextCycle.IsCompleted && !ct.IsCancellationRequested);
+        }
     }
 
     async Task Run(CancellationToken ct)
