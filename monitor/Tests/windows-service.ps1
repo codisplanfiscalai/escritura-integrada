@@ -13,6 +13,15 @@ function Install {
 function Await-State([scriptblock]$test) {
     $until=(Get-Date).AddSeconds(50)
     do { if (& $test) {return}; Start-Sleep -Milliseconds 500 } while ((Get-Date) -lt $until)
+    # O runner contém apenas os vínculos fictícios deste teste. Nunca imprima empresas.json ou tokens.
+    $service = Get-Service EscritureMonitor -ErrorAction SilentlyContinue
+    $snapshot = $null
+    $activityFile = Join-Path $data 'atividade.json'
+    if (Test-Path -LiteralPath $activityFile) {
+        $snapshot = Get-Content -LiteralPath $activityFile -Raw -ErrorAction Continue | ConvertFrom-Json -ErrorAction Continue
+    }
+    Write-Host "Serviço=$($service.Status) | estado informado=$($snapshot.State) | marcador de pausa=$(Test-Path (Join-Path $data 'pausado'))"
+    if ($snapshot.Activity) { Write-Host "Última atividade na instalação de teste: $($snapshot.Activity[0])" }
     throw "Tempo esgotado: $test"
 }
 Install

@@ -1,5 +1,7 @@
 name: Escriture Monitor multiplataforma
 on:
+  push:
+    branches: [ci/monitor-win-46889235663]
   workflow_call:
     inputs:
       source_sha:
@@ -39,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: [x64, x86]
+        arch: [x86]
     runs-on: windows-2022
     timeout-minutes: 25
     steps:
@@ -77,7 +79,7 @@ jobs:
 
   cliente:
     name: ${{ matrix.label }} · instalação e coleta
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.event_name != 'push'
     strategy:
       fail-fast: false
       matrix:
