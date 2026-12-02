@@ -11,6 +11,7 @@ import json
 import threading
 import time
 from pathlib import Path
+from fastapi import Request
 
 from ._assistant_vendor.argws_assistant.contracts import Context, Fault, Manifest, Operation, fingerprint
 from ._assistant_vendor.argws_assistant.engine import Engine
@@ -99,6 +100,8 @@ class Runtime:
                 store = Store(self.core.db.data_dir / 'assistant', 'escriture')
                 self.cipher = local_cipher(store.root)
                 self.vault = Vault(store, self.cipher)
+                from ._assistant_vendor.argws_assistant.gateway_client import configured_ai
+                self.ai = configured_ai(store)
                 self._store = store
         return self._store
     def resolve(self, binding): return Host(self, binding)
@@ -110,11 +113,24 @@ class Host:
         self.runtime, self.core, self.session = runtime, runtime.core, binding['session']
         self.expected = binding.get('context')
         self.store = runtime.state()
+        self.ai = runtime.ai
         self.manifest = Manifest('escriture', __version__, '2.0.0', OPS,
             sources=({'title': 'Serviços nativos do pacote Escriture', 'path': 'app/core.py', 'version': runtime.native_revision},
                      {'title': 'Livros fiscais e limitações dos modelos', 'path': 'app/report_models.py', 'version': 'native-package'}))
 
     def binding(self): return {'session': self.session, 'context': self.expected}
+
+    def can_configure_ai(self, context):
+        self.authorize(context, None)
+        with self.core.db.read(snapshot=True) as conn:
+            _, user, _ = self.identity(conn)
+        return user['role'] == 'admin'
+
+    def knowledge(self, context, query):
+        self.authorize(context, None)
+        from .assistant_knowledge import DOCUMENTS
+        from ._assistant_vendor.argws_assistant.chat import search_documents
+        return search_documents([item for item in DOCUMENTS if context.business['module'] in item['modules'] or 'all' in item['modules']], query)
 
     def identity(self, conn):
         row = conn.execute('''SELECT s.*,u.username,u.role,u.active FROM sessions s JOIN users u ON u.id=s.user_id
@@ -340,6 +356,9 @@ class Host:
         return self.runtime.vault.put(context, item.content, name=item.name, kind=item.kind,
             conversation=Engine(self.store, self).conversation(context)['id'])
 
+    def authorize_attachments(self, context):
+        self.authorize(context, self.manifest.operation('fiscal.attachments.book'))
+
     def analyze(self, context, ids):
         self.authorize(context, self.manifest.operation('fiscal.attachments.book'))
         results, drafts = [], []
@@ -376,6 +395,19 @@ def register(app, core):
     from ._assistant_vendor.argws_assistant.http import install
     runtime = Runtime(core)
     app.state.assistant_operator = runtime
+    def ai_administrator(request):
+        # Middleware authenticates, checks native admin and CSRF on every request.
+        session = core.session(request.state.token, include_permissions=False)
+        if not session['authenticated'] or session['user']['role'] != 'admin':
+            raise Fault('forbidden', 'Somente a administração pode configurar a IA.', 403)
+        runtime.state()
+        return runtime.ai
+    @app.get('/api/system/assistant/settings')
+    def ai_settings(request: Request):
+        return ai_administrator(request).settings()
+    @app.put('/api/system/assistant/settings')
+    def ai_configure(data: dict, request: Request):
+        return ai_administrator(request).configure(data)
     def resolve(request):
         cid = int(request.path_params['cid'])
         host = Host(runtime, {'session': digest(request.state.token.encode())})

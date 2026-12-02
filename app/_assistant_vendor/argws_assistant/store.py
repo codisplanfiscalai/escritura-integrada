@@ -162,12 +162,12 @@ class Store:
                 'SELECT sequence,event,detail,created_at FROM events WHERE operation_id=? AND owner=? AND scope=? ORDER BY sequence',
                 (ident, context.owner, context.scope))]
 
-    def claim(self, *, lease_seconds=90):
+    def claim(self, *, lease_seconds=90, ident=None):
         """Internal worker API, never exposed as a user listing."""
         clock, lease = time.time(), secrets.token_urlsafe(32)
         with self.transaction() as conn:
-            row = conn.execute('''SELECT * FROM objects WHERE kind='operation' AND
-                (state='queued' OR (state='executing' AND lease_until<?)) ORDER BY created_at,id LIMIT 1''', (clock,)).fetchone()
+            row = conn.execute('''SELECT * FROM objects WHERE kind='operation' AND (? IS NULL OR id=?) AND
+                (state='queued' OR (state='executing' AND lease_until<?)) ORDER BY created_at,id LIMIT 1''', (ident, ident, clock)).fetchone()
             if row is None:
                 return None
             conn.execute("UPDATE objects SET state='executing',lease=?,lease_until=?,attempts=attempts+1,revision=revision+1,updated_at=? WHERE id=?",
@@ -197,7 +197,8 @@ class Store:
             active = conn.execute("""SELECT 1 FROM objects WHERE scope=? AND owner=?
                 AND json_extract(body,'$.conversation')=? AND
                 ((kind='operation' AND state IN ('queued','executing')) OR
-                 (kind='monitor' AND state='active')) LIMIT 1""",
+                 (kind='monitor' AND state='active') OR
+                 (kind='plan' AND state='running' AND updated_at>strftime('%s','now')-300)) LIMIT 1""",
                 (context.scope, context.owner, ident)).fetchone()
             if active:
                 raise Fault('conversation_busy', 'Pause ou conclua as tarefas antes de excluir a conversa.')

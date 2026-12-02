@@ -4,6 +4,7 @@ import {version as applicationVersion} from '../package.json';
 import PwaInstall from './components/PwaInstall.vue';
 import AccountMfa from './components/AccountMfa.vue';
 import InstallationBrand from './components/InstallationBrand.vue';
+import AssistantLauncher from './components/AssistantLauncher.vue';
 
 import {identity,loadIdentity} from './lib/installation-identity.js';
 import WorkspaceTabs from './components/WorkspaceTabs.vue';
@@ -18,11 +19,11 @@ import {needsCertificateAttention} from './lib/certificates';
 import DashboardView from './views/DashboardView.vue';
 
 import {state,company,api,refreshSession,activate,notify,answer,ask,can,moduleNames} from './lib/workspace';import {taxId,normalized} from './lib/format';
-const AssistantCorePanel = defineAsyncComponent(() => state.session?.assistant_enabled
-  ? import('./components/AssistantCorePanel.vue') : import('./components/AssistantOperatorPanel.vue'));
+const AssistantCorePanel = defineAsyncComponent(() => import('./components/AssistantOperatorPanel.vue'));
+const AssistantSettingsView = defineAsyncComponent(() => import('./views/AssistantSettingsView.vue'));
 const assistantOpen = ref(false), workspaceContext = ref(null);
 const assistantLocked = computed(() => !!state.editor || !!state.confirm || state.contextBusy);
-const assistantAvailable = computed(() => state.companyId && ['fiscal','accounting','financial'].includes(state.module));
+const assistantAvailable = computed(() => Boolean(state.companyId));
 watch([() => state.session?.user?.id, () => state.companyId, () => state.period, () => state.module, assistantLocked], () => { assistantOpen.value = false; });
 async function chooseAssistantContext() {
   assistantOpen.value = false;
@@ -119,6 +120,7 @@ const menus=[
 {id:'financial-periods',label:'Competências financeiras',icon:'periods',component:PeriodsView,module:'financial',routine:'financial.periods',props:{module:'financial'}},
 {id:'social-periods',label:'Competências sociais',icon:'periods',component:PeriodsView,module:'social',routine:'social.periods',props:{module:'social'}},
 {id:'installation-identity',label:'Registro do sistema',icon:'settings',component:InstallationIdentityView,module:'system',admin:true,props:{openSection:navigate,openMfa:()=>{accountMfaOpen.value=true;}}},
+{id:'assistant-settings',label:'Assistente · IA',icon:'assistant',component:AssistantSettingsView,module:'system',admin:true},
 {id:'users',label:'Usuários e acessos',icon:'shield',component:UsersView,module:'system',admin:true},
 {id:'postgres-manager',label:'Bases de dados',icon:'layers',component:PostgresManagerView,module:'tools',tool:'postgres'},
 {id:'sqlite-manager',label:'Banco SQLite',icon:'layers',component:SqliteManagerView,module:'tools',tool:'sqlite',admin:true},
@@ -356,12 +358,12 @@ function confirmAction(){if(state.confirm.required&&!confirmInput.value.trim())r
     <div class="connection" :title="'Conectado · '+applicationVersion"><span class="dot green"></span><span :class="{'sr-only':isRail}">Conectado</span><small v-if="!isRail">{{applicationVersion}}</small></div>
   </div>
 </aside><div v-if="mobileMenu" class="sidebar-scrim" @click="mobileMenu=false"></div>
-<AssistantCorePanel v-if="assistantOpen && assistantAvailable" @close="assistantOpen=false"/>
+<AssistantCorePanel v-if="assistantOpen && assistantAvailable" @close="assistantOpen=false" @settings="assistantOpen=false;navigate('assistant-settings')"/>
 <BaseModal v-else-if="assistantOpen" title="Assistente integrado" narrow @close="assistantOpen=false">
   <div class="assistant-welcome"><span class="assistant-avatar"><Icon name="assistant" :size="28"/></span><div><h3>Como podemos começar?</h3><p v-if="!state.companyId">Selecione uma empresa e confira a competência para conversar com o assistente. O atendimento fica vinculado ao seu usuário e ao contexto escolhido.</p><p v-else>O assistente desta versão tem operações nos módulos Fiscal, Contábil e Financeiro. Abra um desses módulos pelo menu para continuar.</p></div></div>
   <template #footer><button class="button" @click="assistantOpen=false">Fechar</button><button v-if="!state.companyId" class="button primary" @click="chooseAssistantContext">Selecionar empresa e competência</button></template>
 </BaseModal>
-<button class="button assistant-launcher" type="button" :disabled="assistantLocked" @click="assistantOpen=true" aria-label="Abrir assistente" aria-haspopup="dialog" :aria-expanded="assistantOpen"><span class="assistant-avatar"><Icon name="assistant" :size="22"/></span><span>Assistente</span></button>
+<AssistantLauncher :key="state.session.user.id" :user="state.session.user.id" :disabled="assistantLocked" :expanded="assistantOpen" @toggle="assistantOpen=!assistantOpen"/>
 <AccountMfa v-if="accountMfaOpen" @close="accountMfaOpen=false"/><div class="workspace"><header class="topbar"><button class="icon-button mobile-only" @click="mobileMenu=true" aria-label="Abrir navegação"><Icon name="menu"/></button><WorkspaceContext ref="workspaceContext"/><button class="global-search" @click="search='';searchOpen=true" aria-label="Buscar módulo ou empresa"><Icon name="search"/><span>Buscar no escritório</span><kbd>⌕</kbd></button><div class="user-menu"><span class="user-avatar">{{(state.session.user?.username||state.session.user?.name||'C').slice(0,1).toUpperCase()}}</span><span>{{state.session.user?.username||state.session.user?.name||'Operador'}}</span><button v-if="!state.session.demo" class="icon-button" @click="accountMfaOpen=true" aria-label="Verificação em duas etapas" title="Verificação em duas etapas"><Icon name="shield" :size="17"/></button><button class="icon-button" @click="signOut" aria-label="Sair da aplicação" title="Sair"><Icon name="logout" :size="17"/></button></div></header>
 <div v-if="state.session.demo" class="demo-banner"><Icon name="info" :size="14"/><span>Ambiente de demonstração · dados fictícios</span><span>Faça os testes sem usar documentos reais.</span></div>
 <WorkspaceTabs :tabs="visibleTabs" :active-id="state.tab" :locked="!!state.editor||!!state.confirm||state.contextBusy" @navigate="navigate" @close="closeTab" @close-others="closeOtherTabs"><div v-if="state.companyId" class="context-locks"><span>{{moduleNames[state.module]}} · {{state.period.slice(0,4)}}</span><span>{{state.contextPreferences.month?`Competência sugerida: ${state.contextPreferences.month}/${state.period.slice(0,4)}`:'Competência livre'}}{{state.contextPreferences.year?' · Ano fixado':''}}</span></div></WorkspaceTabs>

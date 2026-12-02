@@ -8,6 +8,7 @@ import sys
 import zipfile
 from pathlib import Path
 
+from assistant_distribution import lock as assistant_lock
 from image_tools import ROOT, SERVICE_IMAGE_NAMES, read_json, sha256_file, validate_manifest, write_json
 
 
@@ -75,6 +76,13 @@ def package(manifest, output_dir, root=ROOT):
             "COFRE_A1.md": (root / "docs/COFRE_A1_DOCKER.md").read_bytes(),
             "THIRD-PARTY.md": (root / "docker/THIRD-PARTY.md").read_bytes(),
         }
+        core = assistant_lock(root)
+        offline = release_compose(manifest)
+        for item in offline['services'].values(): item['pull_policy'] = 'never'
+        offline['services']['assistant-core'] = {'image': core['image'].split('@')[0]+':'+core['version'], 'pull_policy': 'never'}
+        files['compose.offline.yaml'] = (json.dumps(offline, indent=2)+'\n').encode()
+        files['assistant-image.lock.json'] = (json.dumps(core, indent=2)+'\n').encode()
+        files['ASSISTENTE.md'] = (root/'docs/assistant/IA-API.md').read_bytes()
         # Allowlist fechada: não inclui app/, banco, `.env` local, logs ou material recuperado.
         archive = output_dir / (stem + ".zip")
         temp = archive.with_suffix(".zip.part")

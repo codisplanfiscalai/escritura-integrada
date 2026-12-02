@@ -12,7 +12,8 @@ def verify(package_root=None):
         raise Fault('core_integrity', 'O pacote do assistente não contém trava de integridade.', 503)
     lock = json.loads(lock_path.read_text())
     files = lock['files']
-    if lock.get('version') != '0.3.0' or lock.get('manifest') != '2.0':
+    from . import __version__
+    if lock.get('version') != __version__ or lock.get('manifest') != '2.0':
         raise Fault('core_incompatible', 'Versão do assistente incompatível com o adaptador.', 503)
     for name, digest in files.items():
         path = root / name

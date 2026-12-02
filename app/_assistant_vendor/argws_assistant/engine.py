@@ -45,12 +45,20 @@ class Engine:
 
     def catalog(self, context):
         self.check(context)
-        return {'manifest_version': '2.0', 'core_version': '0.3.0', 'application': context.application,
+        from . import __version__
+        ai = {'enabled': False, 'configured': False, 'provider': 'openai', 'model': '', 'voice_enabled': False, 'allow_data': False}
+        if getattr(self.host, 'ai', None) is not None:
+            try:
+                ai.update(self.host.ai.settings())
+            except Fault as error:
+                ai['error'] = error.detail
+        return {'manifest_version': '2.0', 'core_version': __version__, 'application': context.application,
                 'context': context.business, 'installation': context.installation,
                 'operations': [op.public() for op in self.host.manifest.operations
                                if op.available and self.host.can_view(context, op.id)],
-                'sources': list(self.host.manifest.sources), 'inference': 'local_rules',
-                'remote_provider_enabled': False, 'automatic_approval_enabled': False}
+                'sources': list(self.host.manifest.sources), 'inference': 'openai' if ai['enabled'] else 'unconfigured',
+                'ai': ai, 'can_configure': bool(getattr(self.host, 'can_configure_ai', lambda _c: False)(context)),
+                'remote_provider_enabled': ai['enabled'], 'automatic_approval_enabled': False}
 
     def conversation(self, context):
         self.check(context)
@@ -62,19 +70,40 @@ class Engine:
         if kind not in {'message', 'attachment', 'operation', 'monitor', 'notification', 'artifact'}:
             raise Fault('invalid_kind', 'Consulta não disponível.', 404)
         rows = self.store.list(context, kind, limit=limit)
-        return [row for row in rows if self.host.can_view(context, row.get('operation'))]
+        visible = []
+        for row in rows:
+            try:
+                self._visible(context, kind, row)
+                visible.append(row)
+            except Fault:
+                pass
+        return visible
+
+    def _visible(self, context, kind, row):
+        if not self.host.can_view(context, row.get('operation')):
+            raise Fault('private_not_found', 'Registro não encontrado neste usuário e contexto.', 404)
+        if row.get('operation'):
+            self.check(context, self.host.manifest.operation(row['operation']), row.get('arguments'))
+        if kind == 'attachment' and hasattr(self.host, 'authorize_attachments'):
+            self.host.authorize_attachments(context)
+        if kind == 'message' and row.get('role') == 'assistant':
+            for access in row.get('accesses', []):
+                self.check(context, self.host.manifest.operation(access['operation']), access['arguments'])
+            for ident in row.get('operations', []):
+                self.get(context, 'operation', ident)
+            if row.get('analyses') and hasattr(self.host, 'authorize_attachments'):
+                self.host.authorize_attachments(context)
 
     def get(self, context, kind, ident):
         self.check(context)
         row = self.store.get(context, kind, ident)
-        operation = row.get('operation')
-        if not self.host.can_view(context, operation):
-            raise Fault('private_not_found', 'Registro não encontrado neste usuário e contexto.', 404)
-        if operation:
-            self.check(context, self.host.manifest.operation(operation), row.get('arguments'))
+        self._visible(context, kind, row)
         return row
 
-    def message(self, context, text, attachments=()):
+    def message(self, context, text, attachments=(), *, client_key=None, share_data=False):
+        if getattr(self.host, 'ai', None) is not None:
+            from .chat import respond
+            return respond(self, context, text, attachments, client_key=client_key, share_data=share_data)
         self.check(context)
         if not isinstance(text, str) or not 1 <= len(text.strip()) <= 8_000 or len(attachments) > 100:
             raise Fault('invalid_message', 'Informe uma mensagem de até 8.000 caracteres.', 422)
@@ -176,8 +205,8 @@ class Engine:
         return self.store.change(context, 'operation', ident, revision, update, event=target)
 
     @staticmethod
-    def run_one(store, resolve_host):
-        job = store.claim()
+    def run_one(store, resolve_host, *, ident=None):
+        job = store.claim(ident=ident)
         if not job:
             return False
         context = Context(**job['_private']['context'])
