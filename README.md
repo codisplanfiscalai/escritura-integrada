@@ -6,6 +6,8 @@ Aplicação única de escrituração fiscal, contábil e financeira para o escri
 
 [Releases estáveis](https://github.com/codisplanfiscalai/escritura-integrada/releases/latest) · [Pré-release contínua](https://github.com/codisplanfiscalai/escritura-integrada/releases/tag/develop) · [Builds](https://github.com/codisplanfiscalai/escritura-integrada/actions) · [Documentação de deploy](docs/DEPLOY.md)
 
+[Auditoria do escritório: escrituração, paridade com os livros de origem, Federal, Social e agente IA](docs/AUDITORIA_ESCRITORIO.md)
+
 ## DF-e e NFS-e Nacional
 
 No módulo Fiscal, **DF-e** e **NFS-e Nacional** têm menus e views próprios para o acervo da empresa ativa, emitidas/recebidas, versões, XMLs, recibos e CSVs de documentos/recepções. A1 e ambientes ficam em **Cadastro → Empresas → Recepção fiscal**. Receber ou baixar não escritura; integração e revisão são etapas distintas em Importações fiscais.

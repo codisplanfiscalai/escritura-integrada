@@ -46,27 +46,33 @@ const docs=[
  {id:4,period:'2026-09',number:'SET-C',partner_name:'Cliente',direction:'outgoing',status:'booked',document_state:'cancelled',total_cents:0},
 ];
 const zero={documents:0,review:0,booked:0,totalCents:0};
-function settle(requests,documents){for(const r of requests)r.resolve(r.url.includes('/documents?')?documents:[]);}
+function settle(requests,documents){
+ for(const r of requests){
+  const url=new URL(r.url,'https://fixture.invalid'), period=url.searchParams.get('period'), year=url.searchParams.get('year');
+  r.resolve(r.url.includes('/documents?')?documents.filter(d=>(!period||d.period===period)&&(!year||d.period.startsWith(year+'-'))):[]);
+ }
+}
+async function respond(requests,documents){await flush();settle(requests,documents);await flush();}
 function summary(v,expected){assert.deepEqual(v.documentSummary.value,expected);assert.equal(v.documentSummary.value.documents,v.filtered.value.length);}
 test('cartões fiscais acompanham competências, filtros combinados e consulta vazia',async()=>{
  const h=await harness('DocumentsView'),v=h.view;
  try{
   h.state.contextPreferences.month='09';await flush();settle(h.requests,docs);await flush();
   summary(v,{documents:3,review:1,booked:2,totalCents:5000});
-  v.monthFilter.value='08';await flush();summary(v,{documents:1,review:1,booked:0,totalCents:1000});assert.match(v.exportUrl.value,/month=08/);
-  v.monthFilter.value='10';await flush();summary(v,zero);assert.equal(v.visible.value.length,0);
-  v.monthFilter.value='09';v.direction.value='outgoing';await flush();summary(v,{documents:2,review:1,booked:2,totalCents:2000});
+  v.monthFilter.value='08';await respond(h.requests,docs);summary(v,{documents:1,review:1,booked:0,totalCents:1000});assert.match(v.exportUrl.value,/month=08/);
+  v.monthFilter.value='10';await respond(h.requests,docs);summary(v,zero);assert.equal(v.visible.value.length,0);
+  v.monthFilter.value='09';v.direction.value='outgoing';await respond(h.requests,docs);summary(v,{documents:2,review:1,booked:2,totalCents:2000});
   v.query.value='cliente a';await flush();summary(v,{documents:1,review:1,booked:1,totalCents:2000});
   v.query.value='';v.status.value='cancelled';await flush();summary(v,{documents:1,review:0,booked:1,totalCents:0});
   v.status.value='pending';await flush();summary(v,zero);
-  v.status.value='';v.direction.value='';v.monthFilter.value='';await flush();summary(v,{documents:4,review:2,booked:2,totalCents:6000});
-  assert.equal(h.requests.length,7,'local filters do not refetch annual data');
+  v.status.value='';v.direction.value='';v.monthFilter.value='';await respond(h.requests,docs);summary(v,{documents:4,review:2,booked:2,totalCents:6000});
+  assert.deepEqual(h.requests.map(r=>{const p=new URL(r.url,'https://fixture.invalid').searchParams;assert.equal(p.get('goods_only'),'true');return p.get('period')||p.get('year')}),['2026-11','2026-09','2026-08','2026-10','2026-09','2026']);
  }finally{h.close();}
 });
 test('cartões incluem outras páginas e navegação preserva o mês selecionado',async()=>{
  const h=await harness('DocumentsView',{}, {keepAlive:true}),v=h.view;
  try{
-  v.monthFilter.value='09';const many=Array.from({length:60},(_,id)=>({...docs[1],id:id+1}));settle(h.requests,many);await flush();
+  v.monthFilter.value='09';const many=Array.from({length:60},(_,id)=>({...docs[1],id:id+1}));await respond(h.requests,many);
   summary(v,{documents:60,review:60,booked:60,totalCents:120000});assert.equal(v.visible.value.length,50);
   v.page.value=2;await flush();assert.equal(v.visible.value.length,10);summary(v,{documents:60,review:60,booked:60,totalCents:120000});
   h.shown.value=false;await flush();h.shown.value=true;await flush();settle(h.requests,many);await flush();assert.equal(v.monthFilter.value,'09');summary(v,{documents:60,review:60,booked:60,totalCents:120000});
@@ -81,7 +87,7 @@ test('troca de empresa e exercício limpa cartões e ignora respostas antigas',a
   settle(old,docs);await flush();summary(v,{documents:1,review:1,booked:1,totalCents:7000});
   h.state.refresh++;await flush();const stale=h.requests.slice(old.length+next.length);
   h.state.period='2027-09';await flush();summary(v,zero);const current=h.requests.slice(old.length+next.length+stale.length);
-  settle(current,[]);await flush();settle(stale,docs);await flush();summary(v,zero);assert.match(current[0].url,/year=2027/);
+  settle(current,[]);await flush();settle(stale,docs);await flush();summary(v,zero);assert.match(current[0].url,/period=2027-09/);
  }finally{h.close();}
 });
 test('template usa os quatro totalizadores da consulta filtrada',async()=>{
@@ -98,7 +104,8 @@ test('mudanças rápidas de filtros durante resposta pendente usam a última sel
   settle(h.requests,docs);await flush();summary(v,{documents:1,review:1,booked:1,totalCents:2000});
   const params=new URL(v.exportUrl.value,'https://fixture.invalid').searchParams;
   assert.equal(params.get('month'),'09');assert.equal(params.get('direction'),'outgoing');assert.equal(params.get('status'),'booked');assert.equal(params.get('query'),'SET-A');
-  assert.equal(h.requests.length,7,'rapid filters remain local');
+  assert.equal(h.requests.length,2,'only the initial month and the last selected month were fetched');
+  assert.equal(params.get('goods_only'),'true');
   v.monthFilter.value='08';v.query.value='';v.direction.value='';v.status.value='';v.monthFilter.value='10';await flush();summary(v,zero);assert.equal(v.visible.value.length,0);
  }finally{h.close();}
 });

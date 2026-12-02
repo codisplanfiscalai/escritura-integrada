@@ -447,11 +447,11 @@ def create_app(data_dir=None, demo=False):
         return core.reverse_journal(cid, item_id, payload, actor(request))
 
     @application.get("/api/companies/{cid}/documents")
-    def documents(cid: int, request: Request, period: str | None = None, year: int | None = None):
+    def documents(cid: int, request: Request, period: str | None = None, year: int | None = None, goods_only: bool = False):
         if year:
             check_period(request,f'{year:04d}-01')
-            return core.documents(cid, year=year)
-        return core.documents(cid, active_period(request, period))
+            return core.documents(cid, year=year, goods_only=goods_only)
+        return core.documents(cid, active_period(request, period), goods_only=goods_only)
 
     @application.post("/api/companies/{cid}/documents", status_code=201)
     def create_document(cid: int, request: Request, payload: dict[str, Any] = Body(...)):

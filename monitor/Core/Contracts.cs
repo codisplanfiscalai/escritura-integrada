@@ -21,14 +21,21 @@ public static class Content
     public static async Task<byte[]> Read(Stream stream, int limit, CancellationToken ct)
     {
         using var buffer = new MemoryStream();
-        byte[] part = new byte[32768];
-        int n;
-        while ((n = await stream.ReadAsync(part, ct)) > 0)
-        {
-            if (buffer.Length + n > limit) throw new InvalidDataException("Conteúdo excede o limite de tamanho.");
-            buffer.Write(part, 0, n);
-        }
+        await CopyBounded(stream, buffer, limit, ct);
         return buffer.ToArray();
+    }
+
+    internal static async Task<int> CopyBounded(Stream input, Stream output, int limit, CancellationToken ct)
+    {
+        byte[] part = new byte[32768];
+        int total = 0, n;
+        while ((n = await input.ReadAsync(part, ct)) > 0)
+        {
+            if (n > limit - total) throw new InvalidDataException("Conteúdo excede o limite de tamanho.");
+            output.Write(part, 0, n);
+            total += n;
+        }
+        return total;
     }
 }
 

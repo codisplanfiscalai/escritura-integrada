@@ -81,12 +81,33 @@ try
     File.WriteAllBytes(xml, raw);
     string zip = Path.Combine(temp,"pacote.zip");
     using (var package = ZipFile.Open(zip,ZipArchiveMode.Create))
-    using (var stream = package.CreateEntry("pasta/duplicado.xml").Open()) stream.Write(raw);
+    {
+        using (var attachment = package.CreateEntry("pasta/relatorio.pdf").Open())
+            attachment.Write(new byte[3 * 1024 * 1024]);
+        using var stream = package.CreateEntry("pasta/duplicado.xml").Open(); stream.Write(raw);
+    }
     foreach (var file in new[]{xml,zip}) File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(-2));
     await new Folders().Scan(profile,queue,msg => throw new Exception(msg),ct);
     Assert(queue.Recent().Count == 1 && queue.Next()!.Data.SequenceEqual(raw), "deduplicação XML + ZIP");
     using (var reopened = new Queue(path)) Assert(reopened.Next()!.Hash == Content.Hash(raw),"fila após reiniciar");
     Assert(File.Exists(xml) && File.Exists(zip),"originais");
+    string limitDir = Directory.CreateDirectory(Path.Combine(temp, "teste-limite")).FullName;
+    string larger = Path.Combine(limitDir, "anexos.zip");
+    using (var package = ZipFile.Open(larger, ZipArchiveMode.Create))
+    {
+        var block = new byte[1024 * 1024];
+        foreach (var name in new[]{"a.pdf","b.pdf"})
+        {
+            using var part = package.CreateEntry(name, CompressionLevel.Fastest).Open();
+            for (int i=0; i<32; i++) part.Write(block);
+        }
+        using var over = package.CreateEntry("excedente.xml").Open(); over.Write(raw);
+    }
+    File.SetLastWriteTimeUtc(larger,DateTime.UtcNow.AddMinutes(-2));
+    var warnings = new List<string>();
+    await new Folders().Scan(profile with {Folders=[limitDir]},queue,warnings.Add,ct);
+    Assert(warnings.Count==1 && warnings[0].Contains("limite") && queue.Recent().Count==1, "anexos contam para o limite acumulado sem entrar na fila");
+
     bool failed=false;
     try { queue.SavePage("CT-e",new(8,TimeSpan.Zero,[new("nova.xml",[1]),new("vazio.xml",[])])); }
     catch (InvalidDataException) { failed=true; }
