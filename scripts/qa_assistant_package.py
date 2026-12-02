@@ -61,7 +61,12 @@ def main():
         run(['docker','pull',lock['image']])
     except subprocess.CalledProcessError as exc:
         # Never include credentials or Docker's complete environment in evidence.
-        denied=any(word in (exc.stderr or '').lower() for word in ('denied','unauthorized','forbidden'))
+        detail='\n'.join((exc.stderr or exc.stdout or '').splitlines()[-3:])[:1200]
+        detail=re.sub(r'(?:ghp_|ghs_|github_pat_)[A-Za-z0-9_]+','[redacted]',detail)
+        detail=re.sub(r'(?i)(Bearer|Basic)\s+[^\s]+',r'\1 [redacted]',detail)
+        detail=re.sub(r'(https?://[^?\s]+)\?[^\s]+',r'\1',detail)
+        denied=any(word in detail.lower() for word in ('denied','unauthorized','forbidden','authentication required','403','401'))
+        print('Registry pull diagnostic:',detail)
         status='registry_access_denied' if denied else 'registry_pull_failed'
         (evidence/'result.json').write_text(json.dumps({'status':status,'core':lock,'paid_api_calls':0},indent=2)+'\n')
         raise SystemExit('Core GHCR: acesso de leitura negado. Autorize o repositório consumidor no pacote ou configure CORE_PACKAGES_TOKEN com read:packages.' if denied else 'Core GHCR: não foi possível obter o digest fixado; verifique disponibilidade e existência da imagem.') from None

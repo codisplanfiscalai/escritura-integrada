@@ -2,9 +2,9 @@
   "files": {
     "__init__.py": "e9fe878d29b0573a1c342c9c4623b2f82a597ab3791123e77da12dde938c7930",
     "ai.py": "2b77bfcaea8dcc54ff65ff8004c186d04dd349f9dcdb515b054a5a4d4cb291c9",
-    "assets/launcher.js": "076c3c496350f8e1cfb55d72a2f12d1fcced423522f5b9bb35944314ecb1c37a",
+    "assets/launcher.js": "2ee5a1c522b1ed0383007ad64fdaa50451c2010b9767500ab6e6abd4754ef606",
     "assets/operator.css": "7875b5935408f07b0a106be11926da784174270fb84de8dc9c5a73b82885e241",
-    "assets/operator.js": "7790e6c7a9184dd0ad9f5987054c0121f6c72f4dade1e95f94724ca2d58c7395",
+    "assets/operator.js": "15074c9db77015d093d40cd2dab8b6298d7e95e54bc53879fa90d9e30e6958d8",
     "assets/settings.js": "4f7ee6415980befe49fb0afaa4ff93b8afdc5aa63416b5949cab9421634473f8",
     "attachments.py": "8cfdfb8f66a93fe386d772b282dd38a4fbee0ec948a6cf87c8bd4afea375e1c4",
     "chat.py": "48ed5bc9c1b8bc8c4ae22085c86ad49b0998197012da01604f4aabae48f6273d",
@@ -21,8 +21,8 @@
   },
   "manifest": "2.0",
   "repository": "https://github.com/wkarts/ARGWS-Assistant-CORE",
-  "revision": "079a177f7b634e3c8ebd1ac582ace5c193abcc52",
+  "revision": "28e75d9d1a0e6dc4cdbedca08339a82a031b85cf",
   "schema": 1,
-  "sha256": "a953137c86a2e9a5414b6097b30448b58c080c9492c4756c4ff5da5a3e932497",
+  "sha256": "798b6f691adb2b2d3baa99310a755bfda8fa3f541c30142f8377c541f01a3821",
   "version": "0.4.0"
 }

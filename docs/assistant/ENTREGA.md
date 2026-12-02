@@ -4,7 +4,7 @@ Esta revisão entrega infraestrutura e fluxos nativos testados, mas **não concl
 
 ## Pacote integrado
 
-O Core 0.4.0 vem no serviço OCI privado e no SDK `app/_assistant_vendor`, contrato 2.0, commit `079a177f7b634e3c8ebd1ac582ace5c193abcc52` e SHA-256 agregado `a953137c86a2e9a5414b6097b30448b58c080c9492c4756c4ff5da5a3e932497`. O mesmo conteúdo é distribuído pelo PIGE360. O Compose normal inclui o Core por digest em `deploy/assistant-image.lock.json`, sem porta pública e com volumes exclusivos. O perfil desktop usa o mesmo SDK no processo. Não há servidor central, clone manual nem download de código/modelo a cada inicialização. Veja [IA-API.md](IA-API.md).
+O Core 0.4.0 vem no serviço OCI privado e no SDK `app/_assistant_vendor`, contrato 2.0, commit `28e75d9d1a0e6dc4cdbedca08339a82a031b85cf` e SHA-256 agregado `798b6f691adb2b2d3baa99310a755bfda8fa3f541c30142f8377c541f01a3821`. O mesmo conteúdo é distribuído pelo PIGE360. O Compose normal inclui o Core por digest em `deploy/assistant-image.lock.json`, sem porta pública e com volumes exclusivos. O perfil desktop usa o mesmo SDK no processo. Não há servidor central, clone manual nem download de código/modelo a cada inicialização. Veja [IA-API.md](IA-API.md).
 
 Os arquivos ficam no volume de dados nativo, subdiretório `assistant/`. O backend usa a sessão autenticada, empresa, matriz, módulo, competência e ambientes NF-e/NFS-e. Originais são cifrados, e conversas, aprovações, fila e resultados são privados por usuário/contexto. Uma tarefa não acompanha o usuário ao trocar de empresa ou competência. Uma instalação nova gera identidade e chave exclusivas.
 
@@ -37,7 +37,7 @@ Ordem de incorporação proposta: Core #3 → esta atualização do Escriture e 
 
 ## Revisão de conversa por API — 2026-12-02
 
-Core 0.4: 54 testes e smoke HTTP; [CI do commit fixado aprovado](https://github.com/wkarts/ARGWS-Assistant-CORE/actions/runs/46968773223), incluindo Chromium desktop/móvel, Docker e publicação candidata GHCR. Protocolo OpenAI controlado nos testes, sem consumo pago. A imagem é candidata de homologação, não release estável.
+Core 0.4: 54 testes e smoke HTTP; [CI do commit fixado aprovado](https://github.com/wkarts/ARGWS-Assistant-CORE/actions/runs/46982055073), incluindo Chromium desktop/móvel, Docker e publicação candidata GHCR. Protocolo OpenAI controlado nos testes, sem consumo pago. A imagem é candidata de homologação, não release estável.
 
 O pacote inclui o mesmo SHA/digest nos dois sistemas. `qa_assistant_package.py` valida serviço retirado do Compose normal, duas instalações, HMAC, indisponibilidade, recarga offline e persistência. O resultado desse teste no host depende de acesso de leitura ao pacote GHCR e deve ser conferido no CI deste commit. A publicação do Core ocorreu; download anônimo retornou 401. Para CI privado, autorize o repositório consumidor no pacote ou configure o segredo `CORE_PACKAGES_TOKEN` com leitura. Não coloque esse token no produto.
 
