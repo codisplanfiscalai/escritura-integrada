@@ -1,15 +1,15 @@
 <script setup>
-import {computed,ref,watch} from 'vue';
+import {computed,onUnmounted,ref,watch} from 'vue';
 import {api,can,captureContext,navigate,scope,state} from '../lib/workspace';
-const props=defineProps({source:String});
-const emit=defineEmits(['prepared','update:source']);
-const methods=[['file','Arquivo'],['all','Todo o acervo'],['dfe','DF-e'],['adn','NFS-e / ADN'],['nfstock','NF-Stock'],['monitor','Monitor e ERP'],['svrs','NFC-e BA / SVRS']];
+const props=defineProps({source:String,label:String});
+const emit=defineEmits(['prepared']);
 const routes={dfe:'dfe',adn:'nfse-national',nfstock:'nfstock'};
 const rows=ref([]),keys=ref([]),offset=ref(0),size=ref(30),more=ref(false),term=ref(''),query=ref('');
 const busy=ref(false), error=ref(''), notice=ref(''), attachment=ref(''), picker=ref(null);
 const allowed=computed(()=>can('fiscal.imports','import'));
 const eligible=r=>r.xml_hash && !r.already_booked && !r.cancelled && !r.service_event;
 let generation=0;
+onUnmounted(()=>{ generation++; });
 async function load(){
   const seq=++generation;
   keys.value=[];rows.value=[];error.value='';notice.value='';attachment.value='';more.value=false;busy.value=false;
@@ -39,11 +39,10 @@ async function upload(event){
 }
 </script>
 <template>
-  <section class="sources"><label>Origem da importação<select :value="source" @change="emit('update:source',$event.target.value)"><option v-for="[id,name] in methods" :key="id" :value="id">{{name}}</option></select></label>
-    <template v-if="source!=='file'">
-      <div class="panel"><div class="panel-heading"><h2>{{methods.find(m=>m[0]===source)?.[1]}}</h2>
+  <section class="sources">
+      <div class="panel"><div class="panel-heading"><h2>{{label}}</h2>
         <a v-if="source==='svrs'" class="button outline" href="https://dfe-portal.svrs.rs.gov.br/NFCESSL/DownloadXMLDFe" target="_blank" rel="noopener noreferrer">Abrir download oficial da SVRS ↗</a>
-        <button v-if="routes[source] && (source!=='nfstock'||can('system.integrations'))" class="button" @click="navigate(routes[source])">Abrir {{methods.find(m=>m[0]===source)[1]}}</button></div>
+        <button v-if="routes[source] && (source!=='nfstock'||can('system.integrations'))" class="button" @click="navigate(routes[source])">Abrir {{label}}</button></div>
         <div class="panel-body"><p v-if="source==='svrs'">Chaves de NFC-e emitidas por estabelecimentos baianos desta empresa, em grupos de 10. Copie a chave, autentique-se no portal e anexe o XML autorizado. Arquivos recebidos pelo Monitor também aparecem ao atualizar.</p>
           <form class="actions" @submit.prevent="search"><label>Documento<input v-model="term" type="search" maxlength="64" placeholder="Número ou chave"></label><button class="button" :disabled="busy">Pesquisar</button><button class="button" type="button" :disabled="busy" @click="load">Atualizar</button></form>
         </div>
@@ -57,7 +56,6 @@ async function upload(event){
         <div class="panel-body actions"><button class="button small" :disabled="busy||!offset" @click="page(-size)">Anterior</button><button class="button small" :disabled="busy||!more" @click="page(size)">Próxima</button>
           <button v-if="allowed" class="button primary" :disabled="busy||!keys.length" @click="prepare">Revisar para escrituração ({{keys.length}})</button></div>
       </div>
-    </template>
   </section>
 </template>
-<style scoped>.sources{display:grid;gap:12px;margin-bottom:16px}.sources>label{max-width:320px}.sources code{overflow-wrap:anywhere;white-space:normal}.sources .actions{flex-wrap:wrap;align-items:end}.sources .panel-body{padding:12px 16px}</style>
+<style scoped>.sources{display:grid;gap:12px;margin-bottom:16px}.sources code{overflow-wrap:anywhere;white-space:normal}.sources .actions{flex-wrap:wrap;align-items:end}.sources .panel-body{padding:12px 16px}</style>
