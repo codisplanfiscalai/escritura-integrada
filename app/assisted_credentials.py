@@ -1,6 +1,8 @@
 """Configuração de CBS por matriz e ambiente, com segredo criptografado."""
 
 import json
+import os
+from pathlib import Path
 import re
 import secrets
 import uuid
@@ -70,7 +72,7 @@ def row(conn, cid, env):
     ).fetchone()
 
 
-def cipher(db, conn, cid, base, env, version, nonce, create):
+def cipher(db, conn, cid, base, env, version, nonce, create, *, purpose="apuracao-cbs"):
     result = conn.execute("SELECT value FROM meta WHERE key='rtc_vault_id'").fetchone()
     if not result:
         if not create:
@@ -81,7 +83,7 @@ def cipher(db, conn, cid, base, env, version, nonce, create):
         key_id = result[0]
     key = CompanyA1Vault(db).key(key_id, create=not result and create)
     aes = AES.new(key, AES.MODE_GCM, nonce=nonce)
-    aes.update(pack(["apuracao-cbs", cid, base, env, version]).encode())
+    aes.update(pack([purpose, cid, base, env, version]).encode())
     return aes
 
 
@@ -105,10 +107,19 @@ def read_secret(db, conn, r):
         ) from None
 
 
+def file_profile(base, env):
+    root = os.environ.get("ESCRITURA_CBS_CREDENTIALS")
+    if root and (Path(root) / (base + "-" + environment(env) + ".json")).is_file():
+        from .assisted_sync import profile
+        return profile(base, env)
+    return {}
+
+
 def public(db, conn, cid, env):
     r = row(conn, cid, env)
     if not r:
-        return {"version": 0, "configured": False, "interval": 0}
+        p = file_profile(company_row(conn, cid)["tax_id"][:8], env)
+        return {k: v for k, v in p.items() if k not in ("client_id","client_secret")} | dict(version=0, configured=bool(p), interval=0)
     if company_row(conn, cid)["tax_id"][:8] != r["base"]:
         return {"version": r["version"], "configured": False, "interval": 0}
     p = read_secret(db, conn, r)
@@ -136,8 +147,8 @@ def save(db, conn, cid, env, payload, actor, uid):
         "services",
     )
     p = {k: payload[k] for k in keys if k in payload and payload[k] != ""}
-    if r and r["base"] == base:
-        old = read_secret(db, conn, r)
+    old = read_secret(db, conn, r) if r and r["base"] == base else ({} if r else file_profile(base, env))
+    if old:
         for k in ("client_id", "client_secret"):
             if k not in p:
                 p[k] = old[k]

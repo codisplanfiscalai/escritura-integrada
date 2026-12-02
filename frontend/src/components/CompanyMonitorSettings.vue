@@ -94,7 +94,7 @@ async function credential(row, revoke) {
         <td>{{row.policy ? (row.policy.mode==='local'?'No computador':'No servidor') : 'Parâmetros do computador'}}
           <small v-if="row.policy?.services.length">{{row.policy.services.join(', ')}}</small></td>
         <td>{{row.last_seen ? new Date(row.last_seen*1000).toLocaleString('pt-BR') : 'Aguardando vínculo'}}</td>
-        <td>{{row.revoked ? 'Revogado' : (row.expires*1000 <= Date.now() ? 'Expirado' : 'Válido até') + ' ' + new Date(row.expires*1000).toLocaleDateString('pt-BR')}}</td>
+        <td>{{row.revoked ? 'Revogado' : row.expires == null ? 'Até revogação' : (row.expires*1000 <= Date.now() ? 'Expirado' : 'Válido até') + ' ' + new Date(row.expires*1000).toLocaleDateString('pt-BR')}}</td>
         <td><div class="actions"><button class="button small" :disabled="busy" @click="edit(row)">{{data.manage && !row.revoked ? 'Configurar' : 'Consultar'}}</button>
           <button v-if="data.manage && !row.revoked" class="button small" :disabled="busy" @click="credential(row,false)">Renovar token</button>
           <button v-if="data.revoke && !row.revoked" class="button small" :disabled="busy" @click="credential(row,true)">Revogar</button></div></td>

@@ -109,6 +109,9 @@ def capture_source(db,conn,cid,raw,name,competence,actor,channel,reference,*,fil
                          'ADN' if channel=='adn' else 'arquivo',establishment=data['target'])
             except (ValueError,DomainError):
                 data['assisted_pending']='Revise identificação, ambiente e totais de IBS/CBS no XML antes de vincular à Apuração Assistida.'
+    if data['kind']=='note' and not data['problem']:
+        from .assisted_originals import fiscal_fingerprint
+        data['fiscal_fingerprint'] = fiscal_fingerprint(raw)
     record(conn,cid,SOURCE,key,dict(data,channel=channel,reference=reference,sha256=sha,file_id=file_id))
     return 'review' if data['problem'] else 'linked'
 
@@ -166,6 +169,29 @@ def read_original(conn,cid,source):
     return row['content']
 
 
+def service_versions(conn, cid, sources):
+    """Return the first reliable copy and all hashes eligible for automatic booking."""
+    if not sources:
+        return {}, set()
+    valid = [s for s in sources if not s.get('problem')] or sources
+    ordered = sorted(valid, key=lambda s: (s['channel'] != 'adn', s['file_id']))
+    hashes = {s['sha256'] for s in valid}
+    if len(hashes) == 1:
+        return ordered[0], hashes
+    from .assisted_originals import fiscal_fingerprint
+    forms = {}
+    for source in valid:
+        try:
+            forms[source['sha256']] = source.get('fiscal_fingerprint') or fiscal_fingerprint(read_original(conn, cid, source))
+        except (DomainError, ValueError):
+            # A missing historical original requires review of this note only.
+            return ordered[0], set()
+    official = {forms[s['sha256']] for s in valid if s['channel']=='adn'}
+    reliable = official or set(forms.values())
+    eligible = {h for h in forms if forms[h] in reliable} if len(reliable)==1 else set()
+    return ordered[0], eligible
+
+
 def payments(conn,cid):
     return {r['document_id']:r['paid'] for r in conn.execute(
         '''SELECT t.document_id,SUM(s.amount_cents) paid FROM titles t
@@ -213,7 +239,8 @@ def collect(core,conn,cid):
         versions=sorted({s['sha256'] for s in sources})
         selection=choices.get(digest([ref,versions]),{})
         sha=selection.get('sha256') or doc.get('source_hash')
-        s=next((s for s in sources if s['sha256']==sha),sources[0] if sources else {})
+        preferred, eligible = service_versions(conn,cid,sources)
+        s=next((s for s in sources if s['sha256']==sha),preferred)
         service={**s.get('service',{}),**doc.get('service_bookkeeping',{})}
         env=s.get('environment',doc.get('environment',''))
         key=s.get('access_key',doc.get('key',''))
@@ -224,7 +251,7 @@ def collect(core,conn,cid):
             kinds={e['event_kind'] for e in related}
             situation='substituted' if 'substituted' in kinds else 'cancelled' if 'cancelled' in kinds else 'event_review'
         issue=s.get('problem') or ''
-        if len(versions)>1 and not selection:
+        if len(versions)>1 and not selection and not eligible:
             issue='Existem versões diferentes. Confira os XMLs e registre a versão escolhida.'
         if related: issue='Evento vinculado. Confira o efeito fiscal e contábil da nota.'
         correction=corrections.get(str(doc.get('id')), {})

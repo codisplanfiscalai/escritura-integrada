@@ -2,13 +2,14 @@
 import { computed } from 'vue';
 import AssistedStatus from './AssistedStatus.vue';
 import Icon from './Icon.vue';
+import {can} from '../lib/workspace';
 import {
   chartStatuses, directions, directionLabel, difference, documentLabel, matching, originLabel,
   returnValue, tone, value, waiting,
 } from '../lib/assisted-presentation';
 
 const props = defineProps({ data: Object });
-const emit = defineEmits(['filter', 'inspect', 'history']);
+const emit = defineEmits(['filter', 'inspect', 'history','imports']);
 const number = new Intl.NumberFormat('pt-BR');
 const totals = computed(() => props.data.totals);
 const distribution = computed(() => props.data.distribution || []);

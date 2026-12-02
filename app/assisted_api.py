@@ -6,7 +6,6 @@ from starlette.concurrency import run_in_threadpool
 
 from .assisted_panel import history, panel
 from .auxiliary import render_danfe
-from .importers import _xml_tree
 from .permissions import effect
 from .cbs_returns import MAX_BYTES
 from .assisted_store import cbs_file, environment, ibs_file, xml_file
@@ -95,6 +94,8 @@ def register_ingestion(app, db, service, bearer):
 
 
 def register(app, core, actor, check_period):
+    from .fiscal_sources import register as register_fiscal_sources
+    register_fiscal_sources(app, core, actor, check_period)
     register_inbox(app, core, actor, check_period)
     register_parameters(app, core.db)
     db = core.db
@@ -142,26 +143,36 @@ def register(app, core, actor, check_period):
                 require(conn, uid, cid, "fiscal.assessments", "create")
             return save(db, conn, cid, env, payload, actor(request), uid)
 
+    @app.get(route + "/ibs/settings")
+    def ibs_settings(cid: int, env: str):
+        from .assisted_ibs_settings import public
+        with db.read() as conn:
+            return public(db, conn, cid, environment(env))
+
+    @app.put(route + "/ibs/settings")
+    def save_ibs_settings(cid: int, env: str, request: Request, payload: dict = Body(...)):
+        from .assisted_ibs_settings import save
+        with db.transaction() as conn:
+            return save(db, conn, cid, environment(env), payload, actor(request))
+
     @app.post(route + "/ibs/enable")
     def enable_ibs(cid: int, env: str, request: Request):
         from .assisted_ibs import register_remote
 
         with db.read() as conn:
-            return register_remote(conn, cid, environment(env))
+            return register_remote(db, conn, cid, environment(env))
 
     @app.post("/integrations/v1/companies/{cid}/assisted/ibs/{env}")
     async def ibs_callback(cid: int, env: str, request: Request):
         import hmac
-        from .assisted_ibs import profile, receive
+        from .assisted_ibs import receive
+        from .assisted_ibs_settings import effective
 
-        p = profile(cid, env)
-        if not hmac.compare_digest(
-            p["token_contrib"].encode(),
-            request.headers.get("tokenContrib", "").encode(),
-        ):
-            raise DomainError("Credencial IBS inválida.", 401)
         raw = await bounded(request)
         with db.transaction() as conn:
+            p = effective(db, conn, cid, environment(env))
+            if not hmac.compare_digest(p["token_contrib"].encode(), request.headers.get("tokenContrib", "").encode()):
+                raise DomainError("Credencial IBS inválida.", 401)
             if company_row(conn, cid)["tax_id"] != p["tax_id"]:
                 raise DomainError("Perfil IBS de outra empresa.", 409)
             receive(conn, cid, env, raw)
@@ -174,47 +185,12 @@ def register(app, core, actor, check_period):
 
     @app.get(route + "/document-auxiliary")
     def preview_auxiliary(cid: int, env: str, doc: str):
-        from .intake import xml_environment
+        from .assisted_originals import reference_xml
 
-        env = environment(env)
         with db.read(snapshot=True) as conn:
             effect(conn,cid,'fiscal.assessments','read')
             effect(conn,cid,'fiscal.assessments','export')
-            items = history(conn,cid,env,doc)
-            originals = {item['hash']:item['id'] for item in items
-                         if item['kind']=='xml' and item['role'] in ('emitido','recebido')}
-            if not originals:
-                raise DomainError('Sem XML completo para visualização neste recorte.',422,'source_unavailable')
-            if len(originals)!=1:
-                raise DomainError('Há versões diferentes do XML. Resolva o conflito antes de visualizar.',409,'source_conflict')
-            sha,fid = next(iter(originals.items()))
-            item = conn.execute('SELECT raw FROM rtc_files WHERE company_id=? AND env=? AND id=?',
-                                (cid,env,fid)).fetchone()
-            raw = bytes(item['raw']) if item else b''
-        if not raw or digest(raw)!=sha:
-            raise DomainError('O XML original não está íntegro ou disponível.',422,'source_unavailable')
-        try:
-            root = _xml_tree(raw)
-        except ValueError:
-            raise DomainError('XML original inválido.',422,'source_unavailable') from None
-        if xml_environment(root) != env:
-            raise DomainError('O ambiente do XML original diverge do recorte selecionado.',422,'source_unavailable')
-        nfe = '{http://www.portalfiscal.inf.br/nfe}'
-        cte = '{http://www.portalfiscal.inf.br/cte}'
-        nfse = '{http://www.sped.fazenda.gov.br/nfse}'
-        if root.tag == nfe+'nfeProc':
-            info = root.find(f'{nfe}NFe/{nfe}infNFe')
-            valid = info is not None and info.get('Id')=='NFe'+doc and info.get('versao')=='4.00' and info.findtext(f'{nfe}ide/{nfe}mod') in {'55','65'}
-        elif root.tag == cte+'cteProc':
-            info = root.find(f'{cte}CTe/{cte}infCte')
-            valid = info is not None and info.get('Id')=='CTe'+doc and info.get('versao')=='4.00' and info.findtext(f'{cte}ide/{cte}mod')=='57'
-        elif root.tag == nfse+'NFSe':
-            info = root.find(nfse+'infNFSe')
-            valid = info is not None and info.get('Id')=='NFS'+doc and root.get('versao') in {'1.00','1.01'}
-        else:
-            valid = False
-        if not valid:
-            raise DomainError('Modelo, versão ou chave do XML sem prévia fiscal compatível.',422,'renderer_not_validated')
+            raw, sha = reference_xml(conn, cid, environment(env), doc)
         pdf,renderer = render_danfe(raw,document_preview=True)
         return Response(pdf,media_type='application/pdf',headers={
             'Content-Disposition': 'inline; filename="documento-fiscal.pdf"',

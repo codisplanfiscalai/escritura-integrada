@@ -5,7 +5,7 @@ from .core import DomainError, digest, iso_date, money, pack, period, text, audi
 from .permissions import require
 from .fiscal_sales_accounting import ensure_sales_open
 from .service_register import (collect, classified_sources, records, SOURCE, DECISION, fiscal_ref, read_original,
-                               establishments, record)
+                               establishments, record, service_versions)
 
 
 def assert_bookable(conn,cid,doc):
@@ -19,7 +19,7 @@ def assert_bookable(conn,cid,doc):
         raise DomainError('Vínculo com o estabelecimento pendente.',409,'service_role')
     if not doc['key']:
         return
-    versions=set()
+    copies=[]
     for source in classified_sources(conn,cid,doc.get('environment'),doc['key']).values():
         if source['environment']!=doc.get('environment'): continue
         if source.get('service',{}).get('substituted_key')==doc['key'] or source['kind']=='event' and source['access_key']==doc['key']:
@@ -27,11 +27,13 @@ def assert_bookable(conn,cid,doc):
         if source['access_key']==doc['key'] and source['kind']=='note' and source.get('target')==target:
             if source.get('problem') and source['sha256']==doc.get('source_hash'):
                 raise DomainError(source['problem'],409,'service_source_review')
-            versions.add(source['sha256'])
+            copies.append(source)
+    versions={s['sha256'] for s in copies}
     if len(versions)>1:
         ref=fiscal_ref(doc['environment'],doc['key'],target,role)
         approved=records(conn,cid,DECISION).get(digest([ref,sorted(versions)]),{})
-        if approved.get('sha256')!=doc.get('source_hash'):
+        eligible = {approved['sha256']} if approved else service_versions(conn,cid,copies)[1]
+        if doc.get('source_hash') not in eligible:
             raise DomainError('Confira as versões e justifique a escolha do XML.',409,'service_version_review')
 
 

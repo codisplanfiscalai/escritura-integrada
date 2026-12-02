@@ -157,7 +157,7 @@ def register(app, db, service, bearer):
     def installations(cid: int, request: Request):
         with db.read() as conn:
             rows = conn.execute(
-                """SELECT s.credential AS id,s.name,s.tax_id,s.last_seen,c.expires,c.revoked,m.version,m.policy,pc.folders
+                """SELECT s.credential AS id,s.name,s.tax_id,s.last_seen,NULLIF(c.expires,-1) AS expires,c.revoked,m.version,m.policy,pc.folders
               FROM sync_installations s JOIN integration_credentials c ON c.id=s.credential
               LEFT JOIN monitor_settings m ON m.credential=s.credential
               LEFT JOIN monitor_computers pc ON pc.credential=s.credential
@@ -201,9 +201,9 @@ def register(app, db, service, bearer):
                 cid,
                 uid,
                 ["assisted:ingest"],
-                2592000,
+                payload.get("expires_in"),
                 payload.get("unit"),
-                connection=conn,
+                connection=conn, per_minute=payload.get("requests_per_minute"),
             )
             ident = result["id"]
             unit = intake.authorized_unit(conn, cid, ident)
@@ -233,7 +233,7 @@ def register(app, db, service, bearer):
                 "delete" if action == "revoke" else "create",
             )
             row = conn.execute(
-                """SELECT c.revoked,s.tax_id FROM integration_credentials c JOIN sync_installations s ON s.credential=c.id
+                """SELECT c.revoked,s.tax_id,c.expires FROM integration_credentials c JOIN sync_installations s ON s.credential=c.id
                                WHERE c.company_id=? AND c.id=?""",
                 (cid, ident),
             ).fetchone()
@@ -242,16 +242,19 @@ def register(app, db, service, bearer):
             result = {"id": ident}
             if action == "rotate":
                 # Revalida a delegação; o ID da instalação continua dono dos recibos.
-                from .integrations import authorize_scope
+                from .integrations import authorize_scope, deadline
 
                 authorize_scope(conn, uid, cid, "assisted:ingest")
                 token = secrets.token_urlsafe(32)
+                expires = row["expires"]
+                if "expires_in" in payload or (expires != -1 and expires <= time.time()):
+                    expires = deadline(payload.get("expires_in"))
                 conn.execute(
                     "UPDATE integration_credentials SET token_hash=?,user_id=?,expires=? WHERE company_id=? AND id=?",
                     (
                         hashlib.sha256(token.encode()).hexdigest(),
                         uid,
-                        time.time() + 2592000,
+                        expires,
                         cid,
                         ident,
                     ),

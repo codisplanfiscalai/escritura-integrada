@@ -42,12 +42,12 @@ def authorize(conn, cid, uid):
 
 
 def save(db, cid, uid, actor, payload):
-    if (set(payload) != {'enabled', 'version', 'rules', 'client_enabled'}
-            or type(payload['enabled']) is not bool or type(payload['client_enabled']) is not bool
+    if (set(payload)-{'nfstock_enabled'} != {'enabled', 'version', 'rules', 'client_enabled'}
+            or type(payload.get('nfstock_enabled',False)) is not bool or type(payload['enabled']) is not bool or type(payload['client_enabled']) is not bool
             or type(payload['version']) is not int):
         raise DomainError('Informe o estado e a versão da configuração de escrituração DF-e.')
     rules = validate_rules(payload['rules'])
-    if (payload['enabled'] or payload['client_enabled']) and not rules:
+    if (payload['enabled'] or payload['client_enabled'] or payload.get('nfstock_enabled')) and not rules:
         raise DomainError('Cadastre ao menos uma regra fiscal para ativar a escrituração automática.')
     with db.transaction() as conn:
         authorize(conn, cid, uid)
@@ -55,13 +55,16 @@ def save(db, cid, uid, actor, payload):
         if old['version'] != payload['version']:
             raise DomainError('A configuração mudou. Atualize o acervo e tente novamente.', 409, 'stale_version')
         updated = {'enabled': payload['enabled'], 'version': old['version'] + 1, 'uid': uid, 'rules': rules, 'client_enabled': payload['client_enabled']}
+        updated['nfstock_enabled'] = payload.get('nfstock_enabled',old.get('nfstock_enabled',False))
+        if updated['nfstock_enabled'] and not rules:
+            raise DomainError('Cadastre uma regra para a escrituração do NF-Stock.')
         write(conn, cid, SETTINGS, PROVIDER, updated)
         audit(conn, cid, actor, 'configure', 'dfe-posting', cid, payload)
         return public(updated)
 
 
 def public(config):
-    return {key: config[key] for key in ('enabled', 'version', 'rules', 'client_enabled')}
+    return {key: config[key] for key in ('enabled', 'version', 'rules', 'client_enabled')} | {'nfstock_enabled':config.get('nfstock_enabled',False)}
 
 
 def validate_rules(rules):
@@ -145,14 +148,15 @@ def client_reference(protocol, position):
 def enqueue_client(conn, batch, position, raw):
     cid, protocol = batch['company_id'], batch['protocol']
     config = settings(conn, cid)
-    if not config['client_enabled']:
+    source = 'nfstock_enabled' if batch['origin']=='NF-Stock' else 'client_enabled'
+    if not config.get(source,False):
         return
     root = _xml_tree(raw)
-    if text(root, 'NFe/infNFe/ide/mod', NFE) != '55' or text(root, 'NFe/infNFe/ide/tpAmb', NFE) != '1':
+    if text(root, 'NFe/infNFe/ide/mod', NFE) not in ('55','65') or text(root, 'NFe/infNFe/ide/tpAmb', NFE) != '1':
         return
     key = client_reference(protocol, position)
     if not row(conn, cid, RESULT, key) and not row(conn, cid, PENDING, key):
-        write(conn, cid, PENDING, key, {'version': config['version'], 'client': True, 'receipt_key': protocol,
+        write(conn, cid, PENDING, key, {'version': config['version'], 'client': True, 'source_setting':source, 'receipt_key': protocol,
               'nsu': position, 'target': batch['establishment'], 'attempts': 0})
 
 
@@ -163,7 +167,7 @@ def job_status(conn, cid, reference):
 
 def active(conn, cid, job):
     config = settings(conn, cid)
-    if not config['client_enabled' if job.get('client') else 'enabled'] or config['version'] != job['version']:
+    if not config.get(job.get('source_setting','client_enabled') if job.get('client') else 'enabled',False) or config['version'] != job['version']:
         raise DomainError('A configuração de escrituração automática mudou. Confira o XML manualmente.', 409)
     authorize(conn, cid, config['uid'])
     target = target_company(conn, cid, job['target'])
@@ -176,22 +180,31 @@ def check_evidence(conn, cid, key, sha):
     indexed = row(conn, cid, EVIDENCE, key) or {}
     if indexed.get('cancelled'):
         raise DomainError('Cancelamento recebido. Confira a situação fiscal do documento.', 409)
-    if indexed.get('conflict'):
-        raise DomainError('Mais de uma versão do XML recebida. Confira os originais.', 409)
-    # Includes client integration and receipts indexed before this feature.
-    evidence_rows = conn.execute("""SELECT DISTINCT f.hash,r.role FROM rtc_rows r
+    rows=conn.execute("""SELECT f.id,f.hash,f.origin,r.role FROM rtc_rows r
         JOIN rtc_files f ON f.id=r.file_id WHERE f.company_id=? AND f.env='beta-producao'
-        AND f.kind='xml' AND r.doc=?""", (cid,key))
-    for seen in evidence_rows:
-        if seen['role'] == 'cancelamento':
-            raise DomainError('Cancelamento recebido. Confira a situação fiscal do documento.', 409)
-        if seen['hash'] != sha and seen['role'] in {'recebido', 'emitido'}:
-            raise DomainError('Há XML de outra versão no acervo ou na integração. Confira os originais.', 409)
+        AND f.kind='xml' AND r.doc=?""",(cid,key)).fetchall()
+    if any(r['role']=='cancelamento' for r in rows):
+        raise DomainError('Cancelamento recebido. Confira a situação fiscal do documento.',409)
+    copies={r['hash']:r['id'] for r in rows if r['role'] in ('emitido','recebido')}
+    if indexed.get('conflict') and len({r['hash'] for r in rows if r['origin']=='recepção'})<2:
+        raise DomainError('Há mais de uma versão na recepção. Confira os originais.',409)
+    if set(copies)-{sha}:
+        from .assisted_originals import fiscal_fingerprint
+        forms={}
+        for h, fid in copies.items():
+            raw=bytes(conn.execute('SELECT raw FROM rtc_files WHERE id=?',(fid,)).fetchone()[0])
+            if digest(raw)!=h:
+                raise DomainError('Integridade do XML divergente.',409)
+            forms[h]=fiscal_fingerprint(raw)
+        official={forms[r['hash']] for r in rows if r['origin']=='recepção' and r['hash'] in forms}
+        reference=official or set(forms.values())
+        if len(reference)!=1 or forms.get(sha) not in reference:
+            raise DomainError('Há mais de uma versão com conteúdo fiscal diferente. Confira os originais.',409)
 
 
 def existing_document(conn, cid, key, direction, target):
     for document in conn.execute("""SELECT id,status,extra_json,period FROM documents
-        WHERE company_id=? AND model='55' AND key=? AND direction=?
+        WHERE company_id=? AND model IN ('55','65') AND key=? AND direction=?
         ORDER BY CASE WHEN status='booked' THEN 0 ELSE 1 END,id""", (cid,key,direction)):
         extra = json.loads(document['extra_json'])
         role = 'recipient' if direction == 'incoming' else 'issuer'

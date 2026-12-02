@@ -64,8 +64,9 @@ def profile(cid, env):
         ) from None
 
 
-def register_remote(conn, cid, env):
-    p = profile(cid, env)
+def register_remote(db, conn, cid, env):
+    from .assisted_ibs_settings import effective
+    p = effective(db, conn, cid, env)
     if p["tax_id"] != company_row(conn, cid)["tax_id"]:
         raise DomainError("Perfil IBS de outra empresa.", 409)
     result = fetch(
@@ -172,7 +173,9 @@ def step(db):
         )
     try:
         cid, env, rid, pid = key
-        p = profile(cid, env)
+        from .assisted_ibs_settings import effective
+        with db.read() as conn:
+            p = effective(db, conn, cid, env)
         url = (
             p["download_template"]
             .replace("{idArq}", quote(pid, safe=""))

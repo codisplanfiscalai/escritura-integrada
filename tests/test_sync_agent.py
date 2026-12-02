@@ -49,6 +49,12 @@ class SyncAgentTests(unittest.TestCase):
         listing = self.client.get(admin)
         self.assertEqual(listing.status_code, 200, listing.text)
         self.assertNotIn(result["token"], listing.text)
+        self.assertIsNone(result["expires_in"])
+        self.assertIsNone(listing.json()["installations"][0]["expires"])
+        policy_url = self.scope("/integrations/credentials/") + result["id"] + "/policy"
+        self.assertEqual(self.client.post(policy_url, json={"expires_in":86400,"requests_per_minute":60}).status_code, 200)
+        initial_expiry = self.client.get(admin).json()["installations"][0]["expires"]
+        self.assertIsNotNone(initial_expiry)
         binding = self.client.get(base + "/binding", headers=h)
         self.assertEqual(binding.status_code, 200, binding.text)
         self.assertEqual(binding.json()["establishment"], self.a["tax_id"])
@@ -98,6 +104,9 @@ class SyncAgentTests(unittest.TestCase):
         ).json()["token"]
         self.assertEqual(self.client.get(base + "/binding", headers=h).status_code, 401)
         h = {"Authorization": "Bearer " + token}
+        self.assertEqual(self.client.get(admin).json()["installations"][0]["expires"], initial_expiry)
+        self.assertEqual(self.client.post(policy_url, json={"expires_in":None,"requests_per_minute":None}).status_code, 200)
+        self.assertIsNone(self.client.get(admin).json()["installations"][0]["expires"])
         self.assertEqual(upload(raw, "outro-nome.xml", h).json()["protocol"], key)
         self.assertEqual(
             self.client.get(base + "/receipts/" + key, headers=h).status_code, 200

@@ -20,7 +20,7 @@ A fonte XML representa o documento informado pelo emissor ou obtido pela recepç
 
 ## CBS por empresa
 
-1. Acesse **Sincronização → Configurar integração CBS** no ambiente desejado. A matriz ou o procurador obtém a credencial no canal da Receita. Confirme no perfil o CPF/CNPJ consumidor que virá em `niConsumidor`.
+1. Acesse **Cadastros → Empresas → Editar → Reforma tributária**, selecione o ambiente e escolha **CBS**. A matriz ou o procurador obtém a credencial no canal da Receita. Confirme no perfil o CPF/CNPJ consumidor que virá em `niConsumidor`.
 2. Informe Client ID, Client Secret e o endereço da API correspondente ao serviço autorizado. O Beta tem a base pública preenchida. Para o Piloto, copie a base específica fornecida pela Receita. Informe os hosts exatos do serviço de download fornecidos para o ambiente. O host precisa corresponder ao da URL assinada.
 3. Escolha abertura manual ou a cada 8, 12 ou 24 horas para débito e crédito. Use **Consultar CBS** para a abertura manual. Ative as consultas de pagamentos e recolhimentos quando liberadas para aquela credencial. Cada serviço tem sua cota. Um mesmo tíquete em processamento é reaproveitado.
 4. Confira situação, tíquete e horário. O trabalhador obtém o token, abre a solicitação com webhook vazio, acompanha o processamento, pede uma URL assinada e baixa o original sem Bearer. Valida matriz, consumidor e tíquete antes de gravar os movimentos. Conteúdo incompatível recebido pela API fica arquivado para diagnóstico.
@@ -34,7 +34,7 @@ O cadastro persiste o segredo criptografado com chave da instalação fora do ba
 
 Para trabalhar com arquivos, baixe o extrato autorizado no Portal do Contribuinte e use **Importar arquivo → Extrato de movimentos IBS**. O leitor usa o cabeçalho do MOC, confere a quantidade de operações, valida a relação do contribuinte e registra os lançamentos por ID da operação e ID do movimento. Arquivos repetidos ou partes sobrepostas com o mesmo lançamento mantêm seu valor uma única vez. Valores contraditórios ficam em conferência. O painel identifica a variação observada do débito em aberto no período do lançamento. O saldo acumulado exige a série histórica completa.
 
-Para recebimento por API, monte um diretório privado somente leitura no serviço e defina `ESCRITURA_IBS_CREDENTIALS`. Crie o arquivo `<id da empresa no Escritura>-<ambiente>.json` sob a conta do serviço com modo 0600. Preencha os endereços efetivos do ambiente habilitado. A especificação pública descreve o conteúdo e o fluxo. O operador deve confirmar a rota de obtenção de arquivo fornecida à empresa.
+Configure o recebimento em **Cadastros → Empresas → Editar → Reforma tributária → IBS**. Informe os endereços e as credenciais do ambiente habilitado. Os segredos ficam criptografados. O cadastro também utiliza o perfil existente em `ESCRITURA_IBS_CREDENTIALS/<id da empresa no Escritura>-<ambiente>.json` quando a empresa ainda usa a configuração por arquivo. A especificação pública descreve o conteúdo e o fluxo. O operador deve confirmar a rota de obtenção de arquivo fornecida à empresa.
 
 | Campo do perfil IBS | Conteúdo |
 | --- | --- |

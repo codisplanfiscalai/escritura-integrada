@@ -189,8 +189,14 @@ def main():
                         }''')
 
                     page.goto(url)
-                    page.get_by_role('button', name='Entrar na demonstração').click()
+                    with page.expect_request(lambda request: request.method == 'GET'
+                                             and urlsplit(request.url).path.endswith('/assisted')
+                                             and parse_qs(urlsplit(request.url).query).get('overview') == ['true']):
+                        page.get_by_role('button', name='Entrar na demonstração').click()
                     expect(overview).to_have_attribute('aria-selected', 'true')
+                    expect(tabs.get_by_role('tab', name='Apuração assistida')).to_be_visible()
+                    page.get_by_role('button', name='Fechar guia Apuração assistida').click()
+                    expect(tabs.get_by_role('tab')).to_have_count(1)
                     expect(previous).to_be_disabled()
                     expect(following).to_be_disabled()
                     expect(page.get_by_role('button', name='Fechar guia Visão geral')).to_have_count(0)

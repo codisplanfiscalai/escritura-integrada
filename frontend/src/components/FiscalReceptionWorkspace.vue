@@ -122,10 +122,11 @@ function keyTab(event, index) {
   event.currentTarget.parentElement.children[next].focus();
   activateTab(tabs[next][0]);
 }
+const nfstockEnabled = ref(false);
 let context = 0, timer;
 function configureRules() {
   rules.value = JSON.parse(JSON.stringify(m.data.bookkeeping.rules));
-  clientEnabled.value = m.data.bookkeeping.client_enabled;
+  clientEnabled.value = m.data.bookkeeping.client_enabled; nfstockEnabled.value=!!m.data.bookkeeping.nfstock_enabled;
   rulesOpen.value = true;
   message.value = '';
 }
@@ -155,14 +156,14 @@ function addRule() {
   rules.value.push({direction:'incoming',cfop:'',classification:'',treatment:{code:'',book_mode:'other_excluding_ipi',
     source:'',responsible:'',valid_from:state.period+'-01',valid_to:''}});
 }
-async function saveAutomation(enabled, selectedRules, client = m.data.bookkeeping.client_enabled) {
+async function saveAutomation(enabled, selectedRules, client = m.data.bookkeeping.client_enabled, nfstock=m.data.bookkeeping.nfstock_enabled) {
   const current = m.data?.bookkeeping;
   if (!current || saving.value || !canConfigure.value) return;
   const token = context;
   saving.value = true; message.value = '';
   try {
     const result = await api(scope('/reception/nfe_distribution/bookkeeping-settings'), {
-      method:'PUT', body:{enabled,version:current.version,rules:selectedRules,client_enabled:client},
+      method:'PUT', body:{enabled,version:current.version,rules:selectedRules,client_enabled:client,nfstock_enabled:!!nfstock},
     });
     if (token !== context) return;
     m.data.bookkeeping = result; rulesOpen.value = false;
@@ -365,6 +366,7 @@ onMounted(start); onActivated(start); onDeactivated(stop); onUnmounted(stop);
         <div class="service-options">
           <label><input type="checkbox" v-model="serviceOptions.outgoing"> Escriturar serviços prestados</label>
           <label><input type="checkbox" v-model="serviceOptions.incoming"> Escriturar serviços tomados</label>
+          <label><input type="checkbox" v-model="serviceOptions.nfstock_enabled"> Incluir NFS-e recebidas do NF-Stock</label>
           <label><input type="checkbox" v-model="serviceOptions.client_enabled"> Incluir XMLs nacionais da integração do cliente</label>
         </div>
         <p>As opções se aplicam a novos recebimentos em produção. O perfil fiscal vigente determina a base, o ISS declarado e o ISS retido escriturados em cada livro.</p>
@@ -374,7 +376,8 @@ onMounted(start); onActivated(start); onDeactivated(stop); onUnmounted(stop);
         <button form="adn-posting-settings" type="submit" class="button primary" :disabled="saving">Salvar automação</button></template>
     </BaseModal>
     <BaseModal v-if="rulesOpen" title="Regras fiscais da escrituração DF-e" wide @close="rulesOpen=false">
-      <form id="dfe-rules" @submit.prevent="saveAutomation(m.data.bookkeeping.enabled,rules,clientEnabled)">
+      <form id="dfe-rules" @submit.prevent="saveAutomation(m.data.bookkeeping.enabled,rules,clientEnabled,nfstockEnabled)">
+        <label class="inline-check"><input type="checkbox" v-model="nfstockEnabled"> Incluir notas elegíveis recebidas do NF-Stock</label>
         <label class="inline-check"><input type="checkbox" v-model="clientEnabled"> Escriturar também as NF-e recebidas pela integração do cliente</label>
         <p class="field-help">Configure por sentido, CFOP de escrituração e CST/CSOSN. Aplique a regra de Outras, excluído o IPI, apenas às operações que têm esse tratamento validado.</p>
         <fieldset v-for="(rule,index) in rules" :key="index" class="dfe-rule" :disabled="saving">
