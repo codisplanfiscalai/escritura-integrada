@@ -40,6 +40,7 @@ public partial class MainWindow : Window
         {
             using var lease = await Settings.Lock(stop.Token);
             Settings.ImportPrevious();
+            Settings.ImportEnrollment();
             profiles=Settings.Load(); Refresh(null);
         }
         catch (OperationCanceledException) when(stop.IsCancellationRequested) { }
@@ -52,9 +53,11 @@ public partial class MainWindow : Window
         Profiles.SelectedItem = selected ?? profiles.FirstOrDefault();
         if (Profiles.SelectedItem == null) Clear();
     }
+    public bool NeedsCompany => IsEnabled && (profiles.Count == 0 || File.Exists(Settings.ReviewFile));
     CheckBox[] ServiceBoxes => [Nfe, Cte, Nfse, RsNfe, RsNfce, RsCte, ScNfe];
     void Clear()
     {
+        LocalFiscalSettings.Visibility = Visibility.Visible;
         Origin.IsReadOnly = false; Origin.Text = Settings.Origin; Token.Clear(); Paths.Text = ""; Uf.Text = "";
         Local.IsChecked = true; AutoScience.IsChecked = true; Certificates.SelectedIndex = -1;
         foreach (var box in ServiceBoxes) box.IsChecked = false;
@@ -64,6 +67,7 @@ public partial class MainWindow : Window
     {
         if (Profiles.SelectedItem is not Saved selected) return;
         var p = selected.Profile;
+        LocalFiscalSettings.Visibility = p.Managed ? Visibility.Collapsed : Visibility.Visible;
         Origin.IsReadOnly = true; Origin.Text = p.Origin; Token.Clear(); Paths.Text = string.Join(Environment.NewLine, p.Folders);
         AutoScience.IsChecked = p.AutoScience; Local.IsChecked = p.Local; Server.IsChecked = !p.Local; Uf.Text = p.Uf;
         Certificates.SelectedItem = Certificates.Items.OfType<CertificateOption>().FirstOrDefault(c => c.Thumbprint == p.Certificate);
@@ -89,23 +93,38 @@ public partial class MainWindow : Window
             var binding = await api.Identify(stop.Token);
             if (old != null && (old.Profile.Binding != binding || new Uri(old.Profile.Origin) != api.Origin))
                 throw new InvalidDataException("Para outro vínculo, use Nova instalação. A fila pertence ao vínculo original.");
+            Uf.Text = api.StateCode;
+            if (old == null && System.Windows.MessageBox.Show(this,
+                $"Empresa: {api.CompanyName}\nCNPJ do estabelecimento: {binding.TaxId}\nUF (IBGE): {api.StateCode}\n\nVincular esta empresa ao Monitor?",
+                "Configuração inicial da empresa", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+                return;
+            LocalFiscalSettings.Visibility = api.Policy != null ? Visibility.Collapsed : Visibility.Visible;
             string[] paths = Paths.Text.Split(['\r','\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
                 .Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (api.Policy?.Folders is string[] requested && !requested.SequenceEqual(paths, StringComparer.OrdinalIgnoreCase))
+            {
+                string locations = requested.Length == 0 ? "Desativar a captura de pastas" : string.Join(Environment.NewLine, requested);
+                if (System.Windows.MessageBox.Show(this, "A empresa solicitou as seguintes pastas no portal:" +
+                    Environment.NewLine + locations + Environment.NewLine + "Aplicar neste computador?",
+                    "Pastas do Monitor Escriture", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
+                    paths = requested;
+            }
             if (paths.Any(d => !Directory.Exists(d))) throw new InvalidDataException("Confira as pastas de captura informadas.");
-            bool local = Local.IsChecked == true;
-            string[] services = Distribution.Services.Where((_, i) => ServiceBoxes[i].IsChecked == true).ToArray();
+            bool local = api.Policy != null ? api.Policy.Mode == "local" : Local.IsChecked == true;
+            string[] services = api.Policy?.Services ?? Distribution.Services.Where((_, i) => ServiceBoxes[i].IsChecked == true).ToArray();
             var cert = Certificates.SelectedItem as CertificateOption;
-            string uf = Uf.Text.Trim();
+            string uf = api.StateCode;
             if (local && services.Length > 0 && cert == null) throw new InvalidDataException("Selecione o certificado para a consulta fiscal local.");
             if (local && services.Any(s => s != "NFS-e") && !"11 12 13 14 15 16 17 21 22 23 24 25 26 27 28 29 31 32 33 35 41 42 43 50 51 52 53".Split().Contains(uf))
-                throw new InvalidDataException("Informe o código IBGE da UF.");
+                throw new InvalidDataException("Preencha a UF no cadastro do estabelecimento no Escriture.");
             if (local && services.Any(s => s.StartsWith("RS ") && uf != "43" || s.StartsWith("SC ") && uf != "42"))
                 throw new InvalidDataException("Confira a UF para os serviços de contabilidade do RS ou SC.");
-            var profile = new Profile(api.Origin.AbsoluteUri, binding, paths, local, cert?.Thumbprint ?? "", uf, services, AutoScience.IsChecked == true);
+            var profile = new Profile(api.Origin.AbsoluteUri, binding, paths, local, cert?.Thumbprint ?? "", uf, services, api.Policy?.Science ?? (AutoScience.IsChecked == true), api.Policy != null);
             var saved = Saved.Create(profile, token);
             using var lease = await Settings.Lock(stop.Token);
             var updated = Settings.Load().Where(s => s.Key != saved.Key).Append(saved).ToList();
             Settings.Save(updated);
+            File.Delete(Settings.ReviewFile);
             profiles = updated; Refresh(saved);
             Status.Text = "Vínculo validado e configuração salva para " + binding.TaxId;
         }

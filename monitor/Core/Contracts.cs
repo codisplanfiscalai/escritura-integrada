@@ -6,7 +6,11 @@ using System.Text.RegularExpressions;
 namespace Escriture.Monitor;
 
 public sealed record Binding(int Company, string TaxId, string Installation);
-public sealed record Profile(string Origin, Binding Binding, string[] Folders, bool Local, string Certificate, string Uf, string[] Services, bool AutoScience = true);
+public sealed record Profile(string Origin, Binding Binding, string[] Folders, bool Local, string Certificate, string Uf, string[] Services, bool AutoScience = true, bool Managed = false);
+public sealed record MonitorPolicy(string Mode, string[] Services, string Uf, bool Science, string[]? Folders)
+{
+    public Profile Apply(Profile profile) => profile with { Local = Mode == "local", Services = Services, Uf = Uf, AutoScience = Science, Managed = true };
+}
 public sealed record Item(string Hash, string Name, byte[] Data, string Protocol);
 public sealed record Document(string Name, byte[] Data);
 public sealed record Page(long Cursor, TimeSpan Delay, List<Document> Documents);
@@ -28,18 +32,36 @@ public static class Content
     }
 }
 
+public sealed class Backoff(DateTimeOffset until) : HttpRequestException("O Escritura solicitou uma pausa até " + until.ToLocalTime().ToString("HH:mm:ss"))
+{
+    public DateTimeOffset Until { get; } = until;
+}
+
 public sealed class Gateway : IDisposable
 {
+    static readonly SocketsHttpHandler Transport = new()
+    {
+        AllowAutoRedirect = false, UseCookies = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5), ConnectTimeout = TimeSpan.FromSeconds(10)
+    };
     readonly HttpClient http;
     public Uri Origin { get; }
-    public Gateway(string address, string token, HttpMessageHandler? handler = null)
+    public string CompanyName { get; private set; } = "";
+    public string StateCode { get; private set; } = "";
+    public MonitorPolicy? Policy { get; private set; }
+    public string[]? RegisteredFolders { get; private set; }
+    public static Uri ParseOrigin(string address)
     {
         if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
-            uri.UserInfo != "" || (uri.PathAndQuery != "/" && uri.PathAndQuery.TrimEnd('/') != "/integrations/v1/sync") || uri.Fragment != "")
+            uri.UserInfo != "" || (uri.PathAndQuery != "/" && uri.PathAndQuery.TrimEnd('/') is not ("/integrations/v1/sync" or "/integrations/v1/monitor")) || uri.Fragment != "")
             throw new ArgumentException("Informe a origem HTTPS do Escriture, sem caminho.");
-        Origin = new Uri(uri.GetLeftPart(UriPartial.Authority));
-        http = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
-            { BaseAddress = new Uri(Origin, "integrations/v1/sync/"), Timeout = TimeSpan.FromSeconds(45) };
+        return new Uri(uri.GetLeftPart(UriPartial.Authority));
+    }
+    public Gateway(string address, string token, HttpMessageHandler? handler = null)
+    {
+        Origin = ParseOrigin(address);
+        http = new HttpClient(handler ?? Transport, disposeHandler: handler != null)
+            { BaseAddress = new Uri(Origin, "integrations/v1/monitor/"), Timeout = TimeSpan.FromSeconds(45) };
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
     }
     async Task<JsonElement> Request(HttpRequestMessage request, CancellationToken ct)
@@ -47,6 +69,11 @@ public sealed class Gateway : IDisposable
         using (request)
         using (var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct))
         {
+            if ((int)response.StatusCode == 429)
+            {
+                var retry = response.Headers.RetryAfter;
+                throw new Backoff(retry?.Date ?? DateTimeOffset.UtcNow.Add(retry?.Delta ?? TimeSpan.FromMinutes(1)));
+            }
             response.EnsureSuccessStatusCode();
             using var body = await response.Content.ReadAsStreamAsync(ct);
             using var result = JsonDocument.Parse(await Content.Read(body, Content.Limit, ct));
@@ -56,12 +83,25 @@ public sealed class Gateway : IDisposable
     public async Task<Binding> Identify(CancellationToken ct)
     {
         var row = await Request(new(HttpMethod.Get, "binding"), ct);
+        CompanyName = row.GetProperty("company_name").GetString() ?? "";
+        StateCode = row.GetProperty("uf").GetString() ?? "";
+        Policy = row.GetProperty("monitor_settings").Deserialize<MonitorPolicy>(JsonSerializerOptions.Web);
+        RegisteredFolders = row.GetProperty("registered_folders").Deserialize<string[]>();
         return new(row.GetProperty("company_id").GetInt32(), row.GetProperty("establishment").GetString()!,
             row.GetProperty("installation_id").GetString()!);
     }
+    public async Task ReportFolders(string[] folders, CancellationToken ct)
+    {
+        if (RegisteredFolders != null && RegisteredFolders.SequenceEqual(folders, Folders.PathComparer)) return;
+        using var request = new HttpRequestMessage(HttpMethod.Post, "folders")
+        {
+            Content = System.Net.Http.Json.JsonContent.Create(new { folders, platform = OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux" })
+        };
+        await Request(request, ct);
+    }
     public async Task<JsonElement> FiscalStatus(Binding binding, CancellationToken ct)
     {
-        var row = await Request(new(HttpMethod.Get, "monitor/fiscal"), ct);
+        var row = await Request(new(HttpMethod.Get, "fiscal"), ct);
         if (row.GetProperty("establishment").GetString() != binding.TaxId) throw new InvalidDataException("Estabelecimento fiscal divergente.");
         return row.GetProperty("services");
     }

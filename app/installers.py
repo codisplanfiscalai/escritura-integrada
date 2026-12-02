@@ -18,8 +18,8 @@ from .minio_manager import MinioManager
 BUNDLE = Path(__file__).parent / 'data' / 'downloads'
 NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,139}\.(?:exe|pkg|dmg|deb|zip)')
 VERSION = re.compile(r'\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?')
-PLATFORMS = ('windows-x64', 'macos-arm64', 'macos-x64', 'linux-amd64')
-PRODUCTS = ('escritura', 'sync', 'monitor')
+PLATFORMS = ('windows-x64', 'windows-x86', 'macos-arm64', 'macos-x64', 'linux-amd64')
+PRODUCTS = ('escritura', 'monitor')
 
 
 def catalog(root=None):

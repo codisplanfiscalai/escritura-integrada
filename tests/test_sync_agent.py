@@ -15,22 +15,45 @@ class SyncAgentTests(unittest.TestCase):
         fixtures.CoreApiTests.scope,
     )
 
+    def test_branch_state_follows_registration(self):
+        self.a = self.create_company("MONITORMATRIZ", "123456780001")
+        self.activate(self.a["id"])
+        base = self.scope("/integrations/monitor")
+        branch_tax = "123456780002" + fixtures.cnpj_digits("123456780002")
+        response = self.client.post(self.scope("/masters/establishment"), json=dict(
+            code="FILIAL", name="Filial na Bahia", tax_id=branch_tax, data={"state":"BA"}))
+        self.assertEqual(response.status_code, 201, response.text)
+        unit, = self.client.get(base).json()["units"]
+        self.assertEqual(unit["uf"], "29")
+        result = self.client.post(base, json=dict(name="Filial", unit=unit["id"], policy=dict(
+            mode="local", services=["NF-e"], science=True, uf="35")))
+        self.assertEqual(result.status_code, 201, result.text)
+        headers = {"Authorization": "Bearer " + result.json()["token"]}
+        def binding():
+            return self.client.get("/integrations/v1/monitor/binding", headers=headers).json()
+        self.assertEqual(binding()["monitor_settings"]["uf"], "29")
+        with self.core.db.transaction() as conn:
+            conn.execute("UPDATE masters SET data_json=? WHERE company_id=? AND id=?",
+                         ('{"state":"SC"}', self.a["id"], unit["id"]))
+        self.assertEqual(binding()["monitor_settings"]["uf"], "42")
+
     def test_company_setup_rotation_revocation_and_detached_receipt(self):
         self.a = self.create_company("SINCRONIZA", "123456780001")
         self.activate(self.a["id"])
-        admin = self.scope("/integrations/sync")
-        issued = self.client.post(admin, json={"name": "ERP matriz", "analytics": True})
+        admin = self.scope("/integrations/monitor")
+        issued = self.client.post(admin, json={"name": "ERP matriz", "unit": None})
         self.assertEqual(issued.status_code, 201, issued.text)
         result = issued.json()
         h = {"Authorization": "Bearer " + result["token"]}
-        base = "/integrations/v1/sync"
+        base = "/integrations/v1/monitor"
         listing = self.client.get(admin)
         self.assertEqual(listing.status_code, 200, listing.text)
         self.assertNotIn(result["token"], listing.text)
         binding = self.client.get(base + "/binding", headers=h)
         self.assertEqual(binding.status_code, 200, binding.text)
         self.assertEqual(binding.json()["establishment"], self.a["tax_id"])
-        self.assertTrue(binding.json()["local_analytics"])
+        self.assertIsNone(binding.json()["monitor_settings"])
+        self.assertEqual(binding.json()["uf"], "35")
         self.assertNotIn("env", binding.json())
         raw = (
             (Path(__file__).parent / "fixtures/nfe_ficticia.xml")
@@ -79,14 +102,36 @@ class SyncAgentTests(unittest.TestCase):
         self.assertEqual(
             self.client.get(base + "/receipts/" + key, headers=h).status_code, 200
         )
-        self.client.post(
-            admin + "/" + result["id"] + "/features", json={"analytics": False}
-        )
-        self.assertFalse(
-            self.client.get(base + "/binding", headers=h).json()["local_analytics"]
-        )
+        path = admin + "/" + result["id"] + "/settings"
+        policy = dict(mode="local", services=["NF-e"], uf="29", science=False, folders=[r"C:\Fiscal"])
+        saved = self.client.post(path, json={"policy":policy, "version":0})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(self.client.post(path, json={"policy":policy, "version":0}).status_code, 409)
+        self.assertEqual(self.client.post(path, json={"policy":policy | {"services":["RS NF-e"]}, "version":1}).status_code, 422)
+        self.assertEqual(self.client.get(base + "/binding", headers=h).json()["monitor_settings"], policy | {"uf":"35"})
+        legacy = "/integrations/v1/sync"
+        with self.core.db.transaction() as conn:
+            conn.execute("UPDATE sync_installations SET analytics=1 WHERE credential=?", (result["id"],))
+        self.assertTrue(self.client.get(legacy + "/binding", headers=h).json()["local_analytics"])
+        self.assertFalse(self.client.get(base + "/binding", headers=h).json()["local_analytics"])
+        self.assertEqual(self.client.get(legacy + "/binding", headers=h).json()["installation_id"], result["id"])
+        self.assertEqual(self.client.get(legacy + "/monitor/fiscal", headers=h).status_code, 426)
+        pending = raw.replace(b"Nota fiscal", b"Nota fiscal do cliente") + b"\n"
+        accepted = self.client.post(legacy + "/files", params={"filename": "pendente.xml"}, headers=h, content=pending)
+        self.assertEqual(accepted.status_code, 202, accepted.text)
+        self.assertEqual(upload(pending, "retomada.xml", h).json()["protocol"], accepted.json()["protocol"])
+        self.assertEqual(self.client.get(legacy + "/receipts/" + key, headers=h).json()["protocol"], key)
+        self.assertEqual(self.client.post(base+"/folders", headers=h, json={"folders":[r"C:\Fiscal"]}).status_code, 200)
+        row, = self.client.get(admin).json()["installations"]
+        self.assertEqual((row["id"], row["version"], row["folders"]), (result["id"], 1, [r"C:\Fiscal"]))
+        for platform in ("linux", "macos"):
+            folders = ["/srv/fiscal/Matriz", "/srv/fiscal/matriz"]
+            local = self.client.post(base+"/folders", headers=h, json={"folders":folders, "platform":platform})
+            self.assertEqual(local.status_code, 200, local.text)
+            self.assertEqual(self.client.get(base+"/binding",headers=h).json()["registered_folders"], folders)
+            self.assertEqual(self.client.post(base+"/folders", headers=h, json={"folders":["/srv/../tmp"], "platform":platform}).status_code, 422)
         self.activate(self.b["id"])
-        other_admin = f"/api/companies/{self.b['id']}/integrations/sync"
+        other_admin = f"/api/companies/{self.b['id']}/integrations/monitor"
         response = self.client.post(other_admin, json={"name": "Outro ERP"})
         self.assertEqual(response.status_code, 201, response.text)
         other = response.json()

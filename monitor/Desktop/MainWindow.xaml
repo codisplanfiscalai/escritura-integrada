@@ -115,12 +115,12 @@
                         <StackPanel Margin="0,0,6,0">
                             <Border Style="{StaticResource Card}">
                                 <StackPanel>
-                                    <TextBlock Text="Vínculo com o Escriture" Style="{StaticResource Section}"/>
+                                    <TextBlock Text="Configuração da empresa no Escriture" Style="{StaticResource Section}"/>
                                     <TextBlock Text="Instalação por empresa"/>
                                     <ComboBox x:Name="Profiles" SelectionChanged="SelectProfile"/>
                                     <TextBlock Text="Endereço HTTPS do Escriture"/>
                                     <TextBox x:Name="Origin"/>
-                                    <TextBlock Text="Token da instalação"/>
+                                    <TextBlock Text="Token da instalação emitido em Empresas → Editar empresa → Monitor Escriture" TextWrapping="Wrap"/>
                                     <PasswordBox x:Name="Token" Padding="6,5" Margin="0,4,0,0"/>
                                 </StackPanel>
                             </Border>
@@ -133,7 +133,9 @@
                             </Border>
                             <Border Style="{StaticResource Card}">
                                 <StackPanel>
+                                    <TextBlock Text="Os parâmetros salvos em Empresas → Monitor Escriture prevalecem na coleta. Valide o vínculo para conferir as pastas solicitadas." TextWrapping="Wrap" Margin="0,0,0,8"/>
                                     <TextBlock Text="Consulta fiscal da empresa" Style="{StaticResource Section}"/>
+                                    <StackPanel x:Name="LocalFiscalSettings">
                                     <RadioButton GroupName="fiscal" x:Name="Local" Content="Neste computador, com certificado do Windows" IsChecked="True" Margin="0,3"/>
                                     <RadioButton GroupName="fiscal" x:Name="Server" Content="No servidor, pela automação configurada nos parâmetros da empresa" Margin="0,3"/>
                                     <TextBlock Text="Serviços para consulta neste computador" Margin="0,10,0,2"/>
@@ -147,20 +149,40 @@
                                     <CheckBox x:Name="AutoScience" IsChecked="True" Margin="0,6,0,12">
                                         <TextBlock Text="Registrar Ciência da Emissão ao receber resumo de NF-e na consulta local" TextWrapping="Wrap"/>
                                     </CheckBox>
+
+                                    <TextBlock Text="Código IBGE da UF do estabelecimento"/>
+                                    <TextBox x:Name="Uf" IsReadOnly="True" MaxLength="2" Width="68" HorizontalAlignment="Left" Margin="0,4,0,0"/>
+                                    </StackPanel>
                                     <TextBlock x:Name="CertificatesLabel" Text="Certificado do serviço Windows"/>
                                     <ComboBox x:Name="Certificates" DisplayMemberPath="Label"/>
-                                    <TextBlock Text="Código IBGE da UF do estabelecimento"/>
-                                    <TextBox x:Name="Uf" MaxLength="2" Width="68" HorizontalAlignment="Left" Margin="0,4,0,0"/>
                                 </StackPanel>
                             </Border>
                         </StackPanel>
                     </ScrollViewer>
                 </DockPanel>
             </TabItem>
+            <TabItem Header="Integrações locais" GotFocus="ShowLocalSources">
+                <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="16">
+                    <TextBlock Text="{Binding SelectedItem, ElementName=Profiles}" Style="{StaticResource Section}"/>
+                    <TextBlock Text="Aplicações autorizadas a enviar arquivos neste computador."/>
+                    <ComboBox x:Name="Sources" DisplayMemberPath="Name"/>
+                    <TextBlock Text="{Binding SelectedItem.Channel, ElementName=Sources}"/>
+                    <Button Content="Revogar origem selecionada" HorizontalAlignment="Left" Click="RevokeLocalSource"/>
+                    <TextBlock Margin="0,16,0,0" Text="Nome da aplicação de origem"/><TextBox x:Name="SourceName" MaxLength="100"/>
+                    <ComboBox x:Name="Channel" SelectedIndex="0" SelectedValuePath="Tag">
+                        <ComboBoxItem Content="API HTTP" Tag="api"/><ComboBoxItem Content="Webhook" Tag="webhook"/>
+                        <ComboBoxItem Content="WebSocket" Tag="websocket"/>
+                    </ComboBox>
+                    <Button Content="Emitir token de origem" HorizontalAlignment="Left" Click="IssueLocalSource"/>
+                    <TextBlock Margin="0,16,0,0" Text="Porta local do computador"/><TextBox x:Name="LocalPort" MaxLength="5"/>
+                    <Button Content="Salvar porta" HorizontalAlignment="Left" Click="SaveLocalPort"/>
+                </StackPanel></ScrollViewer>
+            </TabItem>
             <TabItem Header="Fila e recibos">
                 <Border Style="{StaticResource Card}">
                     <DockPanel>
                         <TextBlock DockPanel.Dock="Top" Text="Arquivos recentes por estabelecimento" Style="{StaticResource Section}"/>
+                        <Button DockPanel.Dock="Top" Content="Importar fila do Sync…" HorizontalAlignment="Left" Margin="0,0,0,10" Click="ImportSyncQueue"/>
                         <ListBox x:Name="Files" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Auto"/>
                     </DockPanel>
                 </Border>

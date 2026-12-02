@@ -12,7 +12,7 @@ import zipfile
 
 from ..image_tools import IMAGE_NAMES
 from .release import ReleaseError, file_hash, validate_assets, validate_plan, write_json
-from .stage_downloads import sync_packages
+from .stage_downloads import PACKAGES, monitor_package
 from .versioning import verify_local
 
 MAX_ASSET_BYTES = 2 * 1024**3  # Each GitHub release asset must be smaller than 2 GiB.
@@ -93,7 +93,7 @@ def validate_browser_evidence(directory, plan, *, checks, captures):
     return screenshots
 
 
-def assemble(plan, *, root, windows_dir, reports_dir, images_manifest, deploy_dir, output_dir, macos_dir=None, sync_dir=None):
+def assemble(plan, *, root, windows_dir, reports_dir, images_manifest, deploy_dir, output_dir, macos_dir=None, monitor_dir=None):
     validate_plan(plan)
     root, windows_dir, reports_dir, deploy_dir, output_dir = map(Path, (root, windows_dir, reports_dir, deploy_dir, output_dir))
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -174,10 +174,10 @@ def assemble(plan, *, root, windows_dir, reports_dir, images_manifest, deploy_di
     for filename in ('linux-checks.json', 'linux-checks.log', 'images-validated.json'):
         copy_file(reports_dir / filename, output_dir / (prefix + filename))
     copy_file(images_manifest, output_dir / (prefix + 'images.json'))
-    if sync_dir is not None:
-        sync_version = (root / 'agent' / 'VERSION').read_text(encoding='utf-8').strip()
-        for _, _, _, source, name in sync_packages(Path(sync_dir), sync_version):
-            copy_file(source, output_dir / (prefix + 'sync-' + name.removeprefix('EscrituraSync-')))
+    if monitor_dir is not None:
+        for platform in PACKAGES:
+            source, row = monitor_package(Path(monitor_dir), root, platform)
+            copy_file(source, output_dir / (prefix + row['name']))
     with zipfile.ZipFile(output_dir / (prefix + 'browser-evidence.zip'), 'w', zipfile.ZIP_DEFLATED) as bundle:
         examples=[name for name in ('auditoria-avulsa.pdf','auditoria-avulsa.xlsx','auditoria-interna.pdf','auditoria-interna.xlsx','danfe.pdf') if (browser_dir/name).is_file()]
         for name in ['report.json', *screenshots, *examples]:
@@ -211,11 +211,11 @@ def main():
     parser.add_argument('--reports-dir', type=Path, default=Path('artifacts/reports'))
     parser.add_argument('--images-manifest', type=Path, default=Path('artifacts/images-published.json'))
     parser.add_argument('--deploy-dir', type=Path, default=Path('artifacts/deploy'))
-    parser.add_argument('--sync-dir', type=Path)
+    parser.add_argument('--monitor-dir', type=Path)
     parser.add_argument('--output-dir', type=Path, default=Path('artifacts/release'))
     args = parser.parse_args()
     try:
-        manifest = assemble(read_json(args.plan), root=Path.cwd(), windows_dir=args.windows_dir, macos_dir=args.macos_dir, reports_dir=args.reports_dir, images_manifest=args.images_manifest, deploy_dir=args.deploy_dir, output_dir=args.output_dir, sync_dir=args.sync_dir)
+        manifest = assemble(read_json(args.plan), root=Path.cwd(), windows_dir=args.windows_dir, macos_dir=args.macos_dir, reports_dir=args.reports_dir, images_manifest=args.images_manifest, deploy_dir=args.deploy_dir, output_dir=args.output_dir, monitor_dir=args.monitor_dir)
         print(json.dumps({'version': manifest['version'], 'assets': len(manifest['assets']), 'output_dir': str(args.output_dir)}, ensure_ascii=False))
     except (OSError, ValueError, KeyError, ReleaseError, subprocess.SubprocessError) as exc:
         parser.exit(1, str(exc) + '\n')

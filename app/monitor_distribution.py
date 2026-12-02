@@ -40,8 +40,10 @@ def signing_key(directory):
 
 
 def register(app):
-    def current():
-        rows = [] if app.state.demo else [r for r in installers.catalog() if r['product'] == 'monitor' and r['platform'] == 'windows-x64']
+    def current(platform):
+        if platform not in ('windows-x64', 'windows-x86'):
+            raise DomainError('Plataforma do Monitor indisponível.', 404)
+        rows = [] if app.state.demo else [r for r in installers.catalog() if r['product'] == 'monitor' and r['platform'] == platform]
         if len(rows) != 1:
             raise DomainError('Monitor indisponível nesta distribuição.', 404)
         return rows[0]
@@ -53,19 +55,19 @@ def register(app):
         signature = DSS.new(key, "fips-186-3", encoding="der").sign(SHA256.new(manifest.encode()))
         return dict(manifest=manifest, signature=base64.b64encode(signature).decode(), public_key=base64.b64encode(public).decode())
 
-    @app.get('/distribution/monitor/windows-x64/manifest')
-    def manifest():
-        return signed(current())
+    @app.get('/distribution/monitor/{platform}/manifest')
+    def manifest(platform: str):
+        return signed(current(platform))
 
-    @app.get('/distribution/monitor/windows-x64/packages/{sha256}')
-    def package(sha256: str):
-        row = current()
+    @app.get('/distribution/monitor/{platform}/packages/{sha256}')
+    def package(platform: str, sha256: str):
+        row = current(platform)
         if row['sha256'] != sha256:
             raise DomainError('Pacote fora da distribuição atual.', 404)
         return FileResponse(installers.BUNDLE / row['name'], filename=row['name'], media_type='application/octet-stream')
 
-    @app.get('/api/downloads/monitor/package/windows-x64')
-    def bootstrap(request: Request, origin: str, sha256: str | None = None):
+    @app.get('/api/downloads/monitor/package/{platform}')
+    def bootstrap(request: Request, platform: str, origin: str, sha256: str | None = None):
         try:
             url = urlsplit(origin)
             valid = (origin.isascii() and all(ord(c) > 32 and c != chr(92) for c in origin)
@@ -76,14 +78,14 @@ def register(app):
             valid = False
         if not valid:
             raise DomainError('Baixe o Monitor pela origem HTTPS desta instalação.', 422)
-        active = current()
+        active = current(platform)
         local = not sha256 or sha256 == active['sha256']
         row = active
         if local:
             source = (installers.BUNDLE / row['name']).open('rb')
         else:
             copy = next((item for item in app.state.distribution.published.values()
-                         if item.row['product'] == 'monitor' and item.row['platform'] == 'windows-x64'
+                         if item.row['product'] == 'monitor' and item.row['platform'] == platform
                          and item.row['sha256'] == sha256), None)
             if not copy:
                 raise DomainError('Versão indisponível. Atualize a lista de downloads.', 404)
@@ -113,5 +115,5 @@ def register(app):
             except BaseException:
                 os.unlink(name)
                 raise
-        return FileResponse(name, filename='Escriture-Monitor-Windows-x64.zip', media_type='application/zip',
+        return FileResponse(name, filename=f'Escriture-Monitor-{platform}.zip', media_type='application/zip',
                             background=BackgroundTask(os.unlink, name), headers={'Cache-Control': 'no-store'})

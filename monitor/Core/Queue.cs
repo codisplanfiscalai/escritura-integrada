@@ -1,17 +1,24 @@
 using Microsoft.Data.Sqlite;
 namespace Escriture.Monitor;
 
-public sealed class Queue : IDisposable
+public sealed partial class Queue : IDisposable
 {
     readonly SqliteConnection db;
-    public Queue(string file)
+    public Queue(string file) : this(file, true) { }
+
+    internal Queue(string file, bool initialize)
     {
-        db = new(new SqliteConnectionStringBuilder { DataSource = file }.ToString());
+        db = new(new SqliteConnectionStringBuilder { DataSource = file, Mode = initialize ? SqliteOpenMode.ReadWriteCreate : SqliteOpenMode.ReadWrite }.ToString());
         db.Open();
+        if (!initialize) return;
         Run("""
         PRAGMA journal_mode=WAL;
         CREATE TABLE IF NOT EXISTS files(hash TEXT PRIMARY KEY, filename TEXT NOT NULL, data BLOB,
           protocol TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT 'pendente', due INTEGER DEFAULT 0, detail TEXT DEFAULT '');
+        CREATE TABLE IF NOT EXISTS local_sources(id TEXT PRIMARY KEY, name TEXT NOT NULL, channel TEXT NOT NULL, digest TEXT UNIQUE NOT NULL, active INTEGER NOT NULL DEFAULT 1);
+        CREATE TABLE IF NOT EXISTS local_captures(source TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY(source,hash));
+        CREATE TABLE IF NOT EXISTS remote_pause(id INTEGER PRIMARY KEY CHECK(id=1),until INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS files_due ON files(due) WHERE state IN ('pendente','enviado');
         CREATE TABLE IF NOT EXISTS science(access_key TEXT PRIMARY KEY, expires INTEGER, state TEXT, signed_xml TEXT, lot TEXT);
         CREATE TABLE IF NOT EXISTS fiscal(service TEXT PRIMARY KEY, cursor INTEGER NOT NULL, due INTEGER NOT NULL);
         """);
@@ -23,10 +30,10 @@ public sealed class Queue : IDisposable
         for (int i = 0; i < values.Length; i++) cmd.Parameters.AddWithValue("$p" + i, values[i]);
         return cmd;
     }
-    void Run(string sql, params object[] values)
+    int Run(string sql, params object[] values)
     {
         using var cmd = Command(sql, values);
-        cmd.ExecuteNonQuery();
+        return cmd.ExecuteNonQuery();
     }
     public void Add(Document doc)
     {
@@ -72,13 +79,22 @@ public sealed class Queue : IDisposable
         tx.Commit();
     }
     public static long Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    public long ResumeAfter()
+    {
+        using var cmd = Command("SELECT until FROM remote_pause WHERE id=1");
+        return cmd.ExecuteScalar() is long until ? until : 0;
+    }
+    public void PauseRemote(DateTimeOffset until) => Run("""
+        INSERT INTO remote_pause(id,until) VALUES(1,$p0)
+        ON CONFLICT(id) DO UPDATE SET until=MAX(until,excluded.until)
+        """, Math.Max(Now + 1, until.ToUnixTimeSeconds()));
     public Item? Next()
     {
-        using var cmd = Command("SELECT hash,filename,data,protocol FROM files WHERE state IN ('pendente','enviado') AND due <= $p0 ORDER BY due,rowid LIMIT 1", Now);
+        using var cmd = Command("SELECT hash,filename,CASE WHEN protocol='' THEN data END,protocol FROM files WHERE state IN ('pendente','enviado') AND due <= $p0 ORDER BY due,rowid LIMIT 1", Now);
         using var row = cmd.ExecuteReader();
         return row.Read() ? new(row.GetString(0), row.GetString(1), row.IsDBNull(2) ? [] : (byte[])row[2], row.GetString(3)) : null;
     }
-    public void Sent(Item item, string protocol) => Run("UPDATE files SET protocol=$p0,state='enviado',due=0,detail='' WHERE hash=$p1", protocol, item.Hash);
+    public void Sent(Item item, string protocol) => Run("UPDATE files SET protocol=$p0,state='enviado',due=$p2,detail='' WHERE hash=$p1", protocol, item.Hash, Now + 2);
     public void Checked(Item item, string state) =>
         Run("UPDATE files SET state=$p0,due=$p1,detail='',data=CASE WHEN $p0='concluido' THEN NULL ELSE data END WHERE hash=$p2", state, Now + 60, item.Hash);
     public void Retry(Item item, string detail) => Run("UPDATE files SET due=$p0,detail=$p1 WHERE hash=$p2", Now+300, detail, item.Hash);

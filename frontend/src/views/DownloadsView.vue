@@ -10,8 +10,8 @@ const loading = ref(false), error = ref('');
 const admin = computed(() => state.session?.user?.role === 'admin' && !state.session?.demo);
 const tabs = [{id:'files',label:'Instaladores'},{id:'audit',label:'Armazenamento e histórico'}];
 const origin = window.location.origin;
-const products = {monitor:'Escriture Monitor',sync:'Escritura Sync',escritura:'Escritura Integrada'};
-const platforms = {'windows-x64':'Windows 64 bits','macos-arm64':'macOS Apple Silicon',
+const products = {monitor:'Escriture Monitor',escritura:'Escritura Integrada'};
+const platforms = {'windows-x64':'Windows 64 bits','windows-x86':'Windows 32 bits','macos-arm64':'macOS Apple Silicon',
   'macos-x64':'macOS Intel','linux-amd64':'Linux amd64'};
 const number = new Intl.NumberFormat('pt-BR', {maximumFractionDigits:1});
 function size(n) {
@@ -59,7 +59,7 @@ onActivated(()=>refresh());
             <div class="table-scroll"><table><thead><tr><th>Plataforma</th><th>Versão</th><th>Tamanho</th><th>Instalador</th></tr></thead>
               <tbody><tr v-for="file in files.filter(f=>f.product===product)" :key="file.name">
                 <td>{{ platforms[file.platform] }}</td><td>{{ file.version }} <small>{{ bundled.includes(file.name) ? 'Atual' : 'Anterior' }}</small></td><td>{{ size(file.size) }}</td>
-                <td><a class="button" :href="file.product==='monitor' ? '/api/downloads/monitor/package/windows-x64?origin='+encodeURIComponent(origin)+'&sha256='+file.sha256 : '/api/downloads/'+encodeURIComponent(file.name)+'?sha256='+file.sha256" :title="'SHA-256 '+file.sha256" download>
+                <td><a class="button" :href="file.product==='monitor' ? '/api/downloads/monitor/package/'+encodeURIComponent(file.platform)+'?origin='+encodeURIComponent(origin)+'&sha256='+file.sha256 : '/api/downloads/'+encodeURIComponent(file.name)+'?sha256='+file.sha256" :title="'SHA-256 '+file.sha256" download>
                   <Icon name="download"/> {{ file.product==='monitor' ? 'Baixar Monitor para esta instalação' : file.name.endsWith('.zip') ? 'Baixar ZIP portátil' : 'Baixar instalador' }}</a></td>
               </tr></tbody></table></div>
           </section>
@@ -70,9 +70,9 @@ onActivated(()=>refresh());
           <div class="inventory-heading"><h2>Instaladores no MinIO</h2>
             <button class="button" :disabled="loading || !!error || !audit.ready || !audit.removable" @click="cleanup"><Icon name="trash" :size="15"/>Aplicar retenção</button></div>
           <p>{{ size(audit.bytes) }} em instaladores reconhecidos · {{ size(audit.removable_bytes) }} em {{ audit.removable }} cópia(s) excedente(s).</p>
-          <p v-if="!audit.ready" class="message info">A limpeza aguarda a publicação completa da versão mais recente do Sync.</p>
+          <p v-if="!audit.ready" class="message info">A limpeza aguarda a publicação completa da versão mais recente do Monitor.</p>
           <div v-if="audit.groups.length" class="table-scroll"><table><thead><tr><th>Produto</th><th>Versão</th><th>Cópias armazenadas</th><th>Espaço ocupado</th><th>Para remover</th></tr></thead>
-            <tbody><tr v-for="row in audit.groups" :key="row.product+row.version"><td>{{ products[row.product] }}</td><td>{{ row.version }}</td>
+            <tbody><tr v-for="row in audit.groups" :key="row.product+row.version"><td>{{ products[row.product] || row.product }}</td><td>{{ row.version }}</td>
               <td>{{ row.files }}</td><td>{{ size(row.size) }}</td><td>{{ size(row.removable_bytes) }}</td></tr></tbody>
           </table></div>
         </section>

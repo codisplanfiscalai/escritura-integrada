@@ -167,6 +167,8 @@ def route_policy(path, method, query, payload, session):
     if root == 'accounting-responsibility-options':
         return 'system.companies', 'edit', False
     if root == 'integrations':
+        if method == 'POST' and re.fullmatch(r'/integrations/monitor/[^/]+/revoke', tail):
+            return 'system.integrations', 'delete', False
         return 'system.integrations', action, False
     if root in {'fiscal-sales-accounting', 'fiscal-purchases-accounting'}:
         if root == 'fiscal-sales-accounting' and tail.endswith('/payments'):

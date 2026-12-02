@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Installer)
+﻿param([Parameter(Mandatory)][string]$Installer, [ValidateSet('windows-x64','windows-x86')][string]$Platform='windows-x64')
 $ErrorActionPreference='Stop'
 $root=Join-Path $env:ProgramFiles 'Escriture Monitor'
 $data=Join-Path $env:ProgramData 'EscritureMonitorData'
@@ -31,13 +31,28 @@ Start-Sleep -Seconds 2
 if ($panel.HasExited -or (Get-Service EscritureMonitor).Status -ne 'Running'){throw 'Fechar a janela encerrou a coleta ou bandeja.'}
 [IO.File]::WriteAllText("$data\pausado",'')
 Await-State { (Get-Content "$data\atividade.json" -Raw | ConvertFrom-Json).State -eq 'Coleta pausada' }
+# Exercise the handover from the interactive installer to the service before login.
+Add-Type -AssemblyName System.Security
+$initial=@{Origin='https://escriture.example';Token='fixture-monitor';Company=1;TaxId='12345678000195';Installation='fixture';Uf='35'}
+$bytes=[Text.Encoding]::UTF8.GetBytes(($initial | ConvertTo-Json -Compress))
+$handover=Join-Path $data 'vinculo-inicial.bin'
+[IO.File]::WriteAllBytes($handover,[Security.Cryptography.ProtectedData]::Protect($bytes,$null,'LocalMachine'))
+Restart-Service EscritureMonitor
+Await-State { !(Test-Path $handover) -and (Test-Path "$data\empresas.json") }
+$saved=@(Get-Content "$data\empresas.json" -Raw | ConvertFrom-Json)[0]
+if ($saved.Profile.Binding.TaxId -ne $initial.TaxId -or $saved.Profile.Uf -ne '35') {throw 'Empresa do instalador divergente.'}
+$plain=[Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String($saved.Secret),$null,'LocalMachine')
+if ([Text.Encoding]::UTF8.GetString($plain) -ne $initial.Token) {throw 'Token inicial indisponível para o serviço.'}
+Stop-Service EscritureMonitor
+Remove-Item "$data\empresas.json"
+Start-Service EscritureMonitor
 Install
 $panel.Refresh()
 if(!$panel.HasExited -or (Get-Service EscritureMonitor).Status -ne 'Running' -or !(Test-Path "$data\pausado")){throw 'Atualização com o monitor em uso não preservou o estado.'}
 Remove-Item "$data\pausado"
 Await-State { (Get-Content "$data\atividade.json" -Raw | ConvertFrom-Json).State -eq 'Coleta ativa' }
 
-& "$PSScriptRoot\windows-update.ps1" -Installer $Installer
+& "$PSScriptRoot\windows-update.ps1" -Installer $Installer -Platform $Platform
 
 # Exercise the same named-account setup path with an ephemeral account, without UI automation of the Windows credential dialog.
 Start-Process "$root\Desinstalar.exe" -ArgumentList "/S _?=$root" -Wait

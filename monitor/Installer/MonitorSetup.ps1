@@ -21,6 +21,7 @@ $credential=$null
 $switched=$false
 $oldMoved=$false
 $created=$false
+$stagedEnrollment=$false
 $marked=$false
 $service=Get-Service $name -ErrorAction SilentlyContinue
 
@@ -53,6 +54,64 @@ function Set-DataAccess([string]$accountSid,[string]$operatorSid) {
         $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($id,$right,'ContainerInherit,ObjectInherit','None','Allow'))
     }
     Set-Acl -LiteralPath $data -AclObject $acl
+}
+
+function Select-Company([string]$defaultOrigin) {
+    Add-Type -AssemblyName System.Windows.Forms,System.Drawing,System.Net.Http
+    $form=New-Object Windows.Forms.Form
+    $form.Text='Escriture Monitor · Configurar empresa'
+    $form.ClientSize=New-Object Drawing.Size(550,240)
+    $form.StartPosition='CenterScreen'
+    $form.FormBorderStyle='FixedDialog'
+    $form.MaximizeBox=$false
+    function Label([string]$text,[int]$y) {
+        $label=New-Object Windows.Forms.Label
+        $label.Text=$text
+        $label.SetBounds(16,$y,518,30)
+        $form.Controls.Add($label)
+    }
+    Label 'Informe o token de Empresas → Editar empresa → Monitor Escriture.' 15
+    Label 'Endereço do Escriture' 48
+    $url=New-Object Windows.Forms.TextBox
+    $url.SetBounds(16,72,518,26)
+    $url.Text=$defaultOrigin
+    $form.Controls.Add($url)
+    Label 'Token da instalação' 108
+    $secret=New-Object Windows.Forms.TextBox
+    $secret.UseSystemPasswordChar=$true
+    $secret.SetBounds(16,132,518,26)
+    $form.Controls.Add($secret)
+    $ok=New-Object Windows.Forms.Button
+    $ok.Text='Conferir empresa'
+    $ok.SetBounds(360,182,174,34)
+    $ok.DialogResult='OK'
+    $form.Controls.Add($ok)
+    $form.AcceptButton=$ok
+    $handler=[Net.Http.HttpClientHandler]::new()
+    $handler.AllowAutoRedirect=$false
+    $http=[Net.Http.HttpClient]::new($handler)
+    $http.Timeout=[TimeSpan]::FromSeconds(20)
+    try {
+        while ($form.ShowDialog() -eq 'OK') {
+            try {
+                $address=[uri]$url.Text.Trim()
+                if ($address.Scheme -ne 'https' -or $address.UserInfo -or $address.PathAndQuery -ne '/' -or $address.Fragment) {throw 'Informe a origem HTTPS do Escriture.'}
+                $origin=$address.GetLeftPart([UriPartial]::Authority)
+                $token=$secret.Text.Trim()
+                if (!$token){throw 'Informe o token emitido para a instalação.'}
+                $http.DefaultRequestHeaders.Authorization=[Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer',$token)
+                $body=$http.GetStringAsync("$origin/integrations/v1/monitor/binding").GetAwaiter().GetResult() | ConvertFrom-Json
+                if (!$body.company_id -or !$body.installation_id -or !$body.establishment) {throw 'O servidor retornou um vínculo incompleto.'}
+                $message="Empresa: $($body.company_name)`nCNPJ do estabelecimento: $($body.establishment)`nUF: $($body.state) · $($body.uf)`n`nVincular esta empresa ao computador?"
+                if ([Windows.Forms.MessageBox]::Show($message,'Monitor Escriture','YesNo','Question','Button2') -eq 'Yes'){
+                    return @{Origin=$origin;Token=$token;Company=$body.company_id;TaxId=$body.establishment;Installation=$body.installation_id;Uf=$body.uf}
+                }
+            } catch {
+                [void][Windows.Forms.MessageBox]::Show("Confira o endereço, o token e a conexão com o Escriture.`n$($_.Exception.Message)",'Vínculo da empresa','OK','Warning')
+            }
+        }
+        throw 'Configuração da empresa cancelada.'
+    } finally { $secret.Clear(); $http.Dispose(); $form.Dispose() }
 }
 
 function ServiceRight([string]$sid) {
@@ -128,6 +187,10 @@ try {
         }
     }
     if ($installed -and !$service -and $Action -eq 'Install') { throw 'O serviço registrado nesta instalação está ausente.' }
+    $enrollment=$null
+    if ($Action -eq 'Install' -and !$installed -and !$Silent -and !$ServiceCredential -and !(Test-Path (Join-Path $data 'empresas.json'))) {
+        $enrollment=Select-Company $origin
+    }
     if ($service -and !$installed) { throw 'O nome do serviço está ocupado por outra instalação.' }
     if ($service) { Stop-Service $name; (Get-Service $name).WaitForStatus('Stopped',[TimeSpan]::FromSeconds(40)) }
     [IO.File]::WriteAllText($marker,$(if ($Action -eq 'Install') {'update'} else {'uninstall'}))
@@ -177,6 +240,18 @@ try {
             $accountSid=([Security.Principal.NTAccount]::new("NT SERVICE\$name")).Translate([Security.Principal.SecurityIdentifier]).Value
         }
         Set-DataAccess $accountSid $operator
+        if ($enrollment) {
+            Add-Type -AssemblyName System.Security
+            $encoded=[Text.Encoding]::UTF8.GetBytes(($enrollment | ConvertTo-Json -Compress))
+            try {
+                $protected=[Security.Cryptography.ProtectedData]::Protect($encoded,$null,'LocalMachine')
+                $pending=Join-Path $data 'vinculo-inicial.bin'
+                [IO.File]::WriteAllBytes("$pending.tmp",$protected)
+                Move-Item -Force -LiteralPath "$pending.tmp" -Destination $pending
+                $stagedEnrollment=$true
+                [IO.File]::WriteAllText((Join-Path $data 'conferir-configuracao'),'')
+            } finally { [Array]::Clear($encoded,0,$encoded.Length) }
+        }
         $null=New-Item $identityRegistry -Force
         New-ItemProperty $identityRegistry AccountMode -Value $Mode -Force | Out-Null
         New-ItemProperty $identityRegistry AccountSid -Value $accountSid -Force | Out-Null
@@ -208,6 +283,9 @@ try {
     }
     if ($oldMoved) { Move-Item $previous $app }
     if ($created) { & $serviceControl delete $name | Out-Null }
+    if ($stagedEnrollment) {
+        Remove-Item (Join-Path $data 'vinculo-inicial.bin'),(Join-Path $data 'conferir-configuracao') -Force -ErrorAction SilentlyContinue
+    }
     if (!$installed -and $switched -and (Test-Path $registry)) {Remove-Item $registry -Recurse}
     if ($installed -and $service) {
         Start-Service $name -ErrorAction SilentlyContinue

@@ -399,14 +399,6 @@ jobs:
           compression-level: 0
           overwrite: true
 
-  sync-installers:
-    name: Instaladores multiplataforma do Escritura Sync
-    needs: prepare
-    if: needs.prepare.outputs.needs_release == 'true'
-    uses: ./.github/workflows/agent-delivery.yml
-    with:
-      source_sha: ${{ needs.prepare.outputs.source_sha }}
-
   monitor-installer:
     name: Distribuição do Escriture Monitor
     needs: prepare
@@ -417,7 +409,7 @@ jobs:
 
   docker:
     name: Construção e smoke Docker sem publicação
-    needs: [prepare, sync-installers, monitor-installer]
+    needs: [prepare, monitor-installer]
     if: needs.prepare.outputs.needs_release == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -436,38 +428,25 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          pattern: Escritura-Sync-*
+          pattern: Escriture-Monitor-Windows-*
           path: build/distribution
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: Escriture-Monitor-Windows-x64
-          path: build/distribution/Escriture-Monitor-Windows-x64
       - name: Incorporar os instaladores à imagem GHCR
         run: |
-          python -m scripts.ci.stage_downloads --source build/distribution --output app/data/downloads --monitor
+          python -m scripts.ci.stage_downloads --source build/distribution --output app/data/downloads
           python scripts/build_images.py validate --version "$RELEASE_VERSION" --channel "$RELEASE_CHANNEL" --revision "$SOURCE_SHA" --output artifacts/images-validated.json --export-handoff artifacts/image-handoff
-      - name: Conferir as quatro plataformas do Sync e seus SHA-256
+      - name: Conferir o instalador do Monitor e seu SHA-256
         run: |
           image="$(python -c 'import json; print(json.load(open("artifacts/images-validated.json"))["images"]["app"]["reference"])')"
           docker run --rm --pull never --network none --entrypoint python "$image" -c '
           import hashlib
           from app.installers import BUNDLE, catalog
-          extensions = {"windows-x64": ".exe", "macos-arm64": ".dmg", "macos-x64": ".dmg", "linux-amd64": ".deb"}
           rows = catalog()
-          files = [r for r in rows if r["product"] == "sync"]
-          monitor, = [r for r in rows if r["product"] == "monitor"]
-          assert monitor["platform"] == "windows-x64"
-          with (BUNDLE / monitor["name"]).open("rb") as source:
-              assert hashlib.file_digest(source, "sha256").hexdigest() == monitor["sha256"]
-          assert len(files) == len(extensions) and {item["platform"] for item in files} == set(extensions), files
-          names = {"index.json", monitor["name"]}
-          for item in files:
-              name = "EscrituraSync-{}-{}{}".format(item["version"], item["platform"], extensions[item["platform"]])
-              assert item["product"] == "sync" and item["name"] == name, item
-              names.add(name)
-              with (BUNDLE / name).open("rb") as source:
-                  assert hashlib.file_digest(source, "sha256").hexdigest() == item["sha256"], name
-          assert {path.name for path in BUNDLE.iterdir()} == names
+          assert {r["platform"] for r in rows} == {"windows-x64", "windows-x86"}
+          for row in rows:
+              assert row["product"] == "monitor"
+              with (BUNDLE / row["name"]).open("rb") as binary:
+                  assert hashlib.file_digest(binary, "sha256").hexdigest() == row["sha256"]
+          assert {p.name for p in BUNDLE.iterdir()} == {"index.json", *(r["name"] for r in rows)}
           '
       - name: Testar recuperação do cofre A1 na imagem construída
         run: python scripts/probes/reception_vault_docker.py --image-manifest artifacts/images-validated.json
@@ -597,11 +576,11 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.prepare.outputs.delivery_mode == 'full'
         with:
-          pattern: Escritura-Sync-*
-          path: artifacts/sync
+          pattern: Escriture-Monitor-*
+          path: artifacts/distribution
       - name: Montar assets com inventário e SHA-256
         if: needs.prepare.outputs.delivery_mode == 'full'
-        run: python -m scripts.ci.artifacts --sync-dir artifacts/sync
+        run: python -m scripts.ci.artifacts --monitor-dir artifacts/distribution
       - name: Publicar tag e release do commit testado
         if: needs.prepare.outputs.delivery_mode == 'full'
         env:

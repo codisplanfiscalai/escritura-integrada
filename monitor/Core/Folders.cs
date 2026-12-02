@@ -5,7 +5,8 @@ namespace Escriture.Monitor;
 public sealed class Folders
 {
     static readonly string[] Extensions = [".xml", ".zip", ".rar", ".7z", ".tar", ".gz"];
-    readonly Dictionary<string,(long,DateTime)> known = new(StringComparer.OrdinalIgnoreCase);
+    public static StringComparer PathComparer => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+    readonly Dictionary<string,(long,DateTime)> known = new(PathComparer);
     public async Task Scan(Profile profile, Queue queue, Action<string> report, CancellationToken ct)
     {
         foreach (string directory in profile.Folders)

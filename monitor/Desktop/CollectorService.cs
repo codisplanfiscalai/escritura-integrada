@@ -62,7 +62,8 @@ public sealed class CollectorService : ServiceBase
     }
     async Task Run(CancellationToken ct)
     {
-        var runner = new Runner();
+        var runner = new Collector(Settings.Certificate);
+        await using var receiver = new LocalReceiver(Log);
         List<string> files = [];
         try
         {
@@ -71,12 +72,18 @@ public sealed class CollectorService : ServiceBase
                 string state = "Coleta ativa";
                 try
                 {
-                    using var lease = await Settings.Lock(ct);
-                    if (!Settings.Dedicated) Settings.ImportPrevious();
-                    var profiles = Settings.Load();
+                    List<Saved> profiles;
+                    using (await Settings.Lock(ct))
+                    {
+                        if (!Settings.Dedicated) Settings.ImportPrevious();
+                        Settings.ImportEnrollment();
+                        profiles = Settings.Load();
+                    }
+                    var installations = profiles.Select(row => new Installation(row.Profile, row.QueueFile, row.Token)).ToArray();
+                    await receiver.Configure(installations.Select(row => row.QueueFile), LocalReceiver.Port(Settings.Home), ct);
                     Watch(profiles);
                     if (File.Exists(PauseFile)) state = "Coleta pausada";
-                    else files = await runner.Cycle(profiles,Log,ct);
+                    else files = await runner.Cycle(installations,Log,ct);
                 }
                 catch (Exception ex) when (!ct.IsCancellationRequested) { state = "Falha na coleta"; Log(ex.Message); }
                 try

@@ -62,7 +62,7 @@ public partial class App : System.Windows.Application
             panel.RefreshService();
         };
         timer.Start();
-        if (!e.Args.Contains("--minimizado")) OpenPanel();
+        if (panel.NeedsCompany || !e.Args.Contains("--minimizado")) OpenPanel();
     }
     void OpenPanel()
     {

@@ -71,7 +71,7 @@ class WebMfaTests(unittest.TestCase):
         self.assertEqual(company.status_code,201,company.text)
         cid = company.json()["id"]
         self.assertEqual(self.client.post("/api/context",json={"company_id":cid,"period":"2026-11"}).status_code,200)
-        issued = self.client.post(f"/api/companies/{cid}/integrations/sync",json={"name":"Agente teste"})
+        issued = self.client.post(f"/api/companies/{cid}/integrations/monitor",json={"name":"Agente teste"})
         self.assertEqual(issued.status_code,201,issued.text)
         credentials = {"Authorization":"Bearer "+issued.json()["token"]}
         url = "/integrations/v1/sync/binding"
