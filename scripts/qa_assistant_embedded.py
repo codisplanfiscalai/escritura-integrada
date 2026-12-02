@@ -66,6 +66,14 @@ def main():
         (evidence/'result.json').write_text(json.dumps({'desktop': True, 'mobile': True, 'chat': True,
             'private_upload_analysis': True, 'native_records_before_approval': 0, 'external_requests': 0}, indent=2)+'\n')
         print('Embedded Escriture: desktop/mobile, chat, attachment, editable preview and ESC passed; no external requests.')
+    except Exception as exc:
+        (evidence/'failure.json').write_text(json.dumps({'error': str(exc), 'synthetic_only': True}, ensure_ascii=False, indent=2)+'\n')
+        try:
+            if 'page' in locals() and not page.is_closed():
+                page.screenshot(path=str(evidence/'failure.png'), full_page=True)
+        except Exception:
+            pass
+        raise
     finally:
         server.should_exit = True
         thread.join(10)

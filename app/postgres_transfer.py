@@ -202,11 +202,14 @@ def capture(database,output,cancelled=lambda:False):
                                 r=conn.execute(sql.SQL('SELECT last_value,is_called FROM {}').format(sql.Identifier(*parts))).fetchone()
                                 sequences[table]=int(r['last_value']) if r['is_called'] else int(r['last_value'])-1
                         assistant = None
-                        if (database.data_dir/'assistant'/'assistant.sqlite').exists():
+                        # Historical database-only exports have no application
+                        # directory; keep their native backup path available.
+                        data_dir = getattr(database, 'data_dir', None)
+                        if data_dir is not None and (Path(data_dir)/'assistant'/'assistant.sqlite').exists():
                             from ._assistant_vendor.argws_assistant.recovery import capture as capture_assistant
                             with tempfile.TemporaryDirectory(prefix='assistant-pg-backup-', dir=output.parent) as folder:
                                 private = Path(folder)/'assistant-state.zip'
-                                assistant = capture_assistant(database.data_dir/'assistant', private)
+                                assistant = capture_assistant(Path(data_dir)/'assistant', private)
                                 if written+private.stat().st_size>MAX_BYTES: raise ValueError('Backup excede limite.')
                                 archive.write(private,'assistant-state.zip')
                         manifest={'format':FORMAT,'tables':tables,'sequences':sequences,'migration_checksums':[m.checksum for m in migrations()],'sqlite_import':imported,'assistant':assistant}

@@ -4,7 +4,7 @@ Esta revisão entrega infraestrutura e fluxos nativos testados, mas **não concl
 
 ## Pacote integrado
 
-O Core 0.3.0 vem em `app/_assistant_vendor`, com contrato 2.0, commit `760705b4c1d39a116db7528542c6a33de6530707` e SHA-256 agregado `0b9e70da3058bc72a3cda1f0e3339742777b34f16df5d4c8cbdc46bdc5f587b0`. É o mesmo conteúdo distribuído pelo PIGE360. A imagem Docker e os pacotes PyInstaller incluem Python, interface e trava de integridade; não baixam o Core na inicialização. Use o Compose e o procedimento normal do Escriture, sem serviço adicional, porta externa, conta de registro adicional ou variável de ambiente do agente.
+O Core 0.3.0 vem em `app/_assistant_vendor`, com contrato 2.0, commit `3f2733792418c4d95d637ec835c9d184eac90dcf` e SHA-256 agregado `3579f9d050381f19a962b69343859ad2f61dacdb90c2a1fc3a6629dab7bb8e1c`. É o mesmo conteúdo distribuído pelo PIGE360. A imagem Docker e os pacotes PyInstaller incluem Python, interface e trava de integridade; não baixam o Core na inicialização. Use o Compose e o procedimento normal do Escriture, sem serviço adicional, porta externa, conta de registro adicional ou variável de ambiente do agente.
 
 Os arquivos ficam no volume de dados nativo, subdiretório `assistant/`. O backend usa a sessão autenticada, empresa, matriz, módulo, competência e ambientes NF-e/NFS-e. Originais são cifrados, e conversas, aprovações, fila e resultados são privados por usuário/contexto. Uma tarefa não acompanha o usuário ao trocar de empresa ou competência. Uma instalação nova gera identidade e chave exclusivas.
 
@@ -28,7 +28,7 @@ Monitores são consultas limitadas e avisos privados, com pausa/silenciamento/en
 
 ## Evidências e ordem
 
-- Core: [PR #2](https://github.com/wkarts/ARGWS-Assistant-CORE/pull/2). CI do commit fixado [aprovado](https://github.com/wkarts/ARGWS-Assistant-CORE/actions/runs/46916964239), incluindo 37 testes, Chromium e Docker do Core.
+- Core: [PR #2](https://github.com/wkarts/ARGWS-Assistant-CORE/pull/2). CI da revisão anterior do Core [aprovado](https://github.com/wkarts/ARGWS-Assistant-CORE/actions/runs/46916964239), incluindo 37 testes, Chromium e Docker do Core.
 - Integração: 4 cenários novos SQLite aprovados; 4 cenários PostgreSQL executados apenas quando há DSN descartável no CI. Regressões de backup: 21 testes locais aprovados. Empacotamento Windows + novos fluxos: 14 aprovados, 4 PostgreSQL não executados localmente.
 - Suíte ampla: 2.022 testes executados; 4 erros de socket Unix vedado neste ambiente e 239 testes não executados por requisitos de plataforma/serviços. Não se registra a suíte ampla como integralmente aprovada. CI preservado, sem excluir os testes.
 - Build Vue aprovado. `scripts/qa_assistant_embedded.py` valida desktop/celular, chat, anexo, prévia e ESC e gera evidências sintéticas no CI. Chromium/Docker/PostgreSQL não foram executados localmente.
