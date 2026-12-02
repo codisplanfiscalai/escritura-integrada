@@ -14,7 +14,7 @@ async function loadUnits(){
 }
 async function issue(){
  const rev=generation;busy.value=true;token.value='';
- try{const r=await api(scope('/integrations/credentials'),{method:'POST',body:{scopes:['assisted:ingest'],expires_in:2592000,establishment_id:unit.value}});
+ try{const r=await api(scope('/integrations/credentials'),{method:'POST',body:{scopes:['assisted:ingest'],establishment_id:unit.value}});
  if(rev===generation)token.value=r.token}catch(e){if(rev===generation)message.value=e.message}finally{busy.value=false}
 }
 
@@ -55,7 +55,8 @@ async function run(mode){
     <summary>Credencial de recepção</summary>
     <div class="rtc-editor-form">
       <label>Estabelecimento <select v-model="unit"><option :value="null">CNPJ principal da empresa ativa</option><option v-for="u in units" :key="u.id" :value="u.id">{{u.tax_id}} · {{u.name}}</option></select></label>
-      <button class="button small" type="button" :disabled="busy" @click="issue">Emitir credencial por 30 dias</button>
+      <button class="button small" type="button" :disabled="busy" @click="issue">Emitir credencial até revogação</button>
+      <button v-if="can('system.companies','edit')" class="text-button" @click="state.receptionCompany={companyId:state.companyId,uid:state.session.user.id,tab:'integrations'};navigate('companies')">Gerenciar credenciais e limites</button>
       <label v-if="token">Copie agora para a instalação ou ERP autorizado <input readonly :value="token" @focus="$event.target.select()"></label>
     </div>
   </details>

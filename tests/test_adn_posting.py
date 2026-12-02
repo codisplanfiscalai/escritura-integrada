@@ -53,6 +53,19 @@ class AdnPostingTests(unittest.TestCase):
                 'SELECT result_json FROM operations WHERE company_id=? AND scope=? ORDER BY key',
                 (self.a['id'],reception_posting.RESULT))]
 
+    def test_nfstock_opt_in_then_adn_same_fiscal_content_posts_once(self):
+        self.setup_posting(nfstock_enabled=True,client_enabled=False)
+        raw=self.note(731)
+        with self.core.db.transaction() as c:
+            intake.queue_original(c,self.a['id'],'fixture',self.a['tax_id'],'documental','NF-Stock','nfse.xml',raw)
+        self.assertTrue(intake.process(self.core.db))
+        self.assertTrue(reception_posting.run_one(self.core,self.service))
+        self.assertEqual(1,len(self.core.documents(self.a['id'])))
+        self.capture(adn.packet(1,xml=raw+b'\n') | {'ChaveAcesso':f'{731:050d}'})
+        self.assertTrue(reception_posting.run_one(self.core,self.service))
+        self.assertEqual(1,len(self.core.documents(self.a['id'])))
+        self.assertEqual({'booked','existing'}, {r['status'] for r in self.drain()})
+
     def assisted(self, path='', **params):
         result = self.client.get(self.scope('/assisted'+path),params={
             'env':'beta-producao','period':'2026-09',**params})

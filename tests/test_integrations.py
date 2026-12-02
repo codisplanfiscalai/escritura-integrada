@@ -58,7 +58,7 @@ class IntegrationTests(unittest.TestCase):
         return f'/integrations/v1/companies/{cid or self.cid}/{tail}'
 
     def issue(self,scopes=None):
-        r = self.client.post(self.internal('credentials'),json={'scopes':scopes or ['cost-centers:read','events:read','webhooks:deliver'],'expires_in':3600})
+        r = self.client.post(self.internal('credentials'),json={'scopes':scopes or ['cost-centers:read','events:read','webhooks:deliver'],'expires_in':3600,'requests_per_minute':120})
         self.assertEqual(r.status_code,201,r.text)
         return r.json()
 
@@ -101,6 +101,31 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(self.client.post(self.internal('credentials'),json={'scopes':['events:read']},headers={'X-CSRF-Token':''}).status_code,403)
         self.activate(self.cids[1])
         self.assertEqual(self.client.post(self.internal('credentials'),json={'scopes':['events:read']}).status_code,409)
+
+    def test_optional_credential_limits_and_revocation(self):
+        url = self.internal('credentials')
+        new = self.client.post(url, json={'scopes':['cost-centers:read']})
+        self.assertEqual(new.status_code, 201, new.text)
+        key = new.json()
+        self.assertIsNone(key['expires_in'])
+        headers = {'Authorization': 'Bearer '+key['token']}
+        policy = url+'/'+key['id']+'/policy'
+        table = lambda: next(r for r in self.client.get(url).json() if r['id']==key['id'])
+        self.assertIsNone(table()['expires'])
+        self.assertIsNone(table()['requests_per_minute'])
+        route = self.external('cost-centers')
+        with self.db.transaction() as conn:
+            conn.execute('INSERT INTO integration_limits VALUES(?,?,?)', (key['id'],int(time.time())//60,1000))
+        self.assertEqual(self.client.get(route,headers=headers).status_code,200)
+        self.assertEqual(self.client.post(policy,json={'expires_in':90*86400,'requests_per_minute':1}).status_code,200)
+        self.assertGreater(table()['expires'],time.time()+89*86400)
+        self.assertEqual(self.client.get(route,headers=headers).status_code,429)
+        self.assertEqual(self.client.post(policy,json={'expires_in':None,'requests_per_minute':None}).status_code,200)
+        self.assertIsNone(table()['expires'])
+        self.assertEqual(self.client.get(route,headers=headers).status_code,200)
+        self.assertEqual(self.client.delete(url+'/'+key['id']).status_code,200)
+        self.assertEqual(self.client.post(policy,json={'expires_in':None}).status_code,409)
+        self.assertEqual(self.client.get(route,headers=headers).status_code,401)
 
     def test_live_acl_and_disabled_owner(self):
         # Existing admin is changed into an explicitly delegated operator; no global integration rights.

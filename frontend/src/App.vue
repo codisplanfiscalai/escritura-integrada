@@ -207,9 +207,9 @@ watch(permittedMenus,items=>{const ids=new Set(items.map(m=>m.id));openTabs.valu
 const login=ref({username:'',password:''}),loginError=ref(''),loginBusy=ref(false);
 const loginChallenge=ref(''),loginCode=ref(''),accountMfaOpen=ref(false);
 watch(()=>state.tab,id=>{if(!openTabs.value.includes(id))openTabs.value.push(id);mobileMenu.value=false;});watch(()=>state.confirm,()=>{confirmInput.value='';});
-async function initialize(){try{
+async function initialize(){const initialNavigation=navigationId;try{
   await refreshSession();
-  if(!state.session?.authenticated)return;
+  if(!state.session?.authenticated || initialNavigation!==navigationId || state.editor)return;
   let saved;
   try {
     saved=JSON.parse(window.sessionStorage.getItem('escritura.console-return') || 'null');
@@ -221,7 +221,11 @@ async function initialize(){try{
     if(permitted.has(saved.active)) { state.tab=saved.active;return; }
   }
   if(!state.companyId)state.tab='companies';
+  else if (state.module==='fiscal' && permittedMenus.value.some(m=>m.id==='assisted')) state.tab='assisted';
 }catch(e){loginError.value=e.message;state.loading=false;}}
+watch(()=>state.companyId, (company,previous)=>{
+  if (company && !previous && state.module==='fiscal' && state.tab==='companies' && !state.editor && permittedMenus.value.some(m=>m.id==='assisted')) state.tab='assisted';
+});
 onMounted(()=>{void loadIdentity().catch(()=>{});void initialize();});
 async function navigate(id){if(state.confirm||state.contextBusy)return;if(state.editor){notify('Feche a janela em edição para navegar para outra guia.','warning');return;}const target=permittedMenus.value.find(m=>m.id===id);if(!target)return;
  if(target.newTab){

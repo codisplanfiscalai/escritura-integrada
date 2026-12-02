@@ -1,4 +1,5 @@
 <script setup>
+import FiscalImportSources from '../components/FiscalImportSources.vue';
 import DateInput from '../components/DateInput.vue';
 import ServiceBookValues from '../components/ServiceBookValues.vue';
 import ReportPdfPreview from '../components/ReportPdfPreview.vue';
@@ -8,6 +9,7 @@ import {ref,computed,watch,nextTick,onUnmounted} from 'vue';import Icon from '..
 import {state,company,api,scope,useResource,rows,notify,changed,ask} from '../lib/workspace';
 import {can,allowedApi,writable} from '../lib/workspace';
 import {navigate} from '../lib/workspace';import {money,date,dateTime,cents,uid} from '../lib/format';
+const importSource=ref('file');
 const operationalSettings=computed(()=>state.session?.operational_settings||{});
 const isFinancial=computed(()=>state.module==='financial');
 const fileAccept=computed(()=>isFinancial.value?'.ofx,.qfx,.qif,.ofc,.csv,.txt,.zip,.7z,.rar':'.xml,.txt,.sped,.efd,.csv,.zip,.7z,.rar');
@@ -210,7 +212,7 @@ function totalCents(d){if(d.total_cents!==undefined)return d.total_cents;return 
     <div class="actions"><button class="button outline" :disabled="busy" :aria-expanded="showHistory" aria-controls="import-history" @click="showHistory=!showHistory"><Icon name="folder" :size="16"/>Histórico de arquivos ({{history.length}})</button><button v-if="preview&&file&&editablePreview" class="button outline" :disabled="busy||leavingPreview" @click="returnToFile">Voltar ao arquivo</button><button v-if="preview" class="button outline" :disabled="busy||leavingPreview" @click="newImport"><Icon name="import" :size="16"/>Nova importação</button></div>
   </header>
   <ol class="import-steps" aria-label="Etapas da importação">
-    <li :class="{current:!preview,done:!!preview}" :aria-current="!preview?'step':undefined"><span>1</span>Selecionar arquivo</li>
+    <li :class="{current:!preview,done:!!preview}" :aria-current="!preview?'step':undefined"><span>1</span>{{isFinancial?'Selecionar arquivo':'Selecionar origem'}}</li>
     <li :class="{current:preview&&editablePreview,done:preview&&!editablePreview}" :aria-current="preview&&editablePreview?'step':undefined"><span>2</span>Conferir registros</li>
     <li :class="{current:preview&&!editablePreview}" :aria-current="preview&&!editablePreview?'step':undefined"><span>3</span>Concluir</li>
   </ol>
@@ -224,7 +226,8 @@ function totalCents(d){if(d.total_cents!==undefined)return d.total_cents;return 
     <EmptyState v-else :title="history.length?'Nenhum arquivo encontrado':'Nenhum arquivo processado'" text="Os arquivos analisados ficam disponíveis aqui para consulta." icon="folder"/>
     <ImportPackageControls v-if="!isFinancial&&can('fiscal.imports')" @cleaned="reload"/>
   </section>
-  <section v-if="!preview" ref="uploadPanel" tabindex="-1" class="panel upload-panel">
+  <FiscalImportSources v-if="!isFinancial && !preview" v-model:source="importSource" @prepared="inspect"/>
+  <section v-if="!preview && (isFinancial || importSource==='file')" ref="uploadPanel" tabindex="-1" class="panel upload-panel">
     <div class="panel-heading"><div><h2>Selecionar arquivo</h2><p>{{company?.trade_name||company?.name}} · exercício {{state.period.slice(0,4)}} · competência ativa {{state.period.split('-').reverse().join('/')}}</p></div></div>
     <div class="dropzone" :class="{dragging}" @dragover.prevent="dragging=true" @dragleave.prevent="dragging=false" @drop.prevent="chooseFiles($event.dataTransfer.files)">
       <span class="upload-circle"><Icon :name="file?'filecheck':'import'" :size="24"/></span>

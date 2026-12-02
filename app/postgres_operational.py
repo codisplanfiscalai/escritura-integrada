@@ -29,6 +29,8 @@ TABLE_INTRODUCED = {
     name: (3 if name in ASSISTED_TABLES else 5) for name in _assisted_catalog['tables']
 }
 TABLE_INTRODUCED.update(intake_bindings=6, sync_installations=7, monitor_settings=8, monitor_computers=8)
+TABLE_INTRODUCED['integration_credential_rates'] = 9
+MODEL['tables']['integration_credential_rates'] = {'columns': ['credential_id','per_minute'], 'identity': None}
 MODEL['tables']['monitor_computers'] = {'columns': ['credential', 'folders'], 'identity': None}
 MODEL['tables']['monitor_settings'] = {'columns': ['credential', 'version', 'policy'], 'identity': None}
 
@@ -120,7 +122,8 @@ def migrations():
             Migration(5,'intake_tables',((DATA/'006_intake_tables.sql').read_text(),)),
             Migration(6,'intake_bindings',((DATA/'004_intake_bindings.sql').read_text(),)),
             Migration(7,'sync_installations',((DATA/'005_sync_installations.sql').read_text(),)),
-            Migration(8,'monitor_settings',((DATA/'008_monitor_settings.sql').read_text(),)))
+            Migration(8,'monitor_settings',((DATA/'008_monitor_settings.sql').read_text(),)),
+            Migration(9,'integration_credential_rates',((DATA/'009_integration_credential_rates.sql').read_text(),)))
 
 
 def reset_sequences(conn, reservations=None, version=None, *, tables=None):

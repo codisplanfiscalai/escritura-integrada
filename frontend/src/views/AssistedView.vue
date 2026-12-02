@@ -69,8 +69,6 @@ const kind = ref('xml'),
   file = ref(null),
   busy = ref(false),
   message = ref('');
-const settings = ref({}),
-  hosts = ref('');
 const job = ref(null),
   ticket = ref(''),
   service = ref('debito');
@@ -101,8 +99,6 @@ const editable = computed(() => can('fiscal.assessments', 'create') && !!state.c
 let revision = 0,
   timer, searchTimer;
 function close() {
-  settings.value = {};
-  hosts.value = '';
   dialog.value = '';
   file.value = null;
   message.value = '';
@@ -230,30 +226,9 @@ function openAction(which) {
   actionsMenu.value.querySelector('summary').focus();
   open(which);
 }
-async function configure() {
-  open('settings');
-  const seq = revision;
-  busy.value = true;
-  try {
-    const v = await api(scope('/assisted/settings?env=' + env.value));
-    if (seq !== revision) return;
-    settings.value = {
-      ...v,
-      client_id: '',
-      client_secret: '',
-      consumer: v.consumer || '',
-      api_url:
-        v.api_url ||
-        (env.value === 'beta-producao' ? 'https://api.receitafederal.gov.br/apuracao-cbs/v2' : ''),
-      token_url: v.token_url || 'https://api.receitafederal.gov.br/token',
-      services: v.services || [],
-    };
-    hosts.value = (v.download_hosts || []).join(', ');
-  } catch (e) {
-    if (seq === revision) message.value = e.message;
-  } finally {
-    if (seq === revision) busy.value = false;
-  }
+function configure() {
+  state.receptionCompany = {companyId:state.companyId, uid:state.session.user.id, tab:'reform', env:env.value};
+  navigate('companies');
 }
 async function send() {
   if (busy.value) return;
@@ -264,18 +239,6 @@ async function send() {
   try {
     if (dialog.value === 'ibs') {
       await api(scope('/assisted/ibs/enable?env=' + env.value), { method: 'POST', context: ctx, body: {} });
-    } else if (dialog.value === 'settings') {
-      await api(scope('/assisted/settings?env=' + env.value), {
-        method: 'PUT',
-        context: ctx,
-        body: {
-          ...settings.value,
-          download_hosts: hosts.value
-            .split(',')
-            .map((x) => x.trim())
-            .filter(Boolean),
-        },
-      });
     } else if (dialog.value === 'upload') {
       if (!file.value || file.value.size > 8388608) throw new Error('Selecione um arquivo de até 8 MiB.');
       const form = new FormData();
@@ -323,7 +286,6 @@ function open(which) {
 const titles = {
   release: 'Encerrar tentativa incerta',
   ibs: 'Habilitar integração IBS',
-  settings: 'Integração CBS da empresa',
   upload: 'Importar evidência',
   sync: 'Solicitar consulta à Receita',
   recover: 'Recuperar solicitação',
@@ -393,7 +355,7 @@ const titles = {
         <Icon name="building" :size="18"/> Selecione uma empresa para iniciar a conferência.
       </div>
       <template v-else-if="tab === 'overview'">
-        <AssistedOverview v-if="data.distribution && !error" :data="data"
+        <AssistedOverview @imports="navigate('imports')" v-if="data.distribution && !error" :data="data"
           @filter="openConference" @inspect="openPriority" @history="openHistory" />
         <div v-else-if="loading" class="panel rtc-empty" role="status">
           <Icon name="loading" :size="18"/> Carregando visão geral…
@@ -433,39 +395,7 @@ const titles = {
       @close="close"
     >
       <p v-if="message" class="message error" role="alert">{{ message }}</p>
-      <div v-if="dialog === 'settings'" class="form-grid">
-        <label>Titular da credencial (CPF/CNPJ)<input v-model="settings.consumer" autocomplete="off" /></label
-        ><label
-          >Intervalo automático<select v-model.number="settings.interval">
-            <option :value="0">Somente manual</option>
-            <option :value="8">8 horas</option>
-            <option :value="12">12 horas</option>
-            <option :value="24">24 horas</option>
-          </select></label
-        ><label
-          >Client ID<input
-            v-model="settings.client_id"
-            :placeholder="settings.configured ? 'Manter atual' : ''"
-            autocomplete="off" /></label
-        ><label
-          >Client secret<input
-            type="password"
-            v-model="settings.client_secret"
-            :placeholder="settings.configured ? 'Manter atual' : ''"
-            autocomplete="new-password" /></label
-        ><label>URL de autenticação<input type="url" v-model="settings.token_url" /></label
-        ><label>URL base da API no ambiente<input type="url" v-model="settings.api_url" /></label
-        ><label class="span-2"
-          >Hosts de download autorizados, separados por vírgula<input v-model="hosts" /></label
-        ><label
-          ><input type="checkbox" value="pagamento" v-model="settings.services" /> Pagamentos habilitados pela
-          Receita</label
-        ><label
-          ><input type="checkbox" value="recolhimento" v-model="settings.services" /> Recolhimentos
-          habilitados pela Receita</label
-        >
-      </div>
-      <div v-else-if="dialog === 'upload'" class="form-grid">
+      <div v-if="dialog === 'upload'" class="form-grid">
         <label
           >Conteúdo<select v-model="kind">
             <option value="xml">XML de documento ou cancelamento</option>
@@ -506,9 +436,7 @@ const titles = {
               ? 'Encerrar tentativa'
               : dialog === 'ibs'
                 ? 'Habilitar'
-                : dialog === 'settings'
-                  ? 'Salvar'
-                  : dialog === 'upload'
+                : dialog === 'upload'
                     ? 'Importar'
                     : dialog === 'sync'
                       ? 'Solicitar'

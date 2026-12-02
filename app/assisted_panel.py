@@ -1,12 +1,16 @@
 from datetime import datetime, timezone, timedelta
 import json
 from .assisted_store import environment
+from .assisted_originals import XML_ORDER
 from .sql_support import dialect
 from .core import DomainError, now, period
 
 # Latest version per operation; simultaneous, contradictory evidence is explicit.
 POSITIONS = """
- WITH evidence AS (
+ WITH scope(cid,env,pa) AS (VALUES (?,?,?)), relevant AS (
+ SELECT DISTINCT r.doc FROM rtc_rows r JOIN rtc_files f ON f.id=r.file_id CROSS JOIN scope
+ WHERE r.period=scope.pa AND f.company_id=scope.cid AND f.env=scope.env
+ ), evidence AS (
  SELECT r.*,f.origin,f.hash,f.ticket,f.acquired,f.kind,
  CASE WHEN f.kind='xml' AND f.origin='recepção' AND EXISTS (
     SELECT 1 FROM operations o WHERE o.company_id=f.company_id AND o.key=f.ticket
@@ -16,17 +20,25 @@ POSITIONS = """
     SELECT 1 FROM intake_batches b WHERE b.protocol=f.ticket AND b.company_id=f.company_id
  ) THEN 'client' ELSE 'other' END AS channel
  FROM rtc_files f JOIN rtc_rows r ON r.file_id=f.id
- WHERE f.company_id=? AND f.env=? AND r.period=? AND
+ JOIN relevant ON relevant.doc=r.doc CROSS JOIN scope
+ WHERE f.company_id=scope.cid AND f.env=scope.env
+ AND (r.period=scope.pa OR (f.kind='xml' AND r.role IN ('emitido','recebido'))) AND
  (f.kind='xml' OR f.origin IN ('API RFB','API CGIBS') OR ?='all')
  ), origins AS (
- SELECT doc,{any_flag}(channel='dfe') from_dfe,{any_flag}(channel='adn') from_adn,{any_flag}(channel='client') from_client
+ SELECT doc,count(DISTINCT CASE WHEN kind='xml' AND role IN ('emitido','recebido') THEN origin END) xml_sources,
+ count(DISTINCT CASE WHEN kind='xml' AND role IN ('emitido','recebido') THEN fingerprint END)>1 xml_variants,
+ {any_flag}(channel='dfe') from_dfe,{any_flag}(channel='adn') from_adn,{any_flag}(channel='client') from_client
  FROM evidence GROUP BY doc
+ ), reference_rows AS (
+ SELECT evidence.*,ROW_NUMBER() OVER (PARTITION BY doc, CASE WHEN kind='xml' AND role IN ('emitido','recebido')
+ THEN 1 ELSE 0 END ORDER BY {xml_order}) AS xml_rank FROM evidence
  ), ranked AS (
- SELECT evidence.*,
+ SELECT reference_rows.* ,
  DENSE_RANK() OVER (PARTITION BY role,identity ORDER BY changed DESC) AS ranking
- FROM evidence
+ FROM reference_rows WHERE period=(SELECT pa FROM scope)
+ AND (kind<>'xml' OR role NOT IN ('emitido','recebido') OR xml_rank=1)
  ), current AS (
- SELECT doc,role,identity,min(data) data,COUNT(DISTINCT fingerprint)>1 conflict,
+ SELECT doc,role,identity,min(data) data,min(hash) source_hash,COUNT(DISTINCT fingerprint)>1 conflict,
  max(acquired) acquired, {origins} origin
  FROM ranked WHERE ranking=1 GROUP BY doc,role,identity
  ), cancels AS (
@@ -38,6 +50,7 @@ POSITIONS = """
  AND ({source_kind}='event' OR ({source_problem}='' AND {substituted_key} IS NOT NULL AND {substituted_key}<>''))
  ), positions AS (
  SELECT current.doc,
+ max(CASE WHEN role IN ('emitido','recebido') THEN source_hash END) xml_hash,
  max(CASE WHEN role IN ('emitido','recebido') THEN role END) direction,
  max(CASE WHEN role IN ('emitido','recebido') THEN {number} END) number,
  max(CASE WHEN role IN ('emitido','recebido') THEN {cbs} END) xml_cbs,
@@ -60,7 +73,7 @@ POSITIONS = """
  FROM current LEFT JOIN cancels ON current.doc=cancels.doc
  LEFT JOIN service_alerts ON current.doc=service_alerts.doc GROUP BY current.doc
  ), compared AS (
- SELECT positions.*, origins.from_dfe, origins.from_adn, origins.from_client,
+ SELECT positions.*, origins.xml_sources, origins.xml_variants, origins.from_dfe, origins.from_adn, origins.from_client,
  EXISTS (SELECT 1 FROM documents d WHERE d.company_id=? AND ?='beta-producao'
    AND d.key=positions.doc AND d.status='booked'
    AND coalesce({book_env},'1')='1'
@@ -87,7 +100,7 @@ def positions_sql(conn):
                       ('source_problem','problem'),('substituted_key','service.substituted_key')):
         pg = "o.result_json::jsonb #>> '{" + key.replace('.', ',') + "}'"
         fields[name] = dialect(conn, "json_extract(o.result_json,'$." + key + "')", pg)
-    return POSITIONS.format(**fields,origins=dialect(conn,'group_concat(DISTINCT origin)',"string_agg(DISTINCT origin,',')"),
+    return POSITIONS.format(**fields,xml_order=XML_ORDER,origins=dialect(conn,'group_concat(DISTINCT origin)',"string_agg(DISTINCT origin,',')"),
         any_flag=dialect(conn,'max','bool_or'),
         provider=dialect(conn,"json_extract(o.result_json,'$.provider')","o.result_json::jsonb ->> 'provider'"),
         book_env=dialect(conn,"json_extract(d.extra_json,'$.environment')","d.extra_json::jsonb ->> 'environment'"))
@@ -108,6 +121,9 @@ def panel(conn, cid, env, pa, page=1, query="", status="", source="api", channel
             positions
             + """
       SELECT COUNT(*) documents,
+      COUNT(CASE WHEN xml_hash IS NULL THEN 1 END) missing_xml,
+      COUNT(CASE WHEN xml_sources>1 THEN 1 END) multiple_sources,
+      COUNT(CASE WHEN already_booked THEN 1 END) booked_documents,
       SUM(CASE WHEN NOT conflict THEN payments END) payments,
       SUM(CASE WHEN NOT conflict THEN collections END) collections,
       SUM(CASE WHEN NOT cancelled AND NOT conflict AND NOT service_event AND NOT already_booked AND direction='emitido' THEN xml_cbs END) xml_issued,
@@ -187,11 +203,11 @@ def panel(conn, cid, env, pa, page=1, query="", status="", source="api", channel
             JOIN rtc_files f ON f.id=r.file_id JOIN intake_evaluations e
             ON e.company_id=f.company_id AND e.env=f.env AND e.sha=f.hash
             WHERE f.company_id=? AND f.env=? AND r.doc IN ({marks})""",(cid,env,*keys)):
-            calculated.setdefault(e["doc"],[]).append(json.loads(e["result"]))
+            calculated[(e["doc"],e["sha"])] = json.loads(e["result"])
         for r in rows:
-            versions=calculated.get(r["doc"],[])
+            evaluation=calculated.get((r["doc"],r["xml_hash"]),[])
             for tax in ("CBS","IBS"):
-                items=[x["amount"] for x in versions[0] if x["tax"]==tax] if len(versions)==1 else []
+                items=[x["amount"] for x in evaluation if x["tax"]==tax]
                 r["estimated_"+tax.lower()]=sum(items) if items and None not in items and not r["cancelled"] and not r["conflict"] and not r["service_event"] else None
             r["books"] = booked.get(r["doc"], []) if env == "beta-producao" else []
     jobs = [

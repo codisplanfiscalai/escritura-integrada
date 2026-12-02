@@ -14,7 +14,7 @@ const label = state => ({ incerta:'Abertura incerta', fila:'Na fila', concluida:
       <header class="rtc-block-heading rtc-panel-heading">
         <div><h2>Cobertura por serviço</h2><p class="rtc-note">Retornos da empresa no ambiente selecionado.</p></div>
         <details v-if="configurable" class="rtc-inline-menu">
-          <summary>Configurar integrações</summary>
+          <summary>Parâmetros da empresa</summary>
           <div class="rtc-inline-actions">
             <button class="text-button" type="button" @click="$emit('configure')">Configurar integração CBS</button>
             <button class="text-button" type="button" @click="$emit('enable-ibs')">Habilitar integração IBS</button>

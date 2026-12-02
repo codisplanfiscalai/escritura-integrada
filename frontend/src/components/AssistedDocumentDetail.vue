@@ -13,7 +13,7 @@ const emit = defineEmits(['close']);
 const title = ref(null), preview = ref(false), openButton = ref(null);
 const originals = computed(() => new Map((props.history || []).filter(item =>
   item.kind === 'xml' && ['emitido','recebido'].includes(item.role)).map(item => [item.hash,item])));
-const model = computed(() => String(originals.value.values().next().value?.data?.model || '').replace('-', '').toUpperCase());
+const model = computed(() => String((originals.value.get(props.row.xml_hash) || originals.value.values().next().value)?.data?.model || '').replace('-', '').toUpperCase());
 const previewUrl = computed(() => '/api/companies/' + props.companyId + '/assisted/document-auxiliary?' +
   new URLSearchParams({env: props.env, doc: props.row.doc}));
 async function togglePreview(open) {
@@ -52,11 +52,11 @@ defineExpose({ focus });
     <AssistedStatus :status="row.status" />
 
     <section v-if="exportAllowed && history" class="rtc-detail-section">
-      <button v-if="originals.size === 1 && !row.conflict && !preview" ref="openButton" type="button"
+      <button v-if="originals.size && !preview" ref="openButton" type="button"
         class="button small outline" @click="togglePreview(true)">Visualizar documento</button>
-      <p v-else-if="originals.size > 1 || row.conflict" class="rtc-note">Prévia indisponível: há versões em conflito.</p>
       <p v-else-if="!originals.size" class="rtc-note">Prévia indisponível: nenhum XML completo neste recorte.</p>
-      <DocumentPreview v-if="preview && originals.size === 1 && !row.conflict" :url="previewUrl"
+      <p v-if="row.xml_variants" class="rtc-note">Os valores declarados diferem entre as cópias. A conferência usa o XML de referência identificado no histórico.</p>
+      <DocumentPreview v-if="preview && originals.size" :url="previewUrl"
         :title="auxiliaryLabel(model)" :model="model" :subtitle="'Prévia da Apuração Assistida'"
         @close="togglePreview(false)" />
     </section>
@@ -87,7 +87,7 @@ defineExpose({ focus });
         <li v-for="(item, index) in history" :key="index">
           <div class="rtc-panel-heading">
             <div>
-              <strong>{{ historyLabel(item) }} · {{ item.period }}</strong>
+              <strong>{{ historyLabel(item) }} · {{ item.period }} <span v-if="item.hash === row.xml_hash && item.kind === 'xml'" class="badge">XML de referência</span></strong>
               <small>{{ dateTime(item.acquired) }} · {{ item.ticket || 'XML documental' }}</small>
             </div>
             <a v-if="exportAllowed" class="text-button"

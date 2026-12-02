@@ -21,12 +21,12 @@ def settings(conn, cid):
 
 
 def public(config):
-    return {name: config[name] for name in ('version', *DIRECTIONS, 'client_enabled')}
+    return {name: config[name] for name in ('version', *DIRECTIONS, 'client_enabled')} | {'nfstock_enabled':config.get('nfstock_enabled',False)}
 
 
 def save(core, cid, uid, actor, payload):
     flags = (*DIRECTIONS, 'client_enabled')
-    if set(payload) != {'version', *flags} or type(payload['version']) is not int or any(
+    if set(payload)-{'nfstock_enabled'} != {'version', *flags} or type(payload.get('nfstock_enabled', False)) is not bool or type(payload['version']) is not int or any(
         type(payload[name]) is not bool for name in flags
     ):
         raise DomainError('Informe os livros de serviços, a origem e a versão da configuração.')
@@ -35,15 +35,15 @@ def save(core, cid, uid, actor, payload):
         old = settings(conn, cid)
         if old['version'] != payload['version']:
             raise DomainError('A configuração mudou. Atualize o acervo e tente novamente.', 409, 'stale_version')
-        updated = {name: payload[name] for name in flags} | {'version': old['version'] + 1, 'uid': uid}
+        updated = {name: payload[name] for name in flags} | {'nfstock_enabled':payload.get('nfstock_enabled',old.get('nfstock_enabled',False))} | {'version': old['version'] + 1, 'uid': uid}
         write(conn, cid, SCOPE, PROVIDER, updated)
         audit(conn, cid, actor, 'configure', 'adn-posting', cid, public(updated))
         return public(updated)
 
 
-def enqueue(conn, cid, receipt_key, nsu, target, *, client=False):
+def enqueue(conn, cid, receipt_key, nsu, target, *, client=False, nfstock=False):
     config = settings(conn, cid)
-    if not any(config[name] for name in DIRECTIONS) or client and not config['client_enabled']:
+    if not any(config[name] for name in DIRECTIONS) or client and not config.get('nfstock_enabled' if nfstock else 'client_enabled',False):
         return
     reference = client_reference(receipt_key, nsu) if client else f'{receipt_key}:{nsu}'
     if not row(conn, cid, RESULT, reference) and not row(conn, cid, PENDING, reference):

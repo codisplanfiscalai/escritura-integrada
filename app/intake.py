@@ -327,16 +327,16 @@ def process(db):
                 "INSERT INTO intake_files VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 (batch["protocol"], pos, name, digest(content), content, *info),
             )
-            if info[0] == "nfeProc" and info[2] == "disponivel" and batch["origin"] != "NF-Stock":
+            if info[0] == "nfeProc" and info[2] == "disponivel":
                 from .reception_posting import enqueue_client
                 enqueue_client(conn, batch, pos, content)
             if info[0] == 'NFSe' and info[2] == 'disponivel':
                 from .service_register import capture_source
                 capture_source(db, conn, batch['company_id'], content, name, info[4], batch['credential'],
                                'client', f"{batch['protocol']}:{pos}", selected=batch['establishment'])
-                if batch['origin'] != 'NF-Stock' and xml_environment(_xml_tree(content)) == BETA:
+                if xml_environment(_xml_tree(content)) == BETA:
                     from .adn_posting import enqueue as enqueue_service
-                    enqueue_service(conn, batch['company_id'], batch['protocol'], pos, batch['establishment'], client=True)
+                    enqueue_service(conn, batch['company_id'], batch['protocol'], pos, batch['establishment'], client=True, nfstock=batch['origin']=='NF-Stock')
 
         summarize(conn, batch["protocol"])
         return True
@@ -405,19 +405,23 @@ def preview(core, cid, uid, actor, key, positions, competence):
                 or row["competence"] != competence
             ):
                 raise DomainError("Arquivo indisponível ou de outra competência.", 409)
+            raw, sha = bytes(row["raw"]), row["sha"]
             if row["doc"]:
-                evidence = conn.execute(
-                    """SELECT r.role,f.hash FROM rtc_rows r JOIN rtc_files f ON f.id=r.file_id
-                    WHERE f.kind='xml' AND f.company_id=? AND f.env=? AND r.doc=?""",
-                    (cid, BETA, row["doc"]),
-                ).fetchall()
-                if (
-                    any(r["role"] == "cancelamento" for r in evidence)
-                    or len({r["hash"] for r in evidence}) > 1
-                ):
-                    raise DomainError(
-                        "Cancelamento ou versões divergentes exigem revisão.", 409
-                    )
+                cancelled = conn.execute("""SELECT 1 FROM rtc_rows r JOIN rtc_files f ON f.id=r.file_id
+                    WHERE f.company_id=? AND f.env=? AND r.doc=? AND r.role='cancelamento' LIMIT 1""",
+                    (cid, BETA, row["doc"])).fetchone()
+                if cancelled:
+                    raise DomainError("Cancelamento recebido. Confira o documento.", 409)
+                if row["layout"] in ("nfeProc", "cteProc", "NFSe"):
+                    from .assisted_originals import reference_xml
+                    raw, sha = reference_xml(conn, cid, BETA, row["doc"])
+                else:
+                    versions = conn.execute("""SELECT COUNT(DISTINCT f.hash) FROM rtc_files f
+                        JOIN rtc_rows r ON r.file_id=f.id WHERE f.company_id=? AND f.env=?
+                        AND r.doc=? AND f.kind='xml' AND r.role IN ('emitido','recebido')""",
+                        (cid, BETA, row["doc"])).fetchone()[0]
+                    if versions > 1:
+                        raise DomainError("Versões diferentes deste leiaute exigem revisão.", 409)
             if row["layout"].startswith("TXT/"):
                 import json
 
@@ -431,13 +435,13 @@ def preview(core, cid, uid, actor, key, positions, competence):
                     "delimiter": fmt[1],
                 }
             unique[
-                row["sha"]
+                sha
                 + (
                     ".txt"
                     if (row["layout"] == "EFD" or row["layout"].startswith("TXT/"))
                     else ".xml"
                 )
-            ] = bytes(row["raw"])
+            ] = raw
     stream = io.BytesIO()
     with zipfile.ZipFile(stream, "w") as archive:
         for name, raw in sorted(unique.items()):
