@@ -1,5 +1,6 @@
 <script setup>
 import {computed, ref, watch} from 'vue';
+import Icon from './Icon.vue';
 import {api, scope} from '../lib/workspace';
 
 const props = defineProps({companyId: Number, initialEnv: String});
@@ -9,6 +10,7 @@ const form = ref(null), baseline = ref(''), busy = ref(false), error = ref(''), 
 const advanced = ref(false), representative = ref(false), canEnable = ref(false), canEdit = ref(false);
 const savedConsumer = ref(''), savedInterval = ref(0);
 const isCBS = computed(() => service.value === 'CBS');
+const hasDefaultHolder = computed(() => /^(?:[0-9]{11}|[0-9]{14})$/.test(savedConsumer.value));
 const dirty = computed(() => !!form.value && JSON.stringify(form.value) !== baseline.value);
 const endpoint = computed(() => scope('/assisted/' + (service.value === 'CBS' ? 'settings' : 'ibs/settings') + '?env=' + env.value, props.companyId));
 let generation = 0;
@@ -20,9 +22,9 @@ function setForm(data) {
   if ('can_edit' in data) canEdit.value = data.can_edit;
   savedConsumer.value = data.consumer || '';
   savedInterval.value = data.interval || 0;
-  representative.value = false;
+  representative.value = isCBS.value && !data.configured && !hasDefaultHolder.value;
   const common = {...data, client_id:'', client_secret:''};
-  form.value = service.value === 'CBS' ? {...common, consumer:data.consumer || '',
+  form.value = service.value === 'CBS' ? {...common, consumer:representative.value ? '' : data.consumer || '',
     services:data.services || [], download_mode:data.download_mode || 'hosts',
     hosts:(data.download_hosts || []).join(', ')} : {...common, token_contrib:'',
     registration_url:data.registration_url || '', download_template:data.download_template || '',
@@ -89,16 +91,14 @@ watch(endpoint,load,{immediate:true});
         <p v-if="!form.configured" class="muted">Informe a credencial da matriz ou do procurador. Para obtê-la, entre no gov.br e procure “Gerar Credencial de Acesso”. O portal aceita certificado digital vinculado ao CPF.</p>
         <p v-else-if="!advanced" class="muted">{{ form.interval ? 'Débitos e créditos a cada '+form.interval+' horas.' : 'Habilite para consultar débitos e créditos a cada 24 horas.' }}</p>
       </div>
-      <a v-if="!form.configured" class="button" href="https://servicos.receitafederal.gov.br/" target="_blank" rel="noopener noreferrer">Gerar credencial na Receita ↗</a>
+      <a v-if="!form.configured" class="button" href="https://servicos.receitafederal.gov.br/" target="_blank" rel="noopener noreferrer" aria-label="Gerar credencial na Receita (abre em nova guia)">Gerar credencial na Receita <Icon name="external" :size="14"/></a>
     </div>
     <p v-else class="muted">{{form.configured ? 'Credencial cadastrada. Preencha os campos de segredo apenas para substituí-los.' : 'Informe as credenciais fornecidas para este ambiente.'}}</p>
-    <fieldset class="form-grid" :disabled="busy || (isCBS && !canEdit)">
-      <template v-if="!isCBS || advanced || !form.configured">
-        <label>Client ID<input v-model.trim="form.client_id" :required="!form.configured" autocomplete="off" :placeholder="form.configured?'Manter atual':''"></label>
-        <label>Client secret<input v-model="form.client_secret" type="password" :required="!form.configured" autocomplete="new-password" :placeholder="form.configured?'Manter atual':''"></label>
-      </template>
+    <fieldset v-if="!isCBS || advanced || !form.configured" class="form-grid reform-fields" :disabled="busy || (isCBS && !canEdit)">
+      <label>Client ID<input v-model.trim="form.client_id" :required="!form.configured" autocomplete="off" :placeholder="form.configured?'Manter atual':''"></label>
+      <label>Client secret<input v-model="form.client_secret" type="password" :required="!form.configured" autocomplete="new-password" :placeholder="form.configured?'Manter atual':''"></label>
       <template v-if="isCBS && !advanced && !form.configured">
-        <label><input type="checkbox" v-model="representative" @change="changeHolder">Informar outro titular (matriz ou procurador)</label>
+        <label v-if="hasDefaultHolder" class="holder-choice"><input type="checkbox" v-model="representative" @change="changeHolder">Informar outro titular (matriz ou procurador)</label>
         <label v-if="representative">CPF ou CNPJ do titular<input v-model.trim="form.consumer" required maxlength="18"></label>
         <span v-else class="muted">Titular da credencial · {{ form.consumer }}</span>
       </template>
@@ -141,4 +141,6 @@ watch(endpoint,load,{immediate:true});
 <style scoped>
 .cbs-connection{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;margin:1rem 0}
 .cbs-connection p{margin:.3rem 0 0}
+.reform-fields{border:0;margin:0;padding:0;min-width:0}
+.reform-fields .holder-choice{display:flex;flex-direction:row;align-items:center;gap:.5rem}
 </style>

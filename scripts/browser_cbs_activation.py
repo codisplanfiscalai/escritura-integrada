@@ -36,7 +36,9 @@ def exercise(page, check, shot):
     dialog.get_by_label("Client ID", exact=True).fill("cliente-demo")
     secret = dialog.get_by_label("Client secret", exact=True)
     secret.fill("invalido")
-    dialog.get_by_label("Informar outro titular").check()
+    holder_choice = dialog.get_by_label("Informar outro titular")
+    if holder_choice.count():
+        holder_choice.check()
     dialog.get_by_label("CPF ou CNPJ do titular").fill("123.456.789-01")
     cbs.click()
     expect(dialog.get_by_text("A Receita recusou a credencial.", exact=False)).to_be_visible()
