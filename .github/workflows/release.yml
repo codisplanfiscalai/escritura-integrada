@@ -422,6 +422,9 @@ jobs:
 
   docker:
     name: Construção e smoke Docker sem publicação
+    permissions:
+      contents: read
+      packages: read
     needs: [prepare, monitor-installer]
     if: needs.prepare.outputs.needs_release == 'true'
     runs-on: ubuntu-24.04
@@ -443,6 +446,14 @@ jobs:
         with:
           pattern: Escriture-Monitor-Windows-*
           path: build/distribution
+      - name: Preparar a imagem fixada do Core antes dos testes offline
+        env:
+          REGISTRY_TOKEN: ${{ secrets.CORE_PACKAGES_TOKEN || github.token }}
+          DOCKER_CONFIG: ${{ runner.temp }}/assistant-core-registry
+        run: |
+          trap 'docker logout ghcr.io >/dev/null 2>&1' EXIT
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          python scripts/assistant_distribution.py prepare-image
       - name: Incorporar os instaladores à imagem GHCR
         run: |
           python -m scripts.ci.stage_downloads --source build/distribution --output app/data/downloads
@@ -557,6 +568,15 @@ jobs:
         with:
           name: release-image-handoff
           path: artifacts/image-handoff
+      - name: Preparar a imagem fixada do Core para o arquivo offline
+        if: needs.prepare.outputs.delivery_mode == 'full'
+        env:
+          REGISTRY_TOKEN: ${{ secrets.CORE_PACKAGES_TOKEN || github.token }}
+          DOCKER_CONFIG: ${{ runner.temp }}/assistant-core-registry
+        run: |
+          trap 'docker logout ghcr.io >/dev/null 2>&1' EXIT
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          python scripts/assistant_distribution.py prepare-image
       - name: Reservar tag estável antes do primeiro push OCI
         env:
           GH_TOKEN: ${{ github.token }}

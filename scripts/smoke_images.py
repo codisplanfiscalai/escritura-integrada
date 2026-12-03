@@ -19,6 +19,7 @@ from pathlib import Path
 
 from image_tools import OPTIONAL_NAMES, SERVICE_IMAGE_NAMES, read_json, run, validate_manifest, write_json
 from image_tools import ROOT
+from assistant_distribution import offline_reference
 from package_deploy import deployment_env
 
 
@@ -135,13 +136,18 @@ def smoke_opens3(opener, url, entry, bucket):
         raise RuntimeError('O OpenS3 não listou o bucket usando a sessão do Escritura.')
 
 
-def smoke_fresh_minio(images):
+def smoke_fresh_minio(images, *, offline=False):
     project = 'escritura-first-' + uuid.uuid4().hex[:10]
     with tempfile.TemporaryDirectory(prefix=project+'-') as directory:
         root = Path(directory)
         template = ROOT / 'deploy/develop/compose.yaml'
         config = json.loads(template.read_text())
         config['services']['app']['ports'] = ['127.0.0.1::8000/tcp']
+        if offline:
+            # docker save/load preserves the archive tag, not registry RepoDigests.
+            # verify_load already checked its image ID before invoking this smoke.
+            config['services']['assistant-core']['image'] = offline_reference()
+            config['services']['assistant-core']['pull_policy'] = 'never'
         (root/'compose.yaml').write_text(json.dumps(config))
         env = {**os.environ, 'COMPOSE_PROFILES':'minio', 'ESCRITURA_APP_DATA_BIND':'./data/app',
                'ESCRITURA_POSTGRES_DATA_BIND':'', 'ESCRITURA_DATABASE_SCHEMA':'public',
@@ -159,6 +165,9 @@ def smoke_fresh_minio(images):
             run([*compose,'up','-d','--pull','never'],env=env)
             app = run([*compose,'ps','-q','app'],capture=True,env=env).stdout.strip()
             wait_healthy(app)
+            core = run([*compose,'ps','-q','assistant-core'],capture=True,env=env).stdout.strip()
+            wait_healthy(core)
+            assert_no_public_ports(core)
             pgadmin = run([*compose,'ps','-q','pgadmin'],capture=True,env=env).stdout.strip()
             wait_healthy(pgadmin)
             assert_no_public_ports(pgadmin)
@@ -169,11 +178,29 @@ def smoke_fresh_minio(images):
             url = container_url(app)
             entry = '/ferramentas/pgadmin/'
             http_json(opener, url + '/api/setup', {'username': 'smoke-pgadmin', 'password': secrets.token_urlsafe(32)})
-            tools = http_json(opener, url + '/api/session').get('vendor_tools', {})
+            settings = http_json(opener, url + '/api/system/assistant/settings')
+            if settings['enabled'] is not False:
+                raise RuntimeError('A instalação fictícia não pode ativar inferência externa.')
+            run([*compose,'stop','assistant-core'],env=env)
+            try:
+                http_json(opener, url + '/api/system/assistant/settings')
+            except urllib.error.HTTPError as exc:
+                if not 500 <= exc.code < 600:
+                    raise
+            else:
+                raise RuntimeError('O host não reportou a indisponibilidade do Core separado.')
+            session = http_json(opener, url + '/api/session')
+            if not session.get('authenticated'):
+                raise RuntimeError('A queda do Core interrompeu a sessão manual.')
+            tools = session.get('vendor_tools', {})
             if tools.get('postgres') != entry or tools.get('minio') != '/ferramentas/opens3/':
                 raise RuntimeError('O Compose não habilitou os consoles na sessão do Escritura.')
             smoke_pgadmin(opener, url, entry, env['POSTGRES_USER'], env['POSTGRES_PASSWORD'])
             smoke_opens3(opener, url, tools['minio'], env['ESCRITURA_MINIO_BUCKET'])
+            run([*compose,'start','assistant-core'],env=env)
+            wait_healthy(core)
+            if http_json(opener, url + '/api/system/assistant/settings')['revision'] != settings['revision']:
+                raise RuntimeError('O estado do Core mudou após reiniciar a mesma instalação.')
             run([*compose,'exec','-T','app','python','-c',
                  "from app.object_store import MinioFiles; from pathlib import Path; "
                  "assert Path('/data/backup-control').is_dir(); assert MinioFiles().request('HEAD')[0] == 200"],env=env)
@@ -189,7 +216,7 @@ def smoke_fresh_minio(images):
                      '-c', 'import shutil; shutil.rmtree("/fixture/data")'])
 
 
-def smoke(manifest):
+def smoke(manifest, *, offline=False):
     images = manifest["images"]
     prefix = "escritura-smoke-" + uuid.uuid4().hex[:10]
     volume, network = prefix + "-data", prefix + "-internal"
@@ -204,7 +231,8 @@ def smoke(manifest):
     try:
         from smoke_container_data import smoke as smoke_container_data
         results['checks'].extend(smoke_container_data(images['app']['reference']))
-        smoke_fresh_minio(images)
+        smoke_fresh_minio(images, offline=offline)
+        results['checks'].append('Core real no Compose: API nativa, sem porta pública, modo manual durante queda e estado preservado no retorno')
         results['checks'].append('Compose novo: pgAdmin conectado ao PostgreSQL e OpenS3 listando o bucket MinIO com a sessão do Escritura')
         run(["docker", "run", "--rm", "--pull", "never", "--network", "none", images["base"]["reference"], "python", "-m", "pip", "check"])
         results["checks"].append("base: dependências Python consistentes")
@@ -324,10 +352,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--images-manifest", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--offline", action="store_true", help="Usar a referência do Core conferida após docker load, sem pull.")
     args = parser.parse_args()
     manifest = validate_manifest(read_json(args.images_manifest), require_published=False)
     try:
-        result = smoke(manifest)
+        result = smoke(manifest, offline=args.offline)
         from smoke_storage import smoke_storage
         result["storage"] = smoke_storage(manifest)
         from smoke_existing_bind import smoke_existing_bind
