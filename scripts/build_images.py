@@ -24,15 +24,15 @@ def remote_failure_diagnostic(stage, result):
     """Classify command-reported evidence without exposing registry output."""
     stdout, stderr = result.stdout or "", result.stderr or ""
     output = stdout + "\n" + stderr
-    # Inspect only a bounded prefix. The digest still identifies the entire
-    # captured output for comparison without persisting its possibly private text.
-    message = output[:16384].lower()
+    # Keep the daemon's final error even after many lines of layer progress.
+    # The fingerprint still identifies the entire output without logging it.
+    message = (stdout[-8192:] + "\n" + stderr[-8192:]).lower()
     statuses = sorted(set(re.findall(r"(?:http(?:/\d(?:\.\d)?)?\s+|status(?:\s+code)?\s*[:=]?\s+|:\s+)([45]\d\d)\b", message)))
     if any(value in message for value in ("unauthorized", "authentication required", "denied", "forbidden", "failed to authorize", "insufficient_scope", "insufficient scope")) or set(statuses) & {"401", "403"}:
         category = "authorization-reported"
     elif "429" in statuses or "too many requests" in message or "rate limit" in message:
         category = "rate-limit-reported"
-    elif any(value in message for value in ("timed out", "timeout", "connection reset", "connection refused", "no such host", "temporary failure in name resolution", "context deadline exceeded")):
+    elif re.search(r"\beof\b", message) or any(value in message for value in ("timed out", "timeout", "connection reset", "connection refused", "broken pipe", "no such host", "temporary failure in name resolution", "context deadline exceeded")):
         category = "transport-reported"
     elif any(value.startswith("5") for value in statuses):
         category = "server-error-reported"
@@ -101,34 +101,36 @@ def public_pull_probe(repository, digest):
                 "note": "Verificação anônima inconclusiva: " + type(exc).__name__}
 
 
-def inspect_remote(reference, *, descriptor=False, publish=False, optional=False):
-    """Retry only registry reads. Once a tag is found its descriptor is required."""
-    stage = "resolve-descriptor" if descriptor else "resolve-manifest"
-    options = [reference, "--format", "{{json .Manifest}}"] if descriptor else ["--raw", reference]
-    command = ["docker", "buildx", "imagetools", "inspect", *options]
-    attempts = 3 if publish else 1
+def registry_read(command, reference, stage, *, retry=False, optional=False, allow_missing=False):
+    """Run a read-only registry operation and keep its potentially private output out of logs."""
+    attempts = 3 if retry else 1
     for attempt in range(1, attempts + 1):
         result = run(command, capture=True, check=False)
         if result.returncode == 0:
             return result.stdout
-        if optional and not publish:
+        if optional:
             print("Cache remoto indisponível; construção e smoke continuam: " + reference, flush=True)
             return None
         diagnostic = remote_failure_diagnostic(stage, result)
         category = diagnostic["category"]
-        if publish and not descriptor and category == "not-found-reported" and manifest_missing(reference, result):
+        if allow_missing and category == "not-found-reported" and manifest_missing(reference, result):
             return None
-        if attempt == attempts or category not in {"transport-reported", "rate-limit-reported", "server-error-reported", "unclassified"}:
+        retryable = category in {"transport-reported", "rate-limit-reported", "server-error-reported"}
+        if category == "unclassified" and stage in {"resolve-manifest", "resolve-descriptor"}:
+            retryable = True
+        if attempt == attempts or not retryable:
             break
         print(f"Falha na leitura de {reference}. Nova tentativa {attempt + 1}/{attempts}. "
               + json.dumps(diagnostic, sort_keys=True), flush=True)
         time.sleep(2 ** attempt)
-    raise RuntimeError("Falha ao verificar a imutabilidade de " + reference + ". " + json.dumps(diagnostic, sort_keys=True))
+    raise RuntimeError("Falha na leitura de " + reference + ". " + json.dumps(diagnostic, sort_keys=True))
 
 
 def pinned_remote(reference, *, optional=False, publish=False):
     """Resolve the tag with Buildx and verify its digest before pulling."""
-    content = inspect_remote(reference, publish=publish, optional=optional)
+    inspect = ["docker", "buildx", "imagetools", "inspect"]
+    content = registry_read([*inspect, "--raw", reference], reference, "resolve-manifest",
+                            retry=publish, optional=optional and not publish, allow_missing=publish)
     if content is None:
         return None
     raw = content.strip().encode()
@@ -137,11 +139,20 @@ def pinned_remote(reference, *, optional=False, publish=False):
         raise ValueError("Cache remoto não é uma imagem de plataforma única: " + reference)
     # --raw preserves registry bytes, including a possible final newline.
     # The descriptor's digest is obtained independently, avoiding whitespace normalization.
-    descriptor = inspect_remote(reference, descriptor=True, publish=publish)
+    descriptor = registry_read([*inspect, reference, "--format", "{{json .Manifest}}"], reference,
+                               "resolve-descriptor", retry=publish)
     digest = json.loads(descriptor)["digest"]
     if not DIGEST.fullmatch(digest) or digest not in {"sha256:" + hashlib.sha256(content.encode()).hexdigest(), "sha256:" + hashlib.sha256(raw).hexdigest()}:
         raise ValueError("Digest do manifesto remoto não confere: " + reference)
     return digest
+
+
+def pull_by_digest(reference):
+    repository, _, digest = reference.rpartition("@")
+    if not repository or not DIGEST.fullmatch(digest):
+        raise ValueError("O download requer uma referência por digest: " + reference)
+    registry_read(["docker", "pull", "--platform", "linux/amd64", reference], reference,
+                  "pull-by-digest", retry=True)
 
 
 def build_args(name, manifest, catalog, publish):
@@ -220,7 +231,7 @@ def main():
                 raise ValueError("Tag/digest remoto mudou desde validate: " + image['reference'])
             if digest:
                 pinned = image["repository"] + "@" + digest
-                run(["docker", "pull", "--platform", "linux/amd64", pinned])
+                pull_by_digest(pinned)
                 run(["docker", "tag", pinned, image["reference"]])
                 actual = inspect_image(image["reference"])
                 assert_identity(name, image, actual, args.revision)
@@ -275,7 +286,7 @@ def main():
                     raise RuntimeError("Push sem digest verificável: " + image["reference"])
                 # Pull autenticado real por digest; o daemon pode reaproveitar layers locais.
                 pinned = image["repository"] + "@" + image["digest"]
-                run(["docker", "pull", "--platform", "linux/amd64", pinned])
+                pull_by_digest(pinned)
                 pulled = inspect_image(pinned)
                 if pulled["image_id"] != image["image_id"]:
                     raise RuntimeError("ID mudou após o pull: " + image["reference"])

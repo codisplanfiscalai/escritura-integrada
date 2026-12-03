@@ -311,7 +311,8 @@ class ImmutableReuseTests(unittest.TestCase):
 
 class BuildCompositionTests(unittest.TestCase):
     def run_build(self, *, warm=False, handoff=False, invalid_handoff=False, changed_remote=False,
-                  existing_app=False, changed_app_tag=False, changed_after_push=False, minio_error=None):
+                  existing_app=False, changed_app_tag=False, changed_after_push=False, minio_error=None,
+                  redis_pull_failures=0):
         temporary = tempfile.TemporaryDirectory(); self.addCleanup(temporary.cleanup)
         root = Path(temporary.name); version = (ROOT/'VERSION').read_text().strip()
         (root/'VERSION').write_text(version)
@@ -323,13 +324,19 @@ class BuildCompositionTests(unittest.TestCase):
             for name,item in handed['images'].items():
                 if name != 'app': item['digest']='sha256:'+'e'*64
         calls = []
+        redis_failures_left = redis_pull_failures
         def run(command, **kwargs):
+            nonlocal redis_failures_left
             command = [str(x) for x in command]; calls.append(command)
             result = subprocess.CompletedProcess(command, 0, '', '')
             if command[:3] == ['git','rev-parse','HEAD']: result.stdout = 'a'*40
             elif command[:3] == ['docker','buildx','inspect']: result.stdout = 'Driver: docker'
             elif command[:4] == ['docker', 'buildx', 'imagetools', 'inspect'] and minio_error:
                 return subprocess.CompletedProcess(command, 1, '', minio_error)
+            elif (command[:2] == ['docker', 'pull'] and redis_failures_left
+                  and command[-1].startswith(handed['images']['redis']['repository'] + '@')):
+                redis_failures_left -= 1
+                return subprocess.CompletedProcess(command, 1, '', 'Error response from daemon: Get "...": EOF')
             elif len(command) > 1 and command[1] == 'scripts/smoke_images.py':
                 write_json(command[-1], {'status':'passed'})
             return result
@@ -359,7 +366,9 @@ class BuildCompositionTests(unittest.TestCase):
              patch.object(builds,'pinned_remote',side_effect=registry_digest), patch.object(builds.time,'sleep'), \
              patch.object(builds,'verify_handoff',side_effect=ValueError('stale') if invalid_handoff else None, return_value=(handed,root/'images.tar.gz')), \
              patch.object(builds,'public_pull_probe',return_value={'public_pullable':True}):
-            if minio_error:
+            if redis_pull_failures >= 3:
+                with self.assertRaisesRegex(RuntimeError, 'pull-by-digest'): builds.main()
+            elif minio_error:
                 with self.assertRaises((ValueError, RuntimeError)): builds.main()
             elif invalid_handoff or changed_remote or changed_app_tag:
                 with self.assertRaises(ValueError): builds.main()
@@ -407,6 +416,22 @@ class BuildCompositionTests(unittest.TestCase):
                 calls = self.run_build(handoff=True, warm=True, minio_error=error)
                 self.assertEqual(reads, sum(c[:5] == ['docker', 'buildx', 'imagetools', 'inspect', '--raw'] for c in calls))
                 self.assertFalse(any(c[:2] == ['docker', 'push'] for c in calls))
+
+    def test_redis_eof_recovers_before_or_after_push_without_republishing(self):
+        for warm in (True, False):
+            with self.subTest(warm=warm):
+                calls = self.run_build(handoff=True, warm=warm, redis_pull_failures=1)
+                redis_pulls = [c for c in calls if c[:2] == ['docker', 'pull'] and '-redis@sha256:' in c[-1]]
+                self.assertEqual(3 if warm else 2, len(redis_pulls))
+                self.assertEqual(1, len({c[-1] for c in redis_pulls}))
+                pushes = [c[-1] for c in calls if c[:2] == ['docker', 'push']]
+                self.assertEqual(1 if warm else len(IMAGE_NAMES), len(pushes))
+                self.assertEqual(len(set(pushes)), len(pushes))
+
+    def test_persistent_redis_eof_before_publication_blocks_every_push(self):
+        calls = self.run_build(handoff=True, warm=True, redis_pull_failures=3)
+        self.assertEqual(3, sum(c[:2] == ['docker', 'pull'] and '-redis@sha256:' in c[-1] for c in calls))
+        self.assertFalse(any(c[:2] == ['docker', 'push'] for c in calls))
 
     def test_published_digest_is_compared_to_validated_id(self):
         self.run_build(handoff=True, warm=True, changed_after_push=True)
