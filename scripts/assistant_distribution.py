@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import re
+import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -14,6 +15,39 @@ def lock(root=ROOT):
         or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?', value.get('version', ''))):
         raise ValueError('Pacote do Assistant Core inválido: versão, protocolo e digest são obrigatórios.')
     return value
+
+
+def offline_reference(root=ROOT):
+    value = lock(root)
+    return value['image'].split('@')[0] + ':' + value['version']
+
+
+def prepare_image(root=ROOT):
+    """Obtain the pinned dependency before any --pull never acceptance."""
+    value = lock(root)
+    command = ['docker', 'image', 'inspect', value['image']]
+    found = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    if found.returncode:
+        pulled = subprocess.run(['docker', 'pull', value['image']],
+                                capture_output=True, text=True, timeout=300)
+        if pulled.returncode:
+            raise RuntimeError('Download da imagem fixada do Assistant Core falhou '
+                               f'(código {pulled.returncode}). Confira o acesso de leitura ao GHCR.')
+        found = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    if found.returncode:
+        raise RuntimeError('A imagem fixada do Assistant Core não ficou disponível no daemon.')
+    try:
+        actual, = json.loads(found.stdout)
+        labels = actual.get('Config', {}).get('Labels') or {}
+        valid = (value['image'] in actual.get('RepoDigests', [])
+                 and labels.get('org.opencontainers.image.revision') == value['revision']
+                 and actual.get('Os') == 'linux' and actual.get('Architecture') == 'amd64'
+                 and re.fullmatch(r'sha256:[a-f0-9]{64}', actual.get('Id', '')))
+    except (ValueError, TypeError, AttributeError):
+        valid = False
+    if not valid:
+        raise RuntimeError('Digest, origem ou plataforma do Assistant Core diverge do pacote.')
+    return {**value, 'image_id': actual['Id']}
 
 
 def service(root=ROOT):
@@ -39,3 +73,11 @@ def integrate(compose, root=ROOT):
     compose.setdefault('networks', {}).update(assistant={'internal': True}, assistant_inference={})
     compose.setdefault('volumes', {}).update(assistant_state={}, assistant_transport={})
     return compose
+
+
+if __name__ == '__main__':
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('command', choices=['prepare-image'])
+    parser.parse_args()
+    print(json.dumps(prepare_image()))

@@ -10,7 +10,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from assistant_distribution import lock as assistant_lock
+from assistant_distribution import offline_reference, prepare_image
 from image_tools import IMAGE_NAMES, read_json, run, sha256_file, validate_manifest, write_json
 
 
@@ -73,7 +73,10 @@ def verify_load(manifest, archive, manifest_path, assistant=None):
     if assistant and image_id(assistant['reference']) != assistant['image_id']:
         raise RuntimeError('Core recarregado diverge da imagem verificada.')
     smoke = archive.with_suffix(".load-smoke.json")
-    run([sys.executable, "scripts/smoke_images.py", "--images-manifest", manifest_path, "--output", smoke])
+    command = [sys.executable, "scripts/smoke_images.py", "--images-manifest", manifest_path, "--output", smoke]
+    if assistant:
+        command.append("--offline")
+    run(command)
     return read_json(smoke)
 
 
@@ -86,9 +89,8 @@ def main():
     manifest = validate_manifest(read_json(args.images_manifest))
     assert_ids(manifest)
     references = [manifest["images"][name]["reference"] for name in IMAGE_NAMES]
-    core = assistant_lock()
-    run(['docker', 'pull', core['image']])
-    core_reference = core['image'].split('@')[0]+':'+core['version']
+    core = prepare_image()
+    core_reference = offline_reference()
     run(['docker', 'tag', core['image'], core_reference])
     assistant = {**core, 'reference': core_reference, 'image_id': image_id(core['image'])}
     references.append(core_reference)
