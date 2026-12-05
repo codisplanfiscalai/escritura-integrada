@@ -3,7 +3,6 @@ import asyncio
 from base64 import b64decode, b64encode
 import json
 import logging
-from math import ceil
 import re
 import secrets
 import time
@@ -17,23 +16,23 @@ from fastapi import Body, Request
 from .core import DomainError, audit, digest, now, pack
 from .importers import _xml_tree
 from .intake import queue_original, requeue
+from .nfstock_download import HOST, LIMIT, download_xml, rate_limit, unpack_xml
 from .permissions import require
 from .reception_configuration import target_company
 from .reception_vault import CompanyA1Vault
 from .service_register import establishments
 
-HOST = 'https://ms-exportacao-nfstock.pack.alterdata.com.br'
 CONFIG, CURSOR, HISTORY = 'nfstock-config-v1', 'nfstock-cursor-v1', 'nfstock-history-v1'
 GLOBAL = 'nfstock-global-v1'
 RATE = 'nfstock-rate-v1'
 INTERVALS = {0, 10, 15, 30, 60, 360, 1440}
-PAGE_SIZE, MAX_PAGES = 25, 40
-LIMIT, LEASE = 24 * 1024 * 1024, 15 * 60
-MODELS = {'55', '65', '57', 'NFE', 'NFCE', 'CTE', 'NFSE'}
+PAGE_SIZE, PAGES_PER_PASS = 25, 6
+LEASE = 15 * 60
+MODELS = {'55', '65', '57', '59', 'CFE', 'SAT', 'NFE', 'NFCE', 'CTE', 'NFSE'}
 ROOTS = {'{http://www.sped.fazenda.gov.br/nfse}NFSe','{http://www.portalfiscal.inf.br/nfe}nfeProc',
          '{http://www.portalfiscal.inf.br/nfe}procEventoNFe',
          '{http://www.portalfiscal.inf.br/cte}cteProc',
-         '{http://www.portalfiscal.inf.br/cte}procEventoCTe'}
+         '{http://www.portalfiscal.inf.br/cte}procEventoCTe','{http://www.sped.fazenda.gov.br/nfse}evento'}
 NO_XML = object()
 LOGGER = logging.getLogger(__name__)
 
@@ -43,10 +42,10 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def fetch_page(crm, target, token, cursor, page, *, xml=True):
-    filters = urlencode({'Tamanho': PAGE_SIZE if xml else 1, 'Pagina': page, 'Xml': str(xml).lower()})
-    url = f'{HOST}/api/v1/{crm}/{target}/documentos/{cursor}/novos?{filters}'
-    return fetch_json(url, token)
+def fetch_page(crm, target, token, cursor, page, *, xml=True, size=None):
+    url = f'{HOST}/api/v1/{crm}/{target}/documentos/{cursor}/novos?'
+    filters = {'Tamanho': size or (PAGE_SIZE if xml else 1), 'Pagina': page, 'Xml': str(xml).lower()}
+    return fetch_json(url + urlencode(filters), token)
 
 
 def fetch_json(url, token, *, missing_ok=False):
@@ -58,23 +57,17 @@ def fetch_json(url, token, *, missing_ok=False):
         if missing_ok and exc.code == 404:
             return None
         if exc.code == 429:
-            from email.utils import parsedate_to_datetime
-            wait = exc.headers.get('Retry-After', '')
-            try:
-                seconds = int(wait) if wait.isdigit() else ceil(parsedate_to_datetime(wait).timestamp()-time.time())
-            except (ValueError, TypeError, OverflowError):
-                seconds = 60
-            error = DomainError('Limite de consultas do NF-Stock. Aguarde antes de retomar.',429,'nfstock_rate_limit')
-            error.wait = max(1, min(seconds, 253402300799))
-            raise error from None
+            raise rate_limit(exc.headers.get('Retry-After')) from None
         if exc.code in (401,403):
             raise DomainError('NF-Stock recusou o token ou o acesso ao estabelecimento.',422,'nfstock_access') from None
+        if 400 <= exc.code < 500 and exc.code != 408:
+            raise DomainError('O NF-Stock recusou os parâmetros desta consulta.',502,'nfstock_contract') from None
         raise DomainError('MS-Exportação respondeu com erro.',502,'nfstock_remote') from None
     except (OSError, TimeoutError):
         raise DomainError('MS-Exportação indisponível ou tempo de consulta excedido.',504,'nfstock_timeout') from None
     try:
         if len(raw) > LIMIT:
-            raise ValueError
+            raise DomainError('O lote excedeu o limite de transferência do NF-Stock.',502,'nfstock_payload_size')
         return json.loads(raw)
     except (ValueError, RecursionError):
         raise DomainError('Resposta do NF-Stock fora dos limites ou do contrato JSON.',502,'nfstock_contract') from None
@@ -97,26 +90,75 @@ def original(item, cursor):
     nsu = item.get('nsu') if isinstance(item,dict) else None
     if type(nsu) is not int or not cursor <= nsu < 2**63 or nsu<1:
         raise DomainError('NSU inválido retornado pelo NF-Stock.',502,'nfstock_contract')
+    return nsu, xml_content(item)
+
+
+def has_xml(document):
+    raw = document.get('xml') if isinstance(document,dict) else None
+    return isinstance(raw,(str,bytes)) and bool(raw.strip())
+
+
+def municipal_xml(root):
+    # Different cities wrap NFS-e in their own schema. Error and HTML pages are not originals.
+    if root.tag.startswith('{http://www.portalfiscal.inf.br/'):
+        return False
+    fiscal_nodes = {'nfse', 'infnfse', 'compnfse', 'notafiscal', 'notafiscalservico', 'nfe'}
+    return any(node.tag.rsplit('}', 1)[-1].lower() in fiscal_nodes for node in root.iter()) and (
+        root.tag.rsplit('}', 1)[-1].lower() not in {'html', 'error', 'erro', 'fault', 'envelope'})
+
+
+def xml_content(item):
     raw = item.get('xml')
     model = str(item.get('modelo','')).replace('-','').upper()
-    if not isinstance(raw,str) or not raw.strip():
+    if not isinstance(raw, (str,bytes)) or not raw.strip():
         if model and model not in MODELS:
-            return nsu, NO_XML
-        raise DomainError('Documento sem XML no lote; a coleta pode ser retomada.',502,'nfstock_missing_xml')
+            return NO_XML
+        raise DomainError('Documento sem XML no NF-Stock. A sincronização pode ser retomada.',502,'nfstock_missing_xml')
     try:
-        raw = raw.encode()
-        if not raw.lstrip().startswith((b'<',b'\xef\xbb\xbf')):
-            raw = b64decode(raw,validate=True)
+        if isinstance(raw,str):
+            if raw.lstrip('\ufeff \t\r\n').startswith('<'):
+                decl = re.match(r"""<\?xml\s+[^?]*?encoding\s*=\s*['"]([a-zA-Z0-9._-]+)['"]""",raw.lstrip('\ufeff'))
+                raw = raw.encode(decl.group(1) if decl else 'utf-8')
+            else:
+                raw = b64decode(b''.join(raw.encode('ascii').split()),validate=True)
+        raw = unpack_xml(raw)
         root = _xml_tree(raw)
-    except (ValueError, UnicodeError):
-        raise DomainError('XML inválido no lote do NF-Stock; a coleta pode ser retomada.',502,'nfstock_invalid_xml') from None
-    if root.tag not in ROOTS:
-        if model == 'NFSE':
-            return nsu, raw  # Preserva XML municipal; a fila classifica leiautes sem suporte como revisão.
-        if model in MODELS:
-            raise DomainError('Leiaute de documento fiscal incompatível no lote.',502,'nfstock_invalid_xml')
-        return nsu, NO_XML
-    return nsu, raw
+    except (ValueError, UnicodeError, LookupError):
+        raise DomainError('XML inválido entregue pelo NF-Stock.',502,'nfstock_invalid_xml') from None
+    key = item.get('chave')
+    if isinstance(key,str) and key:
+        refs = []
+        for tag,prefix in (('infNFe','NFe'),('infCte','CTe'),('infNFSe','NFS'),('infCFe','CFe')):
+            node = root.find('.//{*}'+tag)
+            if node is not None and (node.get('Id') or '').startswith(prefix):
+                refs.append(node.get('Id')[len(prefix):])
+        if root.tag.endswith(('}procEventoNFe','}procEventoCTe','}evento')):
+            refs.extend(n.text for tag in ('chNFe','chCTe','chNFSe') for n in root.iterfind('.//{*}'+tag))
+        if any(ref!=key for ref in refs):
+            raise DomainError('A chave do XML recebido diverge da referência no NF-Stock.',422,'nfstock_invalid_xml')
+    fiscal_root = root.tag.rsplit('}',1)[-1]
+    if (root.tag in ROOTS or root.tag in {'{http://www.portalfiscal.inf.br/nfe}NFe',
+            '{http://www.portalfiscal.inf.br/cte}CTe', '{http://www.portalfiscal.inf.br/cte}cteOSProc'}
+            or (fiscal_root in {'CFe','CFeCanc'} and model in {'CFE','59','SAT',''})
+            or (model == 'NFSE' and municipal_xml(root))):
+        return raw
+    if model in MODELS:
+        raise DomainError('O arquivo recebido não contém o XML fiscal esperado.',502,'nfstock_invalid_xml')
+    return NO_XML
+
+
+def sync_status(state,clock):
+    progress = state.get('progress') or {}
+    latest = state.get('last_full') or {}
+    if not progress and not state.get('full_requested') and not latest:
+        return None
+    if progress or state.get('full_requested'):
+        status = ('paused' if state.get('paused') else 'waiting' if state.get('next_at',0)>clock and state.get('failed')
+                  else 'running' if state.get('lease_until',0)>clock else 'queued')
+        return {'state':status,'mode':progress.get('mode','full'),'scanned':progress.get('scanned',0),
+                'available':(progress.get('snapshot') or [None])[0],'queued':progress.get('queued',0),
+                'new':progress.get('new',0),'ignored':progress.get('ignored',0),'detail':state.get('detail','')}
+    return {k:latest.get(k) for k in ('mode','state','scanned','queued','new','available','ignored','finished_at')}
 
 
 def record(conn,cid,scope,key):
@@ -148,6 +190,7 @@ class NFStock:
         self.vault = vault or CompanyA1Vault(db)
         from .nfstock_ranges import RangeJobs
         self.ranges = RangeJobs(self)
+        self.fetch_xml = download_xml
 
     def token(self,cid,config,raw=None):
         identity = config['connection']
@@ -263,6 +306,45 @@ class NFStock:
                     write_metadata(conn,key,budget|{'retry_at':max(budget.get('retry_at',0),self.clock()+getattr(error,'wait',60))})
             raise
 
+    def hydrate(self, config, target, document):
+        if not isinstance(document,dict) or has_xml(document) or not document.get('url_download'):
+            return document
+        raw = self.remote(config,target,lookup=lambda crm,t,token:
+                          self.fetch_xml(document['url_download'],crm,t,token))
+        return document | {'xml':raw}
+
+    def listed_original(self, config, target, item, cursor):
+        if not isinstance(item,dict) or type(item.get('nsu')) is not int:
+            return original(item,cursor)
+        try:
+            document = self.hydrate(config,target,item)
+            if has_xml(document):
+                return original(document,cursor)
+        except DomainError as exc:
+            if exc.code != 'nfstock_link':
+                raise
+        nsu = item['nsu']
+        detail = self.remote(config,target,lookup=lambda crm,t,token: self.ranges.fetch_nsu(crm,t,token,nsu))
+        if detail is None:
+            return original(item,cursor)
+        if not isinstance(detail,dict) or detail.get('nsu') != nsu or (
+                item.get('chave') and detail.get('chave') != item['chave']):
+            raise DomainError('O documento devolvido diverge do NSU solicitado.',502,'nfstock_contract')
+        return original(self.hydrate(config,target,detail),cursor)
+
+    def collection_page(self, config, target, progress):
+        start, page = progress['start'], progress['page']
+        if not progress.get('references_only'):
+            try:
+                return self.remote(config,target,start,page)
+            except DomainError as exc:
+                if exc.code != 'nfstock_payload_size':
+                    raise
+        # Keep the page width fixed when retrieving the XML of large documents individually.
+        progress['references_only'] = True
+        return self.remote(config,target,lookup=lambda crm,t,token:
+                           self.fetch(crm,t,token,start,page,xml=False,size=PAGE_SIZE))
+
     def access(self,conn,cid,uid,target=None,write=False,*,require_enabled=False):
         require(conn,uid,cid,'system.integrations','create' if write else 'read')
         if write and target:
@@ -300,7 +382,8 @@ class NFStock:
                 'company_enabled':config.get('company_enabled',False),
                 'default_active':config.get('global',{}).get('default_active',True), 'interval_minutes':config.get('interval',0),
                 'history':[item|{'cursor_after_text':str(item['cursor_after'])} for item in history], 'review':review, 'states':{target:{'cursor':item.get('cursor',0),
-                    'cursor_text':str(item.get('cursor',0)), 'next_at':item.get('next_at',0)}
+                    'cursor_text':str(item.get('cursor',0)), 'next_at':item.get('next_at',0),
+                    'sync':sync_status(item,self.clock())}
                                            for target,item in states.items()}}
 
     def save(self,cid,uid,payload):
@@ -368,10 +451,64 @@ class NFStock:
         total, _, _ = parse_page(self.remote(config,target,cursor,1,xml=False),1)
         return {'connected':True,'target':target,'available':total}
 
+    @staticmethod
+    def lock_company(conn,cid):
+        conn.execute('UPDATE meta SET value=value WHERE key=?',(GLOBAL,))
+        conn.execute("UPDATE operations SET request_hash=request_hash WHERE company_id=? AND scope=? AND key='integration'",
+                     (cid,CONFIG))
+
+    def start_full(self,cid,uid):
+        with self.db.transaction() as conn:
+            self.lock_company(conn,cid)
+            config = self.access(conn,cid,uid,write=True,require_enabled=True)
+            for target in config['targets']:
+                self.access(conn,cid,uid,target,write=True,require_enabled=True)
+                key = f'{config["connection"]}:{target}'
+                state = record(conn,cid,CURSOR,key)
+                progress = state.get('progress',{})
+                if progress.get('mode') != 'full':
+                    state['full_requested'] = True
+                state.update(requester=uid, paused=False, next_at=0)
+                remember(conn,cid,CURSOR,key,state)
+            audit(conn,cid,str(uid),'start','nfstock-full',config['connection'],{'targets':config['targets']})
+            return {'state':'queued','targets':config['targets']}
+
+    def page_segments(self, config, target, items, cursor):
+        # Batch inline XMLs. Commit before and after each separate HTTP download.
+        batch = []
+        for item in items:
+            fetch_needed = isinstance(item,dict) and not has_xml(item)
+            if fetch_needed and batch:
+                yield batch
+                batch = []
+            batch.append(self.listed_original(config,target,item,cursor))
+            if fetch_needed:
+                yield batch
+                batch = []
+        if batch or not items:
+            yield batch
+
+    @staticmethod
+    def store_originals(conn, config, target, scope, prepared, high):
+        queued = added_xml = 0
+        cid = config['cid']
+        for nsu,raw in prepared:
+            added = conn.execute("""INSERT INTO operations(company_id,scope,key,request_hash,result_json,created_at)
+                VALUES(?,?,?,'','{}',?) ON CONFLICT DO NOTHING""",(cid,scope,str(nsu),now()))
+            if added.rowcount != 1:
+                raise DomainError('NSU repetido na paginação. A coleta será reconferida.',502,'nfstock_pagination')
+            high = max(high,nsu)
+            if raw is not NO_XML:
+                batch = queue_original(conn,cid,'nfstock:'+config['connection'],target,'documental',
+                                       'NF-Stock',f'nfstock-{nsu}.xml',raw,report_new=True)
+                queued += 1
+                added_xml += batch['new']
+        return queued,added_xml,high
+
     def collect(self,cid,uid,target):
         run = secrets.token_hex(16)
         with self.db.transaction() as conn:
-            conn.execute('UPDATE meta SET value=value WHERE key=?',(GLOBAL,))
+            self.lock_company(conn,cid)
             config = self.access(conn,cid,uid,target,write=True,require_enabled=True)
             state_key = f'{config["connection"]}:{target}'
             state = record(conn,cid,CURSOR,state_key)
@@ -380,73 +517,87 @@ class NFStock:
             if state.get('retry_at',0)>self.clock():
                 raise DomainError('Aguarde o intervalo definido na última resposta do NF-Stock.',429,'nfstock_rate_limit')
             cursor = state.get('cursor',0)
-            remember(conn,cid,CURSOR,state_key,state|{'lease':run,'lease_until':self.clock()+LEASE})
-        report = {'id':run,'target':target,'cursor_before':cursor,'cursor_after':cursor,
-                  'scanned':0,'queued':0,'ignored':0,'state':'completed','started_at':now()}
+            progress = state.get('progress')
+            if state.get('full_requested') and progress and progress['mode']!='full':
+                conn.execute('DELETE FROM operations WHERE company_id=? AND scope=?',(cid,'nfstock-scan:'+state_key))
+                progress = None
+            if not progress:
+                full = state.pop('full_requested',False)
+                progress = dict(mode='full' if full else 'incremental', start=0 if full else cursor,
+                                page=1, snapshot=None, high=cursor, scanned=0, queued=0, ignored=0)
+            state.update(progress=progress,lease=run,lease_until=self.clock()+LEASE,paused=False)
+            remember(conn,cid,CURSOR,state_key,state)
+        scope = 'nfstock-scan:'+state_key
+        report = dict(id=run,target=target,cursor_before=cursor,cursor_after=cursor,
+                      mode=progress['mode'],state='continuing',started_at=now())
+        retry = 0
         try:
-            high = cursor
-            snapshot = None
-            seen = set()
-            for page in range(1,MAX_PAGES+1):
-                result = self.remote(config,target,cursor,page)
-                total, pages, items = parse_page(result,page)
-                if snapshot is None:
-                    snapshot = (total,pages)
-                if total > PAGE_SIZE * MAX_PAGES or pages > MAX_PAGES:
-                    report['available'] = total
-                    raise DomainError(
-                        f'O NF-Stock informou {total} documentos em {pages} páginas. '
-                        f'O limite validado é de {PAGE_SIZE * MAX_PAGES} documentos e {MAX_PAGES} páginas por coleta. '
-                        'O NSU confirmado foi preservado.',
-                        502, 'nfstock_batch_limit',
-                    )
-                if snapshot != (total, pages):
-                    raise DomainError('O conjunto de páginas mudou. NSU preservado.',502,'nfstock_pagination')
-                prepared = [original(item,cursor) for item in items]
-                protocols = {}
-                with self.db.transaction() as conn:
-                    self.assert_current(conn,cid,uid,target,config,state_key,run)
-                    for nsu,raw in prepared:
-                        if nsu in seen:
-                            raise DomainError('NSU repetido entre páginas do NF-Stock.',502,'nfstock_pagination')
-                        seen.add(nsu)
-                        high = max(high,nsu)
-                        if raw is NO_XML:
-                            continue
-                        queued = queue_original(conn,cid,'nfstock:'+config['connection'],target,'documental',
-                                                'NF-Stock',f'nfstock-{nsu}.xml',raw)
-                        protocols[nsu] = queued['protocol']
-                report['scanned'] += len(prepared)
-                report['queued'] += len(protocols)
-                report['ignored'] += len(prepared)-len(protocols)
-                if page>=pages:
+            for _ in range(PAGES_PER_PASS):
+                page = progress['page']
+                if progress['snapshot'] and page > max(1,progress['snapshot'][1]):
+                    if progress['scanned'] != progress['snapshot'][0]:
+                        raise DomainError('Listagem incompleta. A coleta será reconferida.',502,'nfstock_pagination')
+                    report.update(state='completed',cursor_after=progress['high'])
                     break
-            if len(seen) != snapshot[0]:
-                raise DomainError('Lote incompleto. Cursor preservado.',502,'nfstock_pagination')
-            report['cursor_after'] = high
+                result = self.collection_page(config,target,progress)
+                total, pages, items = parse_page(result,page)
+                previous = progress['snapshot']
+                if previous and (total < previous[0] or pages < previous[1] or (total==previous[0] and pages!=previous[1])):
+                    raise DomainError('A paginação mudou. A coleta será reconferida desde o NSU confirmado.',502,'nfstock_pagination')
+                prefix = progress.get('prefix',[])
+                nsus = [item.get('nsu') if isinstance(item,dict) else None for item in items]
+                if nsus[:len(prefix)] != prefix:
+                    raise DomainError('A página mudou durante o download dos XMLs.',502,'nfstock_pagination')
+                for prepared in self.page_segments(config,target,items[len(prefix):],progress['start']):
+                    prefix = prefix+[nsu for nsu,_ in prepared]
+                    complete_page = len(prefix)==len(items)
+                    with self.db.transaction() as conn:
+                        self.assert_current(conn,cid,uid,target,config,state_key,run)
+                        queued,added_xml,high = self.store_originals(conn,config,target,scope,prepared,progress['high'])
+                        progress = progress | dict(page=page+int(complete_page),snapshot=[total,pages],high=high,
+                            scanned=progress['scanned']+len(prepared),queued=progress['queued']+queued,
+                            new=progress.get('new',0)+added_xml,ignored=progress['ignored']+len(prepared)-queued,
+                            prefix=[] if complete_page else prefix)
+                        state = record(conn,cid,CURSOR,state_key)
+                        remember(conn,cid,CURSOR,state_key,state|{'progress':progress,'lease_until':self.clock()+LEASE})
+                if page >= pages:
+                    if progress['scanned'] != total:
+                        raise DomainError('Listagem incompleta. A coleta será reconferida.',502,'nfstock_pagination')
+                    report.update(state='completed',cursor_after=high)
+                    break
         except DomainError as exc:
-            report.update(state='partial' if report['scanned'] else 'failed',error=exc.code,
-                          cursor_after=cursor, detail=exc.detail)
+            report.update(state='partial' if progress['scanned'] else 'failed',error=exc.code,detail=exc.detail)
             retry = getattr(exc,'wait',60)
-        else:
-            retry = 0
         with self.db.transaction() as conn:
-            conn.execute('UPDATE meta SET value=value WHERE key=?',(GLOBAL,))
+            self.lock_company(conn,cid)
             final = record(conn,cid,CURSOR,state_key)
-            if final.get('lease')!=run:
+            if final.get('lease') != run:
                 raise DomainError('Sincronização substituída por outra execução.',409,'nfstock_race')
             if report['state']=='completed':
                 try:
                     self.assert_current(conn,cid,uid,target,config,state_key,run)
                 except DomainError as exc:
-                    report.update(state='partial' if report['scanned'] else 'failed',error=exc.code,
+                    report.update(state='partial' if progress['scanned'] else 'failed',error=exc.code,
                                   cursor_after=cursor,detail=exc.detail)
                     retry = 60
             when = self.clock()
-            report['finished_at'] = now()
-            remember(conn,cid,CURSOR,state_key,{'cursor':report['cursor_after'],'next_at':when+(retry or config['interval']*60),
-                                               'retry_at':when+retry if retry and report.get('error')=='nfstock_rate_limit' else 0,
-                                               'last_attempt_at':when,'failed':bool(retry)})
+            report.update(finished_at=now(),scanned=progress['scanned'],queued=progress['queued'],new=progress.get('new',0),
+                          ignored=progress['ignored'],available=(progress['snapshot'] or [0])[0])
+            error = report.get('error')
+            if report['state']=='completed' or error=='nfstock_pagination':
+                final.pop('progress',None)
+                conn.execute('DELETE FROM operations WHERE company_id=? AND scope=?',(cid,scope))
+                if progress['mode']=='full':
+                    if error:
+                        final['full_requested'] = True
+                    else:
+                        final['last_full'] = report
+            final.update(cursor=report['cursor_after'],lease='',lease_until=0,last_attempt_at=when,
+                         failed=bool(retry),retry_at=when+retry if error=='nfstock_rate_limit' else 0,
+                         next_at=when+(retry or (config['interval']*60 if report['state']=='completed' else 0)),
+                         paused=bool(error and error not in {'nfstock_rate_limit','nfstock_timeout','nfstock_remote','nfstock_pagination'}),
+                         detail=report.get('detail',''))
+            remember(conn,cid,CURSOR,state_key,final)
             remember(conn,cid,HISTORY,run,report)
             audit(conn,cid,str(uid),report['state'],'nfstock',run,{'target':target,'queued':report['queued']})
         return report
@@ -467,7 +618,7 @@ class NFStock:
             return requeue(conn,protocol)
 
     def assert_current(self,conn,cid,uid,target,config,state_key,run):
-        conn.execute('UPDATE meta SET value=value WHERE key=?',(GLOBAL,))
+        self.lock_company(conn,cid)
         if (self.access(conn,cid,uid,target,write=True,require_enabled=True).get('revision') != config['revision']
                 or record(conn,cid,CURSOR,state_key).get('lease') != run):
             raise DomainError('A configuração mudou durante a sincronização. Cursor preservado.',409,'nfstock_race')
@@ -479,7 +630,7 @@ class NFStock:
             cooldowns = {}
             for row in conn.execute("SELECT company_id,result_json FROM operations WHERE scope=? AND key='integration'",(CONFIG,)):
                 config = self.effective(json.loads(row['result_json']),global_cfg)
-                if not config['interval'] or not config.get('enabled',True):
+                if not config.get('enabled',True):
                     continue
                 crm = config['crm']
                 if crm not in cooldowns:
@@ -490,10 +641,16 @@ class NFStock:
                 for target in config['targets']:
                     status = record(conn,cid,CURSOR,f'{config["connection"]}:{target}')
                     next_at = status.get('next_at',0)
-                    if 'last_attempt_at' in status and not status.get('failed'):
+                    active = bool(status.get('progress') or status.get('full_requested'))
+                    if status.get('paused') or (not active and not config['interval']):
+                        continue
+                    if active and status.get('full_requested') and not status.get('progress') and not status.get('failed'):
+                        next_at = 0
+                    if not active and 'last_attempt_at' in status and not status.get('failed'):
                         next_at = status['last_attempt_at'] + config['interval']*60
-                    if max(next_at,status.get('lease_until',0))<=self.clock():
-                        tasks.append((cid,config['owner'],target))
+                    if max(next_at,status.get('retry_at',0),status.get('lease_until',0))<=self.clock():
+                        actor = status.get('requester',config['owner']) if active else config['owner']
+                        tasks.append((cid,actor,target))
             return tasks
 
     async def run(self):
@@ -503,15 +660,17 @@ class NFStock:
 
     async def run_incremental(self):
         while True:
+            tasks = []
             try:
-                for item in await asyncio.to_thread(self.due):
+                tasks = await asyncio.to_thread(self.due)
+                for item in tasks:
                     try:
                         await asyncio.to_thread(self.collect,*item)
                     except DomainError:
                         continue
             except Exception as exc:
                 LOGGER.warning('Agendamento NF-Stock indisponível: %s', type(exc).__name__)
-            await asyncio.sleep(60)
+            await asyncio.sleep(5 if tasks else 30)
 
 
 def register(app, db):
@@ -558,6 +717,10 @@ def register(app, db):
     @app.post(base+'/ranges/{job_id}/{action}')
     def range_action(cid: int, job_id: str, action: str, request: Request, payload: dict = Body(...)):
         return service.ranges.change(cid, request.state.session['user']['id'], target_input(payload), job_id, action)
+
+    @app.post(base+'/sync-all', status_code=202)
+    def sync_all(cid: int, request: Request):
+        return service.start_full(cid,request.state.session['user']['id'])
 
     @app.post(base+'/sync')
     def sync(cid: int, request: Request, payload: dict = Body(...)):

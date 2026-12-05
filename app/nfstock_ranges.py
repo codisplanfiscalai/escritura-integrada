@@ -1,17 +1,19 @@
 """On-demand NF-Stock searches with a checkpoint independent of the daily NSU."""
 import asyncio
+from collections import OrderedDict
 from datetime import date, timedelta
 import json
 import logging
 import re
 import secrets
+from threading import Lock
 from urllib.parse import urlencode
 
 from .core import DomainError, audit, now
 from .importers import _xml_tree
 from .intake import queue_original
 from .nfstock_archives import ARCHIVES, MEMBERS, remember_member
-from .nfstock import CONFIG, HOST, NO_XML, PAGE_SIZE, fetch_json, original, parse_page, record, remember
+from .nfstock import CONFIG, HOST, NO_XML, PAGE_SIZE, fetch_json, municipal_xml, original, parse_page, record, remember, xml_content
 
 SCOPE = 'nfstock-range-v1'
 ACTIVE = 'nfstock-range-active:'
@@ -64,17 +66,24 @@ def by_nsu(crm, target, token, nsu):
     return fetch_json(f'{HOST}/api/v1/{crm}/{target}/documentos/{nsu}?Xml=true', token, missing_ok=True)
 
 
-def matches(model, key, raw):
-    root=_xml_tree(raw)
+def matches(model, key, raw, event=False):
+    root = _xml_tree(raw)
+    if event:
+        references = {'cte':('procEventoCTe','chCTe'), 'nfse':('evento','chNFSe')}
+        if model not in references:
+            return False
+        tag, field = references[model]
+        keys = {node.text for node in root.iterfind('.//{*}'+field)}
+        return root.tag.rsplit('}',1)[-1]==tag and keys=={key}
     if model=='nfse':
         if root.tag!='{http://www.sped.fazenda.gov.br/nfse}NFSe':
-            return not root.tag.endswith(('}nfeProc','}cteProc','}procEventoNFe','}procEventoCTe'))  # Municipal intake review.
+            return municipal_xml(root)
         info=root.find('{*}infNFSe')
         return info is not None and info.get('Id')=='NFS'+key
     if model=='cte':
-        info=root.find('{*}CTe/{*}infCte')
+        info=root.find('{*}infCte') if root.tag.endswith('}CTe') else root.find('{*}CTe/{*}infCte')
         return info is not None and info.get('Id')=='CTe'+key and info.findtext('{*}ide/{*}mod')=='57'
-    info=root.find('{*}NFe/{*}infNFe')
+    info=root.find('{*}infNFe') if root.tag.endswith('}NFe') else root.find('{*}NFe/{*}infNFe')
     return (info is not None and info.get('Id')=='NFe'+key
             and info.findtext('{*}ide/{*}mod')==('65' if model=='nfce' else '55'))
 
@@ -98,6 +107,9 @@ class RangeJobs:
         self.service = service
         self.db = service.db
         self.fetch_page, self.fetch_key, self.fetch_nsu = period_page, by_key, by_nsu
+        # Signed links can expire. Persist references only and renew the page after a restart.
+        self.page_links = OrderedDict()
+        self.cache_lock = Lock()
 
     def list(self, conn, cid):
         return [public(json.loads(r[0])) for r in conn.execute(
@@ -150,7 +162,8 @@ class RangeJobs:
                     raise DomainError('A conta NF-Stock mudou. Inicie uma nova busca.',409)
                 if job.pop('restart_page',False):
                     clear_keys(conn,cid,job)
-                    job.update(page=1,pending=[],listed=0,snapshot=None,processed=job.get('before_window',0))
+                    job.update(page=1,pending=[],linked=[],events=[],listed=0,snapshot=None,processed=job.get('before_window',0))
+                    job.pop('event_for',None)
                 job.update(state='queued',uid=uid)
             elif action=='cancel' and job['state'] not in ('completed','cancelled'):
                 from .permissions import require
@@ -189,13 +202,7 @@ class RangeJobs:
         try:
             with self.db.read() as conn:
                 config = self.authorize(conn,cid,job)
-            if job['mode']=='nsu':
-                lookup = lambda crm,t,token: self.fetch_nsu(crm,t,token,job['position'])
-            elif job['pending']:
-                lookup = lambda crm,t,token: self.fetch_key(crm,t,token,job['pending'][0])
-            else:
-                lookup = lambda crm,t,token: self.fetch_page(crm,t,token,job)
-            response = self.service.remote(config,target,lookup=lookup)
+            response = self.fetch_step(config,target,job)
             with self.db.transaction() as conn:
                 self.lock(conn,cid)
                 if record(conn,cid,SCOPE,target).get('lease') != lease:
@@ -204,19 +211,70 @@ class RangeJobs:
                 if current['revision'] != config['revision']:
                     raise DomainError('Os parâmetros mudaram durante a busca. Retome para continuar.',409)
                 self.advance(conn,cid,job,response)
-                job.update(lease='',lease_until=0,detail='',retry_at=0,updated=now())
+                job.update(lease='',lease_until=0,detail='',retry_at=0,attempts=0,updated=now())
                 self.save(conn,cid,job)
         except DomainError as exc:
             with self.db.transaction() as conn:
                 self.lock(conn,cid)
                 saved = record(conn,cid,SCOPE,target)
                 if saved.get('lease') == lease:
-                    limited = exc.status==429
+                    attempts = saved.get('attempts',0)+1
+                    limited = exc.status==429 or (exc.code in ('nfstock_remote','nfstock_timeout') and attempts<=6)
                     saved.update(state='waiting' if limited else 'paused',detail=exc.detail,
-                                 retry_at=self.service.clock()+getattr(exc,'wait',60) if limited else 0,
+                                 attempts=attempts, retry_at=self.service.clock()+getattr(exc,'wait',min(600,5*2**min(attempts,7))) if limited else 0,
                                  restart_page=exc.code=='nfstock_range_pagination',
                                  lease='',lease_until=0,updated=now())
                     self.save(conn,cid,saved)
+
+    def page_references(self, job, items):
+        refs = {}
+        for item in items:
+            if not isinstance(item,dict) or not isinstance(item.get('chave'),str):
+                continue
+            event = item.get('evento_cancelamento')
+            refs[item['chave']] = (item.get('url_download'), event.get('url_download') if isinstance(event,dict) else None)
+        with self.cache_lock:
+            slot = (job['id'],job['position'],job['model'],job['page'])
+            self.page_links[slot] = refs
+            self.page_links.move_to_end(slot)
+            if len(self.page_links)>128:
+                self.page_links.popitem(last=False)
+        return refs
+
+    def listed_link(self, config, target, job, key, *, refresh=False):
+        slot = (job['id'],job['position'],job['model'],job['page'])
+        with self.cache_lock:
+            refs = self.page_links.get(slot)
+        if refs is None or refresh:
+            page = self.service.remote(config,target,lookup=lambda crm,t,token:self.fetch_page(crm,t,token,job))
+            total,pages,items = parse_page(page,job['page'])
+            if [total,pages]!=job['snapshot'] or not any(isinstance(i,dict) and i.get('chave')==key for i in items):
+                raise DomainError('A listagem do NF-Stock mudou. Retome a janela.',409,'nfstock_range_pagination')
+            refs = self.page_references(job,items)
+        return refs.get(key,(None,None))[1 if job.get('event_for') else 0]
+
+    def fetch_step(self,config,target,job):
+        if job['mode']=='nsu':
+            result = self.service.remote(config,target,lookup=lambda crm,t,token:self.fetch_nsu(crm,t,token,job['position']))
+            return self.service.hydrate(config,target,result)
+        if not job['pending']:
+            return self.service.remote(config,target,lookup=lambda crm,t,token:self.fetch_page(crm,t,token,job))
+        key = job['pending'][0]
+        event = bool(job.get('event_for'))
+        if key in job.get('linked',[]) or event:
+            for refresh in (False,True):
+                url = self.listed_link(config,target,job,key,refresh=refresh)
+                if url:
+                    try:
+                        return self.service.hydrate(config,target,{'chave':key,'modelo':MODELS[job['model']],
+                                                                    'url_download':url})
+                    except DomainError as exc:
+                        if exc.code!='nfstock_link':
+                            raise
+            if event:
+                raise DomainError('O NF-Stock não entregou o XML do evento de cancelamento.',502,'nfstock_missing_xml')
+        result = self.service.remote(config,target,lookup=lambda crm,t,token:self.fetch_key(crm,t,token,key))
+        return self.service.hydrate(config,target,result)
 
     def advance(self, conn, cid, job, response):
         if job['mode']=='dates' and not job['pending']:
@@ -229,16 +287,20 @@ class RangeJobs:
                 field, expected = ('nsu',int(job['position'])) if exact else ('chave',job['pending'][0])
                 if not isinstance(response,dict) or response.get(field) != expected:
                     raise DomainError('Documento retornado diverge da referência solicitada.',502,'nfstock_contract')
-                nsu, raw = original(response,1)
+                if exact:
+                    nsu, raw = original(response,1)
+                else:
+                    nsu = response.get('nsu')
+                    raw = xml_content({'modelo':MODELS[job['model']]} | response)
                 if raw is NO_XML:
                     if not exact:
                         raise DomainError('O NF-Stock não retornou o XML do modelo solicitado.',502)
                     job['ignored'] += 1
                 else:
-                    if not exact and not matches(MODELS[job['model']],expected,raw):
+                    if not exact and not matches(MODELS[job['model']],expected,raw,event=bool(job.get('event_for'))):
                         raise DomainError('O conteúdo do XML diverge da chave ou do modelo solicitado.',502)
                     batch=queue_original(conn,cid,'nfstock:'+job['connection'],job['target'],'documental',
-                                         'NF-Stock',f'nfstock-{nsu}.xml',raw)
+                                         'NF-Stock',f'nfstock-{nsu or expected}.xml',raw)
                     job['archive_count']=job.get('archive_count',0)+remember_member(conn,cid,job,batch,response,nsu)
                     job['processed'] += 1
             if exact:
@@ -247,6 +309,10 @@ class RangeJobs:
                 else:
                     job['position']=str(int(job['position'])+1)
                 return
+            if expected in job.get('events',[]) and not job.get('event_for'):
+                job['event_for'] = expected
+                return
+            job.pop('event_for',None)
             job['pending'].pop(0)
         if not job['pending']:
             self.next_page(conn,cid,job)
@@ -269,6 +335,9 @@ class RangeJobs:
             if added.rowcount!=1:
                 raise DomainError('Chave repetida na paginação. Retome para reler esta janela.',409,'nfstock_range_pagination')
             job['pending'].append(key)
+        refs = self.page_references(job,items)
+        job['linked'] = [key for key,(url,_) in refs.items() if url]
+        job['events'] = [key for key,(_,event) in refs.items() if event]
         job['listed']+=len(items)
 
     def next_page(self, conn, cid, job):
@@ -291,9 +360,8 @@ class RangeJobs:
     async def run(self):
         def ready():
             with self.db.read() as conn:
-                # The primary-key prefix contains only live searches, never fiscal documents.
-                rows=conn.execute('SELECT key,value FROM meta WHERE key>=? AND key<? ORDER BY key',
-                                  (ACTIVE,ACTIVE[:-1]+';'))
+                # Locale ordering can put a key ending in ":1" after ";". Match the actual prefix.
+                rows=conn.execute('SELECT key,value FROM meta WHERE key LIKE ? ORDER BY key',(ACTIVE+'%',))
                 tasks=[]
                 for key,when in ((r[0],r[1]) for r in rows):
                     if float(when)<=self.service.clock():

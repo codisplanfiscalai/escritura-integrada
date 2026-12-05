@@ -1,5 +1,6 @@
 <script setup>
 import {computed, onActivated, onDeactivated, ref, watch} from 'vue';
+import NFStockOriginals from '../components/NFStockOriginals.vue';
 import NFStockArchives from '../components/NFStockArchives.vue';
 import SectionTabs from '../components/SectionTabs.vue';
 import BaseModal from '../components/BaseModal.vue';
@@ -31,7 +32,8 @@ async function requestGlobal(save=false) {
   finally {if(id===globalSequence) globalBusy.value=false;}
 }
 const tab = ref('operation'), dialog = ref(''), mode = ref('office'), cadence = ref(null);
-const tabs = [{id:'operation',label:'Sincronização'},{id:'review',label:'Pendências'},{id:'history',label:'Histórico'}];
+const tabs = computed(()=>[{id:'operation',label:'Sincronização'},...(can('fiscal.imports','read')?[{id:'originals',label:'Acervo de XMLs'}]:[]),
+  {id:'review',label:'Pendências'},{id:'history',label:'Histórico'}]);
 function closeDialog() { dialog.value=''; token.value=''; globalToken.value=''; }
 function openCompany() { display(config.value); dialog.value='company'; }
 function openOffice() { dialog.value='office'; requestGlobal(); }
@@ -47,25 +49,30 @@ const manage=computed(()=>can('system.integrations','create'));
 const runAllowed=computed(()=>manage.value && can('fiscal.imports','import'));
 let sequence=0, active=false;
 
-const searchMode=ref('incremental'), rangeStart=ref(''), rangeEnd=ref('');
+const searchMode=ref('full'), rangeStart=ref(''), rangeEnd=ref('');
 const selectedJob=computed(()=>config.value?.ranges?.find(j=>j.target===target.value));
 const unfinished=computed(()=>selectedJob.value && !['completed','cancelled'].includes(selectedJob.value.state));
+const progress=computed(()=>Object.entries(config.value?.states || {}).filter(([,v])=>v.sync));
+const collecting=computed(()=>progress.value.some(([,v])=>['queued','running','waiting'].includes(v.sync.state)));
 const rangeLabels={queued:'Na fila',running:'Buscando',waiting:'Aguardando liberação',paused:'Interrompida',completed:'Concluída',cancelled:'Cancelada'};
 const modelLabels={nfe:'NF-e',nfce:'NFC-e',cte:'CT-e',nfse:'NFS-e'};
 function fullYear(){const year=state.period.slice(0,4);rangeStart.value=year+'-01-01';rangeEnd.value=year+'-12-31';}
 watch(searchMode,mode=>{rangeStart.value='';rangeEnd.value='';if(mode==='dates') fullYear();});
 let timer, polling=false;
 async function pollRanges(){
-  if(!active || busy.value || polling || dialog.value || !config.value?.ranges?.some(j=>['queued','running','waiting'].includes(j.state))) return;
+  if(!active || busy.value || polling || dialog.value || (!collecting.value && !config.value?.ranges?.some(j=>['queued','running','waiting'].includes(j.state)))) return;
   const id=sequence,cid=state.companyId;
   polling=true;
   try {
-    const result=await api(scope('/integrations/nfstock/ranges',cid));
-    if(active && id===sequence && cid===state.companyId && config.value) config.value.ranges=result;
+    const result=await api(scope('/integrations/nfstock',cid));
+    if(active && id===sequence && cid===state.companyId && config.value){
+      config.value.states=result.states;config.value.ranges=result.ranges;config.value.history=result.history;config.value.review=result.review;
+    }
   } catch(e) {if(active && id===sequence) error.value=e.message;}
   finally {polling=false;}
 }
 function synchronize(){
+  if(searchMode.value==='full') return request('sync-all',{});
   return searchMode.value==='incremental' ? request('sync',{target:target.value})
     : request('ranges',{target:target.value,mode:searchMode.value,start:rangeStart.value,end:rangeEnd.value});
 }
@@ -101,6 +108,8 @@ async function request(action, body) {
       if(!current()) return;
       display(updated);
       if(action.startsWith('ranges')) message.value=rangeLabels[response.state]+' · busca histórica.';
+      else if(action==='sync-all') message.value='Sincronização solicitada para os estabelecimentos vinculados. O Escritura continuará em segundo plano.';
+      else if(response.state==='continuing') message.value='Sincronização em andamento.';
       else if(action==='reprocess') message.value='Protocolo devolvido à fila de conferência.';
       else if(response.state==='completed') message.value=`Sincronização concluída. ${response.queued} XML(s) encaminhado(s) para conferência.`;
       else error.value=response.detail;
@@ -110,7 +119,7 @@ async function request(action, body) {
 }
 
 function reset() {
-  ++sequence;closeDialog();tab.value='operation';searchMode.value='incremental';rangeStart.value='';rangeEnd.value='';
+  ++sequence;closeDialog();tab.value='operation';searchMode.value='full';rangeStart.value='';rangeEnd.value='';
   config.value=null;target.value='';token.value='';message.value='';error.value='';busy.value=false;
   if(active) request('');
 }
@@ -118,7 +127,7 @@ onActivated(()=>{if(!active){active=true;reset();timer=setInterval(pollRanges,50
 onDeactivated(()=>{active=false;clearInterval(timer);reset();++globalSequence;globalBusy.value=false;globalConfig.value=null;globalToken.value='';});
 watch(()=>state.session?.user?.id,()=>{++globalSequence;globalBusy.value=false;globalConfig.value=null;globalToken.value='';});
 watch(()=>[state.companyId,state.session?.user?.id,state.contextBusy],reset);
-const labels={completed:'Concluída',partial:'Parcial',failed:'Falhou'};
+const labels={continuing:'Em andamento',completed:'Concluída',partial:'Parcial',failed:'Falhou'};
 </script>
 
 <template>
@@ -147,24 +156,32 @@ const labels={completed:'Concluída',partial:'Parcial',failed:'Falhou'};
         </dl>
         <p v-if="!config.company_linked" class="hint">Revise os CNPJs nos parâmetros da empresa e salve para iniciar.</p>
         <form v-if="config.targets.length" class="nfstock-operation" @submit.prevent="synchronize">
-          <label>Estabelecimento<select v-model="target" :disabled="busy">
+          <label v-if="searchMode!=='full'">Estabelecimento<select v-model="target" :disabled="busy">
             <option v-for="cnpj in config.targets" :key="cnpj" :value="cnpj">{{ taxId(cnpj) }}</option>
           </select></label>
-          <label>Tipo de busca<select v-model="searchMode" :disabled="busy">
-            <option value="incremental">NSU contínuo (padrão)</option><option value="dates">Período de emissão</option><option value="nsu">Intervalo de NSU</option>
+          <label>Sincronizar<select v-model="searchMode" :disabled="busy">
+            <option value="full">Todo o acervo da empresa</option><option value="incremental">Novidades desde o último NSU</option><option value="dates">Período de emissão</option><option value="nsu">Intervalo de NSU</option>
           </select></label>
           <div v-if="searchMode==='incremental'"><small>Último NSU confirmado</small><strong>{{ config.states[target]?.cursor_text || '0' }}</strong></div>
           <template v-else-if="searchMode==='dates'">
             <label>Data inicial<input type="date" v-model="rangeStart" required></label><label>Data final<input type="date" v-model="rangeEnd" :min="rangeStart" required></label>
             <button type="button" class="button small" @click="fullYear">Ano do exercício</button>
           </template>
-          <template v-else><label>NSU inicial<input v-model.trim="rangeStart" inputmode="numeric" pattern="[0-9]{1,19}" required></label>
+          <template v-else-if="searchMode==='nsu'"><label>NSU inicial<input v-model.trim="rangeStart" inputmode="numeric" pattern="[0-9]{1,19}" required></label>
             <label>NSU final<input v-model.trim="rangeEnd" inputmode="numeric" pattern="[0-9]{1,19}" required></label></template>
           <div class="actions" v-if="runAllowed && config.company_enabled && (!config.global_mode || config.global_enabled)">
-            <button type="button" class="button" :disabled="busy || !target" @click="request('check',{target})">Testar conexão</button>
-            <button class="button primary" :disabled="busy || !target || (searchMode!=='incremental' && unfinished)">{{searchMode==='incremental'?'Sincronizar ou retomar':'Sincronizar e baixar XMLs'}}</button>
+            <button v-if="searchMode!=='full'" type="button" class="button" :disabled="busy || !target" @click="request('check',{target})">Testar conexão</button>
+            <button class="button primary" :disabled="busy || !target || (['dates','nsu'].includes(searchMode) && unfinished)">{{searchMode==='full'?'Sincronizar todo o acervo':searchMode==='incremental'?'Sincronizar novidades':'Sincronizar intervalo'}}</button>
           </div>
         </form>
+        <p v-if="searchMode==='full'" class="hint">Busca desde o primeiro NSU nos estabelecimentos vinculados e grava os XMLs no Escritura. Se o agendamento estiver ativo, as próximas consultas buscam as novidades.</p>
+        <div v-if="progress.length && ['full','incremental'].includes(searchMode)" class="table-scroll"><table>
+          <thead><tr><th>Estabelecimento</th><th>Situação</th><th>Registros conferidos no NF-Stock</th><th>XMLs recebidos</th></tr></thead>
+          <tbody><tr v-for="[cnpj,item] in progress" :key="cnpj"><td>{{taxId(cnpj)}}</td>
+            <td>{{rangeLabels[item.sync.state]}}<small v-if="item.sync.detail" class="cell-secondary">{{item.sync.detail}}</small></td>
+            <td>{{item.sync.scanned}}<span v-if="item.sync.available!=null"> de {{item.sync.available}}</span></td>
+            <td>{{item.sync.queued}}<small v-if="item.sync.new!=null && item.sync.queued" class="cell-secondary">{{item.sync.new}} novo(s) · {{item.sync.queued-item.sync.new}} já no acervo</small><small v-if="item.sync.ignored" class="cell-secondary">{{item.sync.ignored}} sem XML fiscal</small></td>
+          </tr></tbody></table></div>
         <section v-if="selectedJob" class="range-status" aria-label="Andamento da busca histórica">
           <div><strong>{{ selectedJob.mode==='dates'?'Período de emissão':'Intervalo de NSU' }} · {{ selectedJob.start }} a {{ selectedJob.end }}</strong>
             <p>{{ rangeLabels[selectedJob.state] }} · {{ selectedJob.archive_count || 0 }} XML(s) arquivado(s)<span v-if="selectedJob.missing"> · {{selectedJob.missing}} NSU(s) sem documento</span><span v-if="selectedJob.ignored"> · {{selectedJob.ignored}} sem XML fiscal suportado</span></p>
@@ -172,15 +189,16 @@ const labels={completed:'Concluída',partial:'Parcial',failed:'Falhou'};
             <p v-if="selectedJob.detail">{{selectedJob.detail}}</p>
           </div>
           <a v-if="selectedJob.state==='completed' && selectedJob.archive_count && can('fiscal.imports','export')" download
-            class="button primary" :href="'/api'+scope('/integrations/nfstock/ranges/'+selectedJob.id+'/originals.zip')">Baixar XMLs do período (.zip)</a>
+            class="button" :href="'/api'+scope('/integrations/nfstock/ranges/'+selectedJob.id+'/originals.zip')">Exportar período (.zip)</a>
           <div v-if="runAllowed && unfinished" class="actions">
             <button v-if="selectedJob.state==='paused'" class="button" :disabled="busy" @click="request('ranges/'+selectedJob.id+'/resume',{target})">Retomar busca</button>
             <button class="button" :disabled="busy" @click="request('ranges/'+selectedJob.id+'/cancel',{target})">Cancelar busca</button>
           </div>
         </section>
-        <p v-if="searchMode!=='incremental'" class="hint">O intervalo inclui as duas pontas. Os XMLs são baixados para o Escritura em segundo plano. Ao concluir, o ZIP do período fica disponível nesta tela e no Histórico. O NSU da rotina diária é preservado.</p>
-        <p class="hint">Os XMLs recebidos ficam disponíveis na recepção de integrações para conferência.</p>
+        <p v-if="['dates','nsu'].includes(searchMode)" class="hint">O Escritura inclui as duas pontas do intervalo e recebe os XMLs em segundo plano.</p>
+        <button v-if="can('fiscal.imports','read')" class="button" @click="tab='originals'">Ver XMLs recebidos</button>
       </section>
+      <NFStockOriginals v-else-if="tab==='originals'" :key="state.companyId"/>
       <section v-else-if="tab==='review'" class="panel panel-body">
         <h2>Protocolos para revisar</h2>
         <p v-if="!config.review.length">Nenhum protocolo pendente de revisão.</p>
