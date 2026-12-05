@@ -65,6 +65,22 @@ class Engine:
         return self.store.create(context, 'conversation', {'context': context.business, 'title': 'Conversa do contexto ativo'},
                                  dedupe='active', status='active')
 
+    def set_data_sharing(self, context, ident, revision, enabled, confirmed):
+        """A revocable choice owned by this user and conversation, never by a model."""
+        self.check(context)
+        if type(enabled) is not bool or confirmed is not True:
+            raise Fault('confirmation_required', 'Confirme a preferência de compartilhamento.', 422)
+        config = self.host.ai.settings()
+        if enabled and not config.get('allow_data'):
+            raise Fault('external_data_disabled', 'A administração desativou o compartilhamento de resultados.', 403)
+        current = self.conversation(context)
+        if current['id'] != ident:
+            raise Fault('private_not_found', 'Conversa não encontrada neste contexto.', 404)
+        def update(body, private, status):
+            body['data_sharing'] = {'enabled': enabled, 'configuration_revision': config['revision']}
+            return status
+        return self.store.change(context, 'conversation', ident, revision, update, event='data-sharing-changed')
+
     def list(self, context, kind, *, limit=100):
         self.check(context)
         if kind not in {'message', 'attachment', 'operation', 'monitor', 'notification', 'artifact'}:
@@ -171,6 +187,8 @@ class Engine:
         operation = self.host.manifest.operation(row['operation'])
         if operation.mode != 'write' or operation.approval != 'explicit':
             raise Fault('native_approval_required', 'Conclua o rito de aprovação na aplicação.')
+        if row['preview']['summary'].get('can_execute') is False:
+            raise Fault('native_pending', 'Nenhum item está apto para execução. Revise as pendências da prévia.', 422)
         if confirmed is not True or not isinstance(reason, str) or not 3 <= len(reason.strip()) <= 1000:
             raise Fault('confirmation_required', 'Confirme o conteúdo e informe o motivo.', 422)
         current = self.host.prepare(context, operation, row['arguments'])

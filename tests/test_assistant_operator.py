@@ -71,7 +71,7 @@ class OperatorTests(unittest.TestCase):
                 (self.a['id'], 'reception-company-preferences-v1', 'defaults', 'test',
                  json.dumps({'version': 1, 'nfe_environment': 'production', 'nfse_environment': 'production'}), '2026-11-01'))
         catalog = self.request('/catalog')
-        self.assertEqual('0.4.0', catalog['core_version'])
+        self.assertEqual('0.5.0', catalog['core_version'])
         self.assertFalse(catalog['remote_provider_enabled'])
         self.assertEqual('production', catalog['context']['environment'])
         raw = (Path(__file__).parent/'fixtures/nfe_ficticia.xml').read_bytes()
@@ -134,7 +134,7 @@ class OperatorTests(unittest.TestCase):
         with restored.transaction() as conn:
             self.assertEqual(2, conn.execute("SELECT COUNT(*) FROM objects WHERE kind='message'").fetchone()[0])
 
-    def test_accounting_and_finance_queries_respect_active_module_and_period(self):
+    def test_authorized_modules_are_available_without_switching_navigation(self):
         for module, operation, routine in [('accounting', 'accounting.journals.list', 'journals'),
                                             ('financial', 'financial.titles.list', 'titles')]:
             changed = self.client.post('/api/context', json={'company_id': self.a['id'], 'module': module, 'period': '2026-11'})
@@ -147,9 +147,9 @@ class OperatorTests(unittest.TestCase):
             listed = self.run_operation(operation, {})
             self.assertEqual(1, listed['total'])
             self.assertEqual(result.json()['id'], listed['items'][0]['id'])
-            denied = self.request('/operations', {'operation': 'fiscal.documents.list', 'arguments': {},
-                'client_key': uuid4().hex}, expected=403)
-            self.assertEqual('stale_context', denied['code'])
+            fiscal = self.run_operation('fiscal.documents.list', {})
+            self.assertEqual('2026-11', fiscal['period'])
+            self.assertEqual(module, self.client.get('/api/session').json()['module'])
 
     def test_peer_cannot_read_private_history_and_reader_cannot_book(self):
         from fastapi.testclient import TestClient

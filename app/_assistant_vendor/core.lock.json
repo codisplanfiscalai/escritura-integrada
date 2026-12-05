@@ -1,18 +1,18 @@
 {
   "files": {
-    "__init__.py": "e9fe878d29b0573a1c342c9c4623b2f82a597ab3791123e77da12dde938c7930",
+    "__init__.py": "64b2a81c2148c7d0be39eb7aa53a63f96e8780e8a3df0f9a52caee80319bd1b8",
     "ai.py": "2b77bfcaea8dcc54ff65ff8004c186d04dd349f9dcdb515b054a5a4d4cb291c9",
-    "assets/launcher.js": "2ee5a1c522b1ed0383007ad64fdaa50451c2010b9767500ab6e6abd4754ef606",
+    "assets/launcher.js": "f0ca89d14feeb2a75874cc0ebf305fc3ed24278a859e702238f64dc5eefc2f9f",
     "assets/operator.css": "7875b5935408f07b0a106be11926da784174270fb84de8dc9c5a73b82885e241",
-    "assets/operator.js": "15074c9db77015d093d40cd2dab8b6298d7e95e54bc53879fa90d9e30e6958d8",
-    "assets/settings.js": "4f7ee6415980befe49fb0afaa4ff93b8afdc5aa63416b5949cab9421634473f8",
+    "assets/operator.js": "3c8bf01f634ec83c0265f848ccb25502eb9b4e55a52363b930c78f4e7d88ad63",
+    "assets/settings.js": "2719daa18f6a45530abb2fcd38db70c173733e16ae8d024934be6ef32cf55654",
     "attachments.py": "8cfdfb8f66a93fe386d772b282dd38a4fbee0ec948a6cf87c8bd4afea375e1c4",
-    "chat.py": "48ed5bc9c1b8bc8c4ae22085c86ad49b0998197012da01604f4aabae48f6273d",
+    "chat.py": "764f9212299d545b2549f26ca26aab6fa4401604676f69e7f8b6bf18f6844b69",
     "contracts.py": "5c1bc9b9ab65d9bf52c589b247a907444946f82e88be7bd41012e71af52375a1",
-    "engine.py": "04fe79285107ba846c82f07008b0f3cd957f1d3ee86fbcb9f252c25507e9a58a",
+    "engine.py": "791399531d3ae1e8549f089cb092d3121640677246cf537592d1bfd57675f9f9",
     "gateway.py": "0bf8fcbfb25e40a0be48532a7d0ada4611ba4cf348021fe1894dce986c2101d2",
     "gateway_client.py": "6d0c5323ba05057bcf16f45bf861945b01ba2555025b1831784021d2fe9cdcb8",
-    "http.py": "7015ea14af6d9ae60c35fc3611d0540c6a78b74a89c7f958868898643d656196",
+    "http.py": "3eef494dc1e1dc3dc4f7b627955a96ee85994403a2c6ccb1ad49ae5aa48a42a1",
     "integrity.py": "f28e1779f72d24ac8f11428ed1fdfeb84d1df6cd74e909719dbd242b9c5898f3",
     "monitoring.py": "dfc845eeeaa777f6e66c8233a8428b39b9ee05ac8a337ff46b68b97646affafe",
     "recovery.py": "2468b4cbc86e4d41adc3cd8f76807eb13e5efbfd20a61e25caf73c53c5976b65",
@@ -21,8 +21,8 @@
   },
   "manifest": "2.0",
   "repository": "https://github.com/wkarts/ARGWS-Assistant-CORE",
-  "revision": "2b5d993d18bfcf340ceaaa7ca1859cd19f4140bc",
+  "revision": "109485f353fb126d5760794b204a51cf3a5b61fd",
   "schema": 1,
-  "sha256": "798b6f691adb2b2d3baa99310a755bfda8fa3f541c30142f8377c541f01a3821",
-  "version": "0.4.0"
+  "sha256": "70ac33b0c775e817a320a9d613ef42217713ea6a21e097c73cb3902684d33238",
+  "version": "0.5.0"
 }

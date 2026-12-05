@@ -180,5 +180,12 @@
     "modules": [
       "fiscal"
     ]
+  },
+  {
+    "path": "docs/assistant/OPERACAO-POR-PEDIDO.md",
+    "title": "Operações por empresa e competência; acervo sincronizado e confirmação",
+    "modules": [
+      "all"
+    ]
   }
 ]

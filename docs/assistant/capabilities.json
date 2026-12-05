@@ -1,0 +1,1209 @@
+{
+  "schema": 1,
+  "operations": [
+    {
+      "application": "escriture",
+      "operation": "fiscal.inbox.list",
+      "module": "fiscal",
+      "title": "Consultar XMLs já sincronizados na recepção, inclusive NF-Stock, por empresa e intervalo",
+      "native_source": "app/intake.py",
+      "permissions": [
+        "fiscal.imports:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "comprovado",
+      "reason": "Dois XMLs NF-e fictícios de competências diferentes, escrituração nativa, duplicidade, correção e livros de entradas. Outras categorias exigem ensaio próprio.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_synchronized_xmls_prepare_book_correct_and_deliver_native_monthly_books",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "fiscal.inbox.book",
+      "module": "fiscal",
+      "title": "Preparar e escriturar XMLs sincronizados por critérios, sem pedir upload nem identificadores internos",
+      "native_source": "app/intake.py",
+      "permissions": [
+        "fiscal.imports:read",
+        "fiscal.imports:import",
+        "fiscal.documents:book"
+      ],
+      "risk": "high",
+      "query": false,
+      "preview": true,
+      "execution": true,
+      "confirmation": "explicit",
+      "reversal": "native_handoff",
+      "state": "comprovado",
+      "reason": "Dois XMLs NF-e fictícios de competências diferentes, escrituração nativa, duplicidade, correção e livros de entradas. Outras categorias exigem ensaio próprio.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_synchronized_xmls_prepare_book_correct_and_deliver_native_monthly_books",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "fiscal.documents.list",
+      "module": "fiscal",
+      "title": "Consultar documentos da competência",
+      "native_source": "app/core.py",
+      "permissions": [
+        "fiscal.documents:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Filtros e intervalo executados; cenário específico com todos os estados documentais ainda pendente.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_suggested_month_free_year_and_explicit_range_do_not_use_session_month",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "fiscal.attachments.book",
+      "module": "fiscal",
+      "title": "Escriturar XMLs anexados e revisados",
+      "native_source": "app/fiscal_import.py",
+      "permissions": [
+        "fiscal.imports:import",
+        "fiscal.documents:book"
+      ],
+      "risk": "high",
+      "query": false,
+      "preview": true,
+      "execution": true,
+      "confirmation": "explicit",
+      "reversal": "native_handoff",
+      "state": "comprovado",
+      "reason": "Recorte NF-e fictícia anexada, revisão e escrituração pelo importador oficial; não afirma cobertura de todas as categorias fiscais.",
+      "evidence": "tests/test_assistant_operator.py::OperatorTests::test_new_chat_xml_native_post_correction_and_official_book",
+      "test_sha256": "4700de42b5922218766c733194ab219b10d9176a3bcf6ebfbeff38ede6ad1945"
+    },
+    {
+      "application": "escriture",
+      "operation": "fiscal.documents.correct",
+      "module": "fiscal",
+      "title": "Corrigir documento fiscal pelo fluxo nativo",
+      "native_source": "app/core.py",
+      "permissions": [
+        "fiscal.documents:edit"
+      ],
+      "risk": "high",
+      "query": false,
+      "preview": true,
+      "execution": true,
+      "confirmation": "explicit",
+      "reversal": "native_handoff",
+      "state": "comprovado",
+      "reason": "Recorte NF-e fictícia anexada, revisão e escrituração pelo importador oficial; não afirma cobertura de todas as categorias fiscais.",
+      "evidence": "tests/test_assistant_operator.py::OperatorTests::test_new_chat_xml_native_post_correction_and_official_book",
+      "test_sha256": "4700de42b5922218766c733194ab219b10d9176a3bcf6ebfbeff38ede6ad1945"
+    },
+    {
+      "application": "escriture",
+      "operation": "fiscal.documents.review",
+      "module": "fiscal",
+      "title": "Conferir a revisão de um documento fiscal",
+      "native_source": "app/core.py",
+      "permissions": [
+        "fiscal.documents:edit"
+      ],
+      "risk": "medium",
+      "query": false,
+      "preview": true,
+      "execution": true,
+      "confirmation": "explicit",
+      "reversal": "native_handoff",
+      "state": "comprovado",
+      "reason": "Recorte NF-e fictícia anexada, revisão e escrituração pelo importador oficial; não afirma cobertura de todas as categorias fiscais.",
+      "evidence": "tests/test_assistant_operator.py::OperatorTests::test_new_chat_xml_native_post_correction_and_official_book",
+      "test_sha256": "4700de42b5922218766c733194ab219b10d9176a3bcf6ebfbeff38ede6ad1945"
+    },
+    {
+      "application": "escriture",
+      "operation": "fiscal.documents.book",
+      "module": "fiscal",
+      "title": "Escriturar documento já conferido",
+      "native_source": "app/core.py",
+      "permissions": [
+        "fiscal.documents:book"
+      ],
+      "risk": "high",
+      "query": false,
+      "preview": true,
+      "execution": true,
+      "confirmation": "explicit",
+      "reversal": "native_handoff",
+      "state": "parcial",
+      "reason": "Contrato e serviços nativos preservados. A gravação foi ensaiada por importação aprovada; a chamada isolada deste comando requer cenário próprio.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_suggested_month_free_year_and_explicit_range_do_not_use_session_month",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "fiscal.books.generate",
+      "module": "fiscal",
+      "title": "Gerar livro fiscal nativo da competência",
+      "native_source": "app/report_models.py",
+      "permissions": [
+        "fiscal.reports:export"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "comprovado",
+      "reason": "Dois XMLs NF-e fictícios de competências diferentes, escrituração nativa, duplicidade, correção e livros de entradas. Outras categorias exigem ensaio próprio.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_synchronized_xmls_prepare_book_correct_and_deliver_native_monthly_books",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "accounting.journals.list",
+      "module": "accounting",
+      "title": "Consultar lançamentos contábeis da competência",
+      "native_source": "app/core.py",
+      "permissions": [
+        "accounting.journals:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta autorizada e paginada; não comprova todas as regras de negócio do módulo.",
+      "evidence": "tests/test_assistant_operator.py::OperatorTests::test_authorized_modules_are_available_without_switching_navigation",
+      "test_sha256": "4700de42b5922218766c733194ab219b10d9176a3bcf6ebfbeff38ede6ad1945"
+    },
+    {
+      "application": "escriture",
+      "operation": "financial.titles.list",
+      "module": "financial",
+      "title": "Consultar títulos financeiros emitidos na competência",
+      "native_source": "app/core.py",
+      "permissions": [
+        "financial.titles:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta autorizada e paginada; não comprova todas as regras de negócio do módulo.",
+      "evidence": "tests/test_assistant_operator.py::OperatorTests::test_authorized_modules_are_available_without_switching_navigation",
+      "test_sha256": "4700de42b5922218766c733194ab219b10d9176a3bcf6ebfbeff38ede6ad1945"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.cost-centers.read",
+      "module": "accounting",
+      "title": "Consultar centros de custo pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "accounting.cost_centers:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.company.read",
+      "module": "system",
+      "title": "Consultar cadastro da empresa pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "system.companies:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.accounts.read",
+      "module": "accounting",
+      "title": "Consultar plano de contas pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "accounting.accounts:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.journals.read",
+      "module": "accounting",
+      "title": "Consultar lançamentos contábeis pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "accounting.journals:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.journal-lines.read",
+      "module": "accounting",
+      "title": "Consultar partidas contábeis pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "accounting.journals:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.titles.read",
+      "module": "financial",
+      "title": "Consultar títulos financeiros pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "financial.titles:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.settlements.read",
+      "module": "financial",
+      "title": "Consultar baixas financeiras pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "financial.settlements:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.bank-transactions.read",
+      "module": "financial",
+      "title": "Consultar extratos bancários pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "financial.reconciliation:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.reconciliations.read",
+      "module": "financial",
+      "title": "Consultar conciliações pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "financial.reconciliation:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.bank-allocations.read",
+      "module": "financial",
+      "title": "Consultar rateios bancários pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "financial.reconciliation:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.renegotiations.read",
+      "module": "financial",
+      "title": "Consultar renegociações pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "financial.titles:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.catalogs.read",
+      "module": "fiscal",
+      "title": "Consultar catálogos fiscais pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "fiscal.parameters:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.rules.read",
+      "module": "fiscal",
+      "title": "Consultar regras tributárias pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "fiscal.parameters:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.fiscal-imports.read",
+      "module": "fiscal",
+      "title": "Consultar importações fiscais pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "fiscal.imports:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.assessments.read",
+      "module": "fiscal",
+      "title": "Consultar apurações pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "fiscal.assessments:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.tax-adjustments.read",
+      "module": "fiscal",
+      "title": "Consultar ajustes de apuração pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "fiscal.assessments:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.tax-ledgers.read",
+      "module": "fiscal",
+      "title": "Consultar fechamentos de apuração pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "fiscal.assessments:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.auditor-jobs.read",
+      "module": "auditor",
+      "title": "Consultar trabalhos do Auditor pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "auditor.analyses:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.auditor-catalogs.read",
+      "module": "auditor",
+      "title": "Consultar catálogos do Auditor pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "auditor.catalogs:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.audit.read",
+      "module": "system",
+      "title": "Consultar trilha de auditoria pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "system.audit:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.participants.read",
+      "module": "fiscal",
+      "title": "Consultar terceiros clientes e fornecedores pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "fiscal.masters:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.products.read",
+      "module": "fiscal",
+      "title": "Consultar produtos pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "fiscal.masters:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.services.read",
+      "module": "fiscal",
+      "title": "Consultar serviços pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "fiscal.masters:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.establishments.read",
+      "module": "fiscal",
+      "title": "Consultar estabelecimentos pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "fiscal.masters:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.histories.read",
+      "module": "accounting",
+      "title": "Consultar históricos contábeis pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "accounting.histories:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.accounting-models.read",
+      "module": "accounting",
+      "title": "Consultar modelos contábeis pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "accounting.histories:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.fiscal-periods.read",
+      "module": "fiscal",
+      "title": "Consultar competências do módulo fiscal pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "fiscal.periods:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.fiscal-exercises.read",
+      "module": "fiscal",
+      "title": "Consultar exercícios do módulo fiscal pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "fiscal.periods:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.accounting-periods.read",
+      "module": "accounting",
+      "title": "Consultar competências do módulo contábil pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "accounting.periods:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.accounting-exercises.read",
+      "module": "accounting",
+      "title": "Consultar exercícios do módulo contábil pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "accounting.periods:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.financial-periods.read",
+      "module": "financial",
+      "title": "Consultar competências do módulo financeiro pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "financial.periods:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.financial-exercises.read",
+      "module": "financial",
+      "title": "Consultar exercícios do módulo financeiro pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "financial.periods:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.social-periods.read",
+      "module": "social",
+      "title": "Consultar competências do módulo social pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "social.periods:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.social-exercises.read",
+      "module": "social",
+      "title": "Consultar exercícios do módulo social pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "social.periods:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.accounting-imports.read",
+      "module": "accounting",
+      "title": "Consultar importações contábeis pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "accounting.imports:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "native.financial-imports.read",
+      "module": "financial",
+      "title": "Consultar importações financeiras pelo serviço nativo",
+      "native_source": "app/integration_resources.py",
+      "permissions": [
+        "financial.imports:read"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "parcial",
+      "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "accounting.cost_centers.create",
+      "module": "accounting",
+      "title": "Criar centro de custo",
+      "native_source": "app/core.py",
+      "permissions": [
+        "accounting.cost_centers:create"
+      ],
+      "risk": "medium",
+      "query": false,
+      "preview": true,
+      "execution": true,
+      "confirmation": "explicit",
+      "reversal": "native_handoff",
+      "state": "comprovado",
+      "reason": "Criação/correção, estorno, baixa ou fechamento/reabertura nativos, conforme o comando, em base descartável. Sem efeito externo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "accounting.cost_centers.correct",
+      "module": "accounting",
+      "title": "Corrigir centro de custo existente",
+      "native_source": "app/core.py",
+      "permissions": [
+        "accounting.cost_centers:edit"
+      ],
+      "risk": "medium",
+      "query": false,
+      "preview": true,
+      "execution": true,
+      "confirmation": "explicit",
+      "reversal": "native_handoff",
+      "state": "comprovado",
+      "reason": "Criação/correção, estorno, baixa ou fechamento/reabertura nativos, conforme o comando, em base descartável. Sem efeito externo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "financial.titles.create",
+      "module": "financial",
+      "title": "Criar título a pagar ou receber, sem baixa nem comunicação externa",
+      "native_source": "app/core.py",
+      "permissions": [
+        "financial.titles:create"
+      ],
+      "risk": "high",
+      "query": false,
+      "preview": true,
+      "execution": true,
+      "confirmation": "explicit",
+      "reversal": "native_handoff",
+      "state": "comprovado",
+      "reason": "Criação/correção, estorno, baixa ou fechamento/reabertura nativos, conforme o comando, em base descartável. Sem efeito externo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "financial.titles.settle",
+      "module": "financial",
+      "title": "Registrar baixa nativa de título, sem pagamento bancário nem comunicação externa",
+      "native_source": "app/finance.py",
+      "permissions": [
+        "financial.titles:read",
+        "financial.settlements:settle"
+      ],
+      "risk": "high",
+      "query": false,
+      "preview": true,
+      "execution": true,
+      "confirmation": "explicit",
+      "reversal": "native_handoff",
+      "state": "comprovado",
+      "reason": "Criação/correção, estorno, baixa ou fechamento/reabertura nativos, conforme o comando, em base descartável. Sem efeito externo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "accounting.journals.create",
+      "module": "accounting",
+      "title": "Criar lançamento contábil com partidas conferidas",
+      "native_source": "app/core.py",
+      "permissions": [
+        "accounting.journals:create"
+      ],
+      "risk": "high",
+      "query": false,
+      "preview": true,
+      "execution": true,
+      "confirmation": "explicit",
+      "reversal": "native_handoff",
+      "state": "comprovado",
+      "reason": "Criação/correção, estorno, baixa ou fechamento/reabertura nativos, conforme o comando, em base descartável. Sem efeito externo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "accounting.journals.reverse",
+      "module": "accounting",
+      "title": "Estornar lançamento contábil pelo rito nativo",
+      "native_source": "app/core.py",
+      "permissions": [
+        "accounting.journals:reverse"
+      ],
+      "risk": "high",
+      "query": false,
+      "preview": true,
+      "execution": true,
+      "confirmation": "explicit",
+      "reversal": "native_handoff",
+      "state": "comprovado",
+      "reason": "Criação/correção, estorno, baixa ou fechamento/reabertura nativos, conforme o comando, em base descartável. Sem efeito externo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "fiscal.periods.close",
+      "module": "fiscal",
+      "title": "Fechar competências do módulo fiscal",
+      "native_source": "app/periods.py",
+      "permissions": [
+        "fiscal.periods:close"
+      ],
+      "risk": "high",
+      "query": false,
+      "preview": true,
+      "execution": true,
+      "confirmation": "explicit",
+      "reversal": "native_handoff",
+      "state": "comprovado",
+      "reason": "Criação/correção, estorno, baixa ou fechamento/reabertura nativos, conforme o comando, em base descartável. Sem efeito externo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "fiscal.periods.reopen",
+      "module": "fiscal",
+      "title": "Reabrir competências do módulo fiscal",
+      "native_source": "app/periods.py",
+      "permissions": [
+        "fiscal.periods:reopen"
+      ],
+      "risk": "high",
+      "query": false,
+      "preview": true,
+      "execution": true,
+      "confirmation": "explicit",
+      "reversal": "native_handoff",
+      "state": "comprovado",
+      "reason": "Criação/correção, estorno, baixa ou fechamento/reabertura nativos, conforme o comando, em base descartável. Sem efeito externo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "accounting.periods.close",
+      "module": "accounting",
+      "title": "Fechar competências do módulo accounting",
+      "native_source": "app/periods.py",
+      "permissions": [
+        "accounting.periods:close"
+      ],
+      "risk": "high",
+      "query": false,
+      "preview": true,
+      "execution": true,
+      "confirmation": "explicit",
+      "reversal": "native_handoff",
+      "state": "comprovado",
+      "reason": "Criação/correção, estorno, baixa ou fechamento/reabertura nativos, conforme o comando, em base descartável. Sem efeito externo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "accounting.periods.reopen",
+      "module": "accounting",
+      "title": "Reabrir competências do módulo accounting",
+      "native_source": "app/periods.py",
+      "permissions": [
+        "accounting.periods:reopen"
+      ],
+      "risk": "high",
+      "query": false,
+      "preview": true,
+      "execution": true,
+      "confirmation": "explicit",
+      "reversal": "native_handoff",
+      "state": "comprovado",
+      "reason": "Criação/correção, estorno, baixa ou fechamento/reabertura nativos, conforme o comando, em base descartável. Sem efeito externo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "financial.periods.close",
+      "module": "financial",
+      "title": "Fechar competências do módulo financial",
+      "native_source": "app/periods.py",
+      "permissions": [
+        "financial.periods:close"
+      ],
+      "risk": "high",
+      "query": false,
+      "preview": true,
+      "execution": true,
+      "confirmation": "explicit",
+      "reversal": "native_handoff",
+      "state": "comprovado",
+      "reason": "Criação/correção, estorno, baixa ou fechamento/reabertura nativos, conforme o comando, em base descartável. Sem efeito externo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "financial.periods.reopen",
+      "module": "financial",
+      "title": "Reabrir competências do módulo financial",
+      "native_source": "app/periods.py",
+      "permissions": [
+        "financial.periods:reopen"
+      ],
+      "risk": "high",
+      "query": false,
+      "preview": true,
+      "execution": true,
+      "confirmation": "explicit",
+      "reversal": "native_handoff",
+      "state": "comprovado",
+      "reason": "Criação/correção, estorno, baixa ou fechamento/reabertura nativos, conforme o comando, em base descartável. Sem efeito externo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "social.periods.close",
+      "module": "social",
+      "title": "Fechar competências do módulo social",
+      "native_source": "app/periods.py",
+      "permissions": [
+        "social.periods:close"
+      ],
+      "risk": "high",
+      "query": false,
+      "preview": true,
+      "execution": true,
+      "confirmation": "explicit",
+      "reversal": "native_handoff",
+      "state": "comprovado",
+      "reason": "Criação/correção, estorno, baixa ou fechamento/reabertura nativos, conforme o comando, em base descartável. Sem efeito externo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    },
+    {
+      "application": "escriture",
+      "operation": "social.periods.reopen",
+      "module": "social",
+      "title": "Reabrir competências do módulo social",
+      "native_source": "app/periods.py",
+      "permissions": [
+        "social.periods:reopen"
+      ],
+      "risk": "high",
+      "query": false,
+      "preview": true,
+      "execution": true,
+      "confirmation": "explicit",
+      "reversal": "native_handoff",
+      "state": "comprovado",
+      "reason": "Criação/correção, estorno, baixa ou fechamento/reabertura nativos, conforme o comando, em base descartável. Sem efeito externo.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services",
+      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+    }
+  ]
+}

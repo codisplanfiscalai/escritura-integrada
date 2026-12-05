@@ -1,6 +1,6 @@
 # Matriz de operações nativas
 
-A existência de uma rota não comprova cobertura do assistente. Os estados abaixo consideram somente os recortes testados; limitações de instalação permanecem em ENTREGA.md.
+Este inventário preserva a revisão histórica de rotas. Consulte também a [matriz atual de ferramentas e evidências](capabilities.md), que registra as ampliações desta revisão. A existência de uma rota não comprova cobertura do assistente. Os estados abaixo consideram somente os recortes testados; limitações de instalação permanecem em ENTREGA.md.
 
 | Aplicação | Módulo | Operação nativa | Permissão / risco | Consulta / prévia / execução | Confirmação / reversão | Teste / evidência | Estado / justificativa |
 |---|---|---|---|---|---|---|---|

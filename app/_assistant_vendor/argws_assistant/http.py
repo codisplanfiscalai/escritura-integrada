@@ -45,6 +45,9 @@ class DeleteConversation(Input):
     revision: int = Field(strict=True, ge=1)
     confirmed: StrictBool
 
+class DataSharing(DeleteConversation):
+    enabled: StrictBool
+
 class Monitor(Input):
     operation: str
     arguments: dict
@@ -90,7 +93,15 @@ def install(app, prefix, resolve_request, store_and_resolver):
     @router.get('/conversation')
     def conversation(request: Request):
         engine, context = resolve_request(request)
-        return {'conversation': engine.conversation(context), 'messages': engine.list(context, 'message'),
+        current = engine.conversation(context)
+        consent = current.get('data_sharing', {})
+        try:
+            config = engine.host.ai.settings() if getattr(engine.host, 'ai', None) else {}
+        except Fault:
+            config = {}
+        sharing = bool(config.get('allow_data') and consent.get('enabled')
+                       and consent.get('configuration_revision') == config.get('revision'))
+        return {'conversation': current, 'data_sharing_active': sharing, 'messages': engine.list(context, 'message'),
                 'operations': engine.list(context, 'operation'), 'attachments': engine.list(context, 'attachment'),
                 'notifications': engine.list(context, 'notification')}
 
@@ -102,6 +113,11 @@ def install(app, prefix, resolve_request, store_and_resolver):
             raise Fault('confirmation_required', 'Confirme a exclusão da conversa privada.', 422)
         engine.host.delete_conversation(context, str(data.id), data.revision)
         return {'deleted': True, 'native_records_changed': False}
+
+    @router.put('/conversation/data-sharing')
+    def data_sharing(data: DataSharing, request: Request):
+        engine, context = resolve_request(request)
+        return engine.set_data_sharing(context, str(data.id), data.revision, data.enabled, data.confirmed)
 
     @router.post('/messages')
     def message(data: Message, request: Request):

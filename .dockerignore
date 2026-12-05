@@ -2,6 +2,8 @@
 **
 !Dockerfile
 !VERSION
+!deploy/
+!deploy/assistant-image.lock.json
 !docker/
 !docker/*.Dockerfile
 !docker/images.lock.json

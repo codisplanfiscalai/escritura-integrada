@@ -71,6 +71,7 @@ def main():
                 launcher.click()
                 dialog = page.get_by_role('dialog', name='Assistente integrado')
                 expect(dialog).to_be_visible()
+                expect(dialog.locator('.argws-context')).to_contain_text('Competência livre')
                 expect(dialog.get_by_label('Operação autorizada')).not_to_be_visible()
                 replies=dialog.get_by_text('Olá! Esta resposta valida o protocolo', exact=False)
                 expect(dialog.get_by_role('button', name='Enviar', exact=True)).to_be_enabled()
@@ -98,6 +99,21 @@ def main():
                 page.screenshot(path=str(evidence/(name+'.png')), full_page=True)
                 page.keyboard.press('Escape')
                 expect(dialog).not_to_be_visible()
+                # Change the actual native preference, then reopen the avatar.
+                # A new period must have its own private conversation, including
+                # when the underlying session month differs from that preference.
+                page.get_by_role('button', name='Fixar empresa, ano e competência (F8)', exact=True).click()
+                context.get_by_label('Ano a fixar (opcional)').fill('2026')
+                context.get_by_label('Competência a fixar (opcional)').select_option('09')
+                context.get_by_role('button', name='Aplicar contexto', exact=True).click()
+                expect(context).not_to_be_visible()
+                with page.expect_response(lambda response: response.url.endswith('/assistant/v2/catalog')) as fixed_catalog:
+                    launcher.click()
+                assert fixed_catalog.value.json()['context']['period'] == '2026-09'
+                expect(dialog.locator('.argws-context')).to_contain_text('2026-09')
+                expect(dialog.get_by_text('exemplo-ficticio.xml ·', exact=False)).not_to_be_visible()
+                page.keyboard.press('Escape')
+                expect(dialog).not_to_be_visible()
                 assert not errors, errors
                 assert not external, external
                 page.close()
@@ -106,7 +122,9 @@ def main():
             assert conn.execute('SELECT COUNT(*) FROM documents').fetchone()[0] == 0
         (evidence/'result.json').write_text(json.dumps({'desktop': True, 'mobile': True, 'chat': True, 'model_protocol_fixture': True,
             'visible_without_company': True, 'native_context_picker': True, 'no_contextless_core_requests': True,
+            'free_and_fixed_competence': True, 'private_conversation_after_period_change': True,
             'private_upload_analysis': True, 'native_records_before_approval': 0, 'external_requests': 0}, indent=2)+'\n')
+        (evidence/'failure.json').unlink(missing_ok=True)
         print('Embedded Escriture: desktop/mobile, chat, attachment, editable preview and ESC passed; no external requests.')
     except Exception as exc:
         (evidence/'failure.json').write_text(json.dumps({'error': str(exc), 'synthetic_only': True}, ensure_ascii=False, indent=2)+'\n')

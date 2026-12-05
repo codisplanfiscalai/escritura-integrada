@@ -374,7 +374,7 @@ def status(conn, cid, key, credential=None):
     return dict(row) | {"files": items}
 
 
-def preview(core, cid, uid, actor, key, positions, competence):
+def preview_source(core, cid, uid, key, positions, competence):
     competence = period(competence)
     if (
         not isinstance(positions, list)
@@ -446,20 +446,16 @@ def preview(core, cid, uid, actor, key, positions, competence):
     with zipfile.ZipFile(stream, "w") as archive:
         for name, raw in sorted(unique.items()):
             archive.writestr(zipfile.ZipInfo(name), raw)
-    return core.preview_import(
-        cid,
-        {
-            "filename": "recepcao-" + key + ".zip",
-            "period": competence,
-            "content_base64": b64encode(stream.getvalue()).decode("ascii"),
-        },
-        actor,
-        intake_options={
-            "intake_protocol": key,
-            "intake_establishment": batch["establishment"],
-            "intake_layouts": layouts,
-        },
-    )
+    return {
+        'payload': {'filename': 'recepcao-' + key + '.zip', 'period': competence,
+                    'content_base64': b64encode(stream.getvalue()).decode('ascii')},
+        'intake_options': {'intake_protocol': key, 'intake_establishment': batch['establishment'], 'intake_layouts': layouts},
+    }
+
+
+def preview(core, cid, uid, actor, key, positions, competence):
+    source = preview_source(core, cid, uid, key, positions, competence)
+    return core.preview_import(cid, source['payload'], actor, intake_options=source['intake_options'])
 
 
 async def run(db):
