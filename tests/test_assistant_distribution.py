@@ -23,7 +23,7 @@ class AssistantDistributionTests(unittest.TestCase):
         self.root = Path(temporary.name)
         (self.root / 'deploy').mkdir()
         self.lock = {
-            'protocol': '1.0', 'sdk': '0.5.0', 'version': '0.4.0',
+            'protocol': '1.0', 'sdk': '0.5.0', 'version': '0.5.0',
             'revision': 'a' * 40,
             'image': 'ghcr.io/wkarts/argws-assistant-core@sha256:' + 'b' * 64,
         }
@@ -93,7 +93,7 @@ class AssistantDistributionTests(unittest.TestCase):
 
     def test_offline_reference_matches_the_exported_version(self):
         self.assertEqual(distribution.offline_reference(self.root),
-                         'ghcr.io/wkarts/argws-assistant-core:0.4.0')
+                         'ghcr.io/wkarts/argws-assistant-core:0.5.0')
 
     def test_legacy_fixture_has_no_new_service_or_undefined_transport_volume(self):
         current = json.loads((ROOT / 'deploy/develop/compose.yaml').read_text())
@@ -112,7 +112,7 @@ class AssistantDistributionTests(unittest.TestCase):
             name: {'reference': 'fixture-' + name + ':1',
                    'image_id': 'sha256:' + format(index + 1, '064x')}
             for index, name in enumerate(IMAGE_NAMES)}}
-        assistant = {'reference': 'ghcr.io/wkarts/argws-assistant-core:0.4.0',
+        assistant = {'reference': 'ghcr.io/wkarts/argws-assistant-core:0.5.0',
                      'image_id': 'sha256:' + 'f' * 64}
         ids = {item['reference']: item['image_id'] for item in manifest['images'].values()}
         ids[assistant['reference']] = ('sha256:' + 'e' * 64) if mismatch else assistant['image_id']

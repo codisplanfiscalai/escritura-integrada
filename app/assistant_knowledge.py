@@ -1274,7 +1274,7 @@ DOCUMENTS = [{'path': 'README.md',
  {'path': 'docs/assistant/IA-API.md',
   'title': 'Chat, anexos, voz e privacidade do assistente',
   'modules': ['all'],
-  'version': 'b09aafe72d855c815260ddd73cc0185d176f0b0b4b7707a715b104aace3b39ec',
+  'version': '8e2fd96752fda56b6c7211b20f7aecd381735c7604cf875c1988fd9d98961bfb',
   'text': '# Assistente por API — Core 0.5\n'
           '\n'
           'O avatar móvel permanece disponível na aplicação autenticada. Clique para conversar;\n'
@@ -1311,7 +1311,8 @@ DOCUMENTS = [{'path': 'README.md',
           '\n'
           'Uma versão nova do Core entra por atualização revisada do pacote do hospedeiro,\n'
           'com novo SHA/digest, sem latest nem download de código a cada início. Esta revisão\n'
-          'fixa a [release estável 0.4.0](https://github.com/wkarts/ARGWS-Assistant-CORE/releases/tag/0.4.0),\n'
+          'fixa o [pacote '
+          '0.5.0-dev.8.g109485f353fb](https://github.com/wkarts/ARGWS-Assistant-CORE/releases/tag/0.5.0-dev.8.g109485f353fb),\n'
           'com a mesma revisão e integridade no SDK e na imagem OCI.\n'
           'Obter imagem privada pode exigir acesso ao pacote GHCR no primeiro pull/build.\n'
           'Nenhuma credencial de publicação acompanha o produto.\n'

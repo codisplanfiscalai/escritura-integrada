@@ -60,8 +60,9 @@ WORKDIR /app
 COPY --chown=root:root app/ ./app/
 COPY --chown=root:root scripts/run_container.py ./scripts/run_container.py
 COPY --chown=root:root VERSION ./VERSION
+COPY --chown=root:root deploy/assistant-image.lock.json ./deploy/assistant-image.lock.json
 COPY --from=interface --chown=root:root /frontend/dist/ ./frontend/dist/
-RUN python -c "from app._assistant_vendor.argws_assistant.integrity import verify; assert verify()['version'] == '0.4.0'"
+RUN python -c "import json; from app._assistant_vendor.argws_assistant.integrity import verify; sdk=verify(); lock=json.load(open('deploy/assistant-image.lock.json')); assert (sdk['version'],sdk['revision']) == (lock['sdk'],lock['revision'])"
 USER 0:0
 RUN chmod -R a+rX /app
 USER 10001:10001

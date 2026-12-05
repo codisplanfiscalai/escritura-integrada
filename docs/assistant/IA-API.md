@@ -33,7 +33,7 @@ O Compose não faz a saúde do sistema manual depender da saúde da IA.
 
 Uma versão nova do Core entra por atualização revisada do pacote do hospedeiro,
 com novo SHA/digest, sem latest nem download de código a cada início. Esta revisão
-fixa a [release estável 0.4.0](https://github.com/wkarts/ARGWS-Assistant-CORE/releases/tag/0.4.0),
+fixa o [pacote 0.5.0-dev.8.g109485f353fb](https://github.com/wkarts/ARGWS-Assistant-CORE/releases/tag/0.5.0-dev.8.g109485f353fb),
 com a mesma revisão e integridade no SDK e na imagem OCI.
 Obter imagem privada pode exigir acesso ao pacote GHCR no primeiro pull/build.
 Nenhuma credencial de publicação acompanha o produto.
