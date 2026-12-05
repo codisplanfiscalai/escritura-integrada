@@ -1,9 +1,10 @@
 {
   "schema": 1,
   "protocol": "1.0",
-  "sdk": "0.5.0",
-  "image": "ghcr.io/wkarts/argws-assistant-core@sha256:6ead8e20ef8d0b66311b6ae6c80a55cb153adcccffd2c8074a5e21eac7524dc5",
-  "version": "0.5.0-dev.8.g109485f353fb",
-  "revision": "109485f353fb126d5760794b204a51cf3a5b61fd",
-  "channel": "develop"
+  "sdk": "0.6.1",
+  "image": "ghcr.io/wkarts/argws-assistant-core@sha256:08158d8c2b4913b373bc974ed368697a0afc9495be4fddf1635ea8ea213c046a",
+  "version": "0.6.1-dev.10.ge182ad1777db",
+  "revision": "e182ad1777db2fd5d6d50439509f65298a171deb",
+  "channel": "develop",
+  "evidence": "https://github.com/wkarts/ARGWS-Assistant-CORE/actions/runs/47528654063"
 }

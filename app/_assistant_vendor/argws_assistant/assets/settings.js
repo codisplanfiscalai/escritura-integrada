@@ -18,5 +18,5 @@ function mount(element,options){
  save.disabled=true;request('GET').then(r=>{state=r;fill();save.disabled=false;}).catch(e=>{if(alive&&e.name!=='AbortError')error.textContent=e.message;});
  return{destroy(){alive=false;abort.abort();fields.api_key.value='';element.replaceChildren();}};
 }
-window.ARGWSSettings={version:'0.5.0',mount};
+window.ARGWSSettings={version:'0.6.1',mount};
 })();

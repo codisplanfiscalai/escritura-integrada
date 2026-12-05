@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def lock(root=ROOT):
     value = json.loads((Path(root)/'deploy/assistant-image.lock.json').read_text())
-    if (value.get('protocol') != '1.0' or value.get('sdk') != '0.5.0'
+    if (value.get('protocol') != '1.0' or value.get('sdk') != '0.6.1'
         or not re.fullmatch(r'ghcr\.io/wkarts/argws-assistant-core@sha256:[a-f0-9]{64}', value.get('image', ''))
         or not re.fullmatch(r'[a-f0-9]{40}', value.get('revision', ''))
         or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?', value.get('version', ''))):

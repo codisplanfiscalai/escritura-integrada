@@ -1174,7 +1174,7 @@ DOCUMENTS = [{'path': 'README.md',
  {'path': 'docs/assistant/ENTREGA.md',
   'title': 'Cobertura comprovada e limitações do adaptador',
   'modules': ['all'],
-  'version': '976e3925acf463dddab581b769e733ae1092691447c96d341b0bb723d5766d70',
+  'version': '9c572fe099e3860cc543b0953103f2311dfa4ec6f34a78733af3bc29f7731363',
   'text': '# Assistente integrado — revisão de operação por pedido\n'
           '\n'
           'Esta revisão corrige os bloqueios observados na conversa e amplia o catálogo para **60 ferramentas '
@@ -1223,24 +1223,23 @@ DOCUMENTS = [{'path': 'README.md',
           '\n'
           '## Distribuição integrada\n'
           '\n'
-          'Dependência publicada: **Assistant Core 0.5.0**, pacote `0.5.0-dev.8.g109485f353fb`, revisão '
-          '`109485f353fb126d5760794b204a51cf3a5b61fd`. Imagem:\n'
-          '\n'
-          '`ghcr.io/wkarts/argws-assistant-core@sha256:6ead8e20ef8d0b66311b6ae6c80a55cb153adcccffd2c8074a5e21eac7524dc5`\n'
-          '\n'
-          'O SDK foi obtido do ZIP da release, com SHA-256 conferido, e sua revisão coincide com a imagem. '
-          '`app/_assistant_vendor/core.lock.json` contém a integridade por arquivo; `deploy/assistant-image.lock.json` '
-          'fixa a imagem. Protocolo de transporte 1.0 e manifesto 2.0 continuam compatíveis. O Compose normal '
-          'distribui o Core, sem porta pública, com estado e credenciais exclusivos por instalação; desktop usa o SDK '
-          'empacotado. Não há download de código ou modelo na inicialização. O PIGE360 conserva sua versão previamente '
-          'fixada até receber atualização própria; não se presume que atualizar o Core altera automaticamente outro '
-          'hospedeiro.\n'
+          'Dependência desta atualização: **Assistant Core 0.6.1**. `app/_assistant_vendor/core.lock.json` registra a '
+          'revisão exata e a integridade por arquivo; `deploy/assistant-image.lock.json` fixa a imagem publicada da '
+          'mesma revisão. O SDK foi empacotado a partir do código exato aprovado no Core, com hashes conferidos. '
+          'Consulte [CONVERSA-CONTEXTO.md](CONVERSA-CONTEXTO.md) para as melhorias do chat. Protocolo de transporte '
+          '1.0 e manifesto 2.0 continuam compatíveis. O Compose normal distribui o Core, sem porta pública, com estado '
+          'e credenciais exclusivos por instalação; desktop usa o SDK empacotado. Não há download de código ou modelo '
+          'na inicialização. O PIGE360 recebe sua atualização coordenada em PR própria; não se presume que atualizar o '
+          'Core altera automaticamente outro hospedeiro.\n'
           '\n'
           'O avatar é móvel, responsivo, com anexos, prévia e voz revisável. Uma falha de carregamento após '
           'atualização informa a necessidade de recarregar e não descarta edição manual automaticamente. Veja '
           '[IA-API.md](IA-API.md) e [operações por pedido](OPERACAO-POR-PEDIDO.md).\n'
           '\n'
-          '## Validação e publicação\n'
+          '## Evidências da integração anterior\n'
+          '\n'
+          'As evidências abaixo referem-se à integração por pedido já entregue. Os testes desta atualização de chat '
+          'são registrados na sua PR e em CONVERSA-CONTEXTO.md.\n'
           '\n'
           'Core: [PR #6](https://github.com/wkarts/ARGWS-Assistant-CORE/pull/6), [CI do commit '
           'entregue](https://github.com/wkarts/ARGWS-Assistant-CORE/actions/runs/47516259320) e [release '
@@ -1274,8 +1273,8 @@ DOCUMENTS = [{'path': 'README.md',
  {'path': 'docs/assistant/IA-API.md',
   'title': 'Chat, anexos, voz e privacidade do assistente',
   'modules': ['all'],
-  'version': '8e2fd96752fda56b6c7211b20f7aecd381735c7604cf875c1988fd9d98961bfb',
-  'text': '# Assistente por API — Core 0.5\n'
+  'version': 'e35b37a702d3289df576597673a678c3196b04bde53be481f30789ae9098d8c9',
+  'text': '# Assistente por API — Core 0.6.1\n'
           '\n'
           'O avatar móvel permanece disponível na aplicação autenticada. Clique para conversar;\n'
           'arraste para reposicionar; Alt + setas também move e ESC fecha o chat. O botão +\n'
@@ -1341,7 +1340,10 @@ DOCUMENTS = [{'path': 'README.md',
           'A qualidade de um modelo real ainda depende de homologação autorizada na instalação.\n'
           '\n'
           'Consulte [Operação por pedido](OPERACAO-POR-PEDIDO.md) para filtros flexíveis, acervo sincronizado e '
-          'capacidades nativas.\n'},
+          'capacidades nativas.\n'
+          '\n'
+          'Veja [CONVERSA-CONTEXTO.md](CONVERSA-CONTEXTO.md) para resposta progressiva, movimento e redimensionamento '
+          'da conversa.\n'},
  {'path': 'docs/NF_STOCK.md',
   'title': 'NF-Stock: sincronização documental',
   'modules': ['fiscal'],
@@ -3128,4 +3130,38 @@ DOCUMENTS = [{'path': 'README.md',
           'Esta revisão amplia capacidades e corrige os bloqueios observados. A matriz geral\n'
           'continua distinguindo operações comprovadas de lacunas: rotinas fiscais especializadas,\n'
           'SPED, transmissão, automações e todas as operações dos demais módulos não estão\n'
-          'implicitamente implementadas pelo simples fato de possuírem uma consulta no catálogo.\n'}]
+          'implicitamente implementadas pelo simples fato de possuírem uma consulta no catálogo.\n'},
+ {'path': 'docs/assistant/CONVERSA-CONTEXTO.md',
+  'title': 'Conversa progressiva, janela móvel e contexto compartilhado',
+  'modules': ['all'],
+  'version': 'c0b4e5abf28579647d78801032b460c8503bcbe280776a07726090297ef9ca97',
+  'text': '# Conversa progressiva e contexto — Assistant Core 0.6.1\n'
+          '\n'
+          'A janela compartilhada do Core pode ser movida pelo cabeçalho, redimensionada pelo canto inferior e '
+          'expandida/restaurada. Alt + setas move ou redimensiona nos controles correspondentes; Esc fecha. A '
+          'interface usa cinza claro, hierarquia de mensagens, formatação segura e controles de anexos/voz junto ao '
+          'campo de conversa.\n'
+          '\n'
+          'O envio cria uma tarefa privada: a mensagem aparece imediatamente e a resposta chega progressivamente. O '
+          'campo permanece editável. Não é necessário fechar e abrir entre mensagens. Reabrir ou reconectar retoma a '
+          'leitura, sem repetir o envio. Interromper resposta impede novos passos e preserva propostas existentes; as '
+          'gravações seguem a aprovação exata e a fila nativa. Inferência interrompida por reinício não é repetida '
+          'automaticamente.\n'
+          '\n'
+          'A competência efetiva selecionada no Escriture continua sendo o padrão. Competência livre representa o '
+          'exercício selecionado; um pedido pode informar outro mês ou intervalo e outra empresa autorizada. A '
+          'normalização de mês/intervalo agora é do Core, sem fallback para o mês do relógio. O Escriture conserva a '
+          'resolução de empresa, estabelecimento, ambientes, permissões e validações fiscais nativas. O destino da '
+          'operação não altera o contexto privado da conversa. A implementação dos fluxos fiscais da revisão anterior '
+          'foi preservada.\n'
+          '\n'
+          'A homologação usa banco nativo e documentos fictícios. `scripts/qa_assistant_embedded.py` inicia o worker '
+          'real do chat e confere três envios seguidos no desktop/celular, movimento, tamanho, upload, prévia '
+          'editável, Escape e isolamento ao trocar competência. A API OpenAI é uma fixture de protocolo, sem chave '
+          'real ou cobrança. `tests/test_assistant_workflows.py` continua validando consultas, escrituração, correção '
+          'e livros pelos serviços oficiais. O CI executa também PostgreSQL e pacote Docker integrado.\n'
+          '\n'
+          'SDK e imagem são fixados na mesma revisão; veja `deploy/assistant-image.lock.json` e '
+          '`app/_assistant_vendor/core.lock.json`. Atualizar o pacote preserva os dados privados e os serviços '
+          'manuais. A publicação do pacote não substitui sua instalação no servidor. Essa revisão corrige chat e '
+          'contexto; não declara cobertura de todos os módulos nem prova de modelo real.\n'}]

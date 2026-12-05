@@ -53,6 +53,8 @@ class Engine:
             except Fault as error:
                 ai['error'] = error.detail
         return {'manifest_version': '2.0', 'core_version': __version__, 'application': context.application,
+                'chat': {'mode': 'durable' if getattr(self.host, 'ai', None) is not None else 'synchronous', 'progressive': True, 'cancel': True},
+                'preference_key': context.owner,
                 'context': context.business, 'installation': context.installation,
                 'operations': [op.public() for op in self.host.manifest.operations
                                if op.available and self.host.can_view(context, op.id)],

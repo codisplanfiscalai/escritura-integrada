@@ -1,5 +1,7 @@
 """Real embedded UI smoke with synthetic native fixture, desktop/mobile, no Core server."""
 import json
+import asyncio
+from contextlib import asynccontextmanager
 from pathlib import Path
 import socket
 import threading
@@ -25,7 +27,16 @@ def main():
     sock = socket.socket()
     sock.bind(('127.0.0.1', 0))
     address = f'http://127.0.0.1:{sock.getsockname()[1]}'
-    server = Server(Config(fixture.app, lifespan='off', access_log=False, log_level='error'))
+    @asynccontextmanager
+    async def assistant_lifespan(app):
+        task = asyncio.create_task(app.state.assistant_operator_worker())
+        try:
+            yield
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    fixture.app.router.lifespan_context = assistant_lifespan
+    server = Server(Config(fixture.app, lifespan='on', access_log=False, log_level='error'))
     thread = threading.Thread(target=server.run, kwargs={'sockets': [sock]}, daemon=True)
     thread.start()
     evidence = Path('qa-artifacts/assistant-embedded')
@@ -80,6 +91,19 @@ def main():
                 dialog.get_by_role('button', name='Enviar', exact=True).click()
                 expect(replies).to_have_count(previous_replies+1)
                 expect(replies.last).to_be_visible()
+                for followup in ('E no período anterior?', 'Continue com o período solicitado.'):
+                    dialog.get_by_label('Mensagem para o assistente').fill(followup)
+                    expect(dialog.get_by_role('button', name='Enviar', exact=True)).to_be_enabled()
+                    dialog.get_by_role('button', name='Enviar', exact=True).click()
+                    previous_replies += 1
+                    expect(replies).to_have_count(previous_replies+1)
+                if width > 600:
+                    pane = dialog
+                    before = pane.bounding_box()
+                    dialog.get_by_role('button', name='Mover conversa', exact=True).press('Alt+ArrowLeft')
+                    assert pane.bounding_box()['x'] < before['x']
+                    dialog.get_by_role('button', name='Redimensionar conversa', exact=True).press('Alt+ArrowLeft')
+                    assert pane.bounding_box()['width'] < before['width']
                 xml = (Path(__file__).resolve().parents[1]/'tests/fixtures/nfe_ficticia.xml').read_bytes()
                 xml = xml.replace(b'12345678000195', fixture.a['tax_id'].encode())
                 with page.expect_file_chooser() as chooser:
@@ -122,7 +146,7 @@ def main():
             assert conn.execute('SELECT COUNT(*) FROM documents').fetchone()[0] == 0
         (evidence/'result.json').write_text(json.dumps({'desktop': True, 'mobile': True, 'chat': True, 'model_protocol_fixture': True,
             'visible_without_company': True, 'native_context_picker': True, 'no_contextless_core_requests': True,
-            'free_and_fixed_competence': True, 'private_conversation_after_period_change': True,
+            'three_consecutive_messages': True, 'draggable_resizable_conversation': True, 'free_and_fixed_competence': True, 'private_conversation_after_period_change': True,
             'private_upload_analysis': True, 'native_records_before_approval': 0, 'external_requests': 0}, indent=2)+'\n')
         (evidence/'failure.json').unlink(missing_ok=True)
         print('Embedded Escriture: desktop/mobile, chat, attachment, editable preview and ESC passed; no external requests.')

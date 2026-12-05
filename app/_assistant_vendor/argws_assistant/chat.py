@@ -20,7 +20,7 @@ enviado, excluído, liquidado, fechado ou aprovado sem um resultado nativo compl
 A aprovação acontece nos controles da aplicação, nunca em uma chamada sua. Não tente
 aprovar por texto ou alterar a sessão do usuário. Não invente identificadores nem valores.
 O contexto de navegação é uma sugestão. Quando a ferramenta aceitar escopo/destino,
-use a empresa e os períodos pedidos explicitamente, inclusive intervalos e outros anos.
+use a empresa, instituição, unidade e os períodos pedidos explicitamente, inclusive outros anos.
 Nunca substitua um destino solicitado pelo contexto ativo. Resolva nomes pelas ferramentas
 do host; consulte dados já sincronizados antes de pedir novo upload ou IDs ao usuário.
 Reutilize ano, empresa e opções já informados na conversa. Pergunte somente em caso de
@@ -48,7 +48,7 @@ def name_for(operation):
     return 'op_'+hashlib.sha256(operation.id.encode()).hexdigest()[:20]
 
 
-def respond(engine, context, text, attachments=(), *, client_key=None, share_data=False):
+def respond(engine, context, text, attachments=(), *, client_key=None, share_data=False, on_event=None, guard=None):
     engine.check(context)
     ai = engine.host.ai
     config = ai.settings()
@@ -70,6 +70,8 @@ def respond(engine, context, text, attachments=(), *, client_key=None, share_dat
     share_data = share_data or persistent_consent
     conversation = conversation_row['id']
     def check_turn():
+        if guard:
+            guard()
         engine.check(context)
         if persistent_consent and engine.conversation(context)['revision'] != conversation_row['revision']:
             raise Fault('data_consent_changed', 'O compartilhamento mudou. Envie uma nova mensagem para continuar.', 409)
@@ -94,6 +96,26 @@ def respond(engine, context, text, attachments=(), *, client_key=None, share_dat
     engine.store.create(context, 'message', {'conversation': conversation, 'role': 'user', 'text': text.strip(),
         'attachments': list(attachments), 'share_data': share_data, 'turn': turn['id']}, dedupe=key)
     operations, citations, analyses, tool_errors, accesses = [], [], [], [], []
+    buffered, last_emit = '', 0
+    def emit(event):
+        nonlocal buffered, last_emit
+        if on_event is None:
+            return
+        if event['type'] == 'text':
+            buffered += event['delta']
+            if time.monotonic()-last_emit < .15:
+                return
+            event = {'type': 'text', 'delta': buffered}
+            buffered = ''
+        elif event.get('clear_text'):
+            buffered = ''
+        elif event['type'] == 'heartbeat' and time.monotonic()-last_emit < 2:
+            return
+        check_turn()
+        engine._visible(context, 'message', {'role': 'assistant', 'operations': operations,
+                                            'accesses': accesses, 'analyses': analyses})
+        on_event(event | {'operations': list(dict.fromkeys(operations)), 'accesses': accesses, 'analyses': analyses})
+        last_emit = time.monotonic()
     answer, error = '', None
     model = config['model']
     try:
@@ -134,6 +156,8 @@ def respond(engine, context, text, attachments=(), *, client_key=None, share_dat
         # Prior operation identifiers are useful to the conversation. Content is
         # shared only on explicit per-turn opt-in and host installation policy.
         recent = engine.list(context, 'operation', limit=8)
+        if share_data:
+            accesses.extend({'operation': row['operation'], 'arguments': row['arguments']} for row in recent)
         summaries = [{k: row[k] for k in ('id', 'title', 'operation', 'status')}
                      | ({'arguments': row['arguments'], 'result': row['result']} if share_data else {}) for row in recent]
         if summaries:
@@ -141,8 +165,10 @@ def respond(engine, context, text, attachments=(), *, client_key=None, share_dat
         steps = 0
         for _ in range(10):
             check_turn()
+            emit({'type': 'phase', 'phase': 'responding', 'label': 'Preparando resposta', 'clear_text': True})
             result = ai.turn(instructions=instructions, messages=messages, tools=definitions,
-                             revision=config['revision'], share_data=share_data)
+                             revision=config['revision'], share_data=share_data,
+                             **({'on_event': emit} if on_event else {}))
             check_turn()  # Context, permission and consent may change during network I/O.
             model = result['model']
             if not result['calls']:
@@ -157,12 +183,14 @@ def respond(engine, context, text, attachments=(), *, client_key=None, share_dat
                 try:
                     check_turn()
                     if call['name'] == 'search_manual':
+                        emit({'type': 'phase', 'phase': 'consulting', 'label': 'Consultando os manuais'})
                         from .engine import validate
                         validate(next(d['parameters'] for d in definitions if d['name'] == 'search_manual'), call['arguments'])
                         documents = engine.host.knowledge(context, call['arguments']['query'])
                         citations.extend({k: d[k] for k in ('title', 'path', 'version')} for d in documents)
                         outcome = {'sources': documents, 'missing': not documents}
                     elif call['name'] == 'search_operations':
+                        emit({'type': 'phase', 'phase': 'consulting', 'label': 'Localizando operações disponíveis'})
                         from .engine import validate
                         validate(next(d['parameters'] for d in definitions if d['name'] == 'search_operations'), call['arguments'])
                         query = words(call['arguments']['query'])
@@ -179,6 +207,7 @@ def respond(engine, context, text, attachments=(), *, client_key=None, share_dat
                                               'risk': op.risk, 'approval': op.approval})
                         outcome = {'operations': found, 'missing': not found}
                     elif call['name'] == 'analyze_attachments' and attachments:
+                        emit({'type': 'phase', 'phase': 'analyzing', 'label': 'Analisando os anexos selecionados'})
                         from .engine import validate
                         validate(next(d['parameters'] for d in definitions if d['name'] == 'analyze_attachments'), call['arguments'])
                         analysis = engine.host.analyze(context, call['arguments']['ids'])
@@ -188,6 +217,8 @@ def respond(engine, context, text, attachments=(), *, client_key=None, share_dat
                             'detail': 'Análise e prévias disponíveis no chat da aplicação. Conteúdo não enviado à IA.'}
                     elif call['name'] in exposed:
                         operation = exposed[call['name']]
+                        emit({'type': 'phase', 'phase': 'preparing' if operation.mode == 'write' else 'consulting',
+                              'label': operation.title})
                         from .engine import validate
                         validate(operation.input_schema, call['arguments'])
                         accesses.append({'operation': operation.id, 'arguments': call['arguments']})
@@ -197,6 +228,8 @@ def respond(engine, context, text, attachments=(), *, client_key=None, share_dat
                             engine.run_one(engine.store, lambda _binding: engine.host, ident=row['id'])
                             row = engine.get(context, 'operation', row['id'])
                         operations.append(row['id'])
+                        emit({'type': 'phase', 'phase': 'preparing' if operation.mode == 'write' else 'consulting',
+                              'label': 'Prévia disponível' if operation.mode == 'write' else 'Resultado disponível'})
                         outcome = {'id': row['id'], 'title': row['title'], 'status': row['status'],
                                    'approval_required': operation.mode == 'write', 'executed': row['status'] == 'completed'}
                         if share_data:

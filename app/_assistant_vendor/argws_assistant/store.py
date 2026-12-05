@@ -15,7 +15,7 @@ from uuid import uuid4
 
 from .contracts import Context, Fault, canonical, fingerprint
 
-KINDS = {'conversation', 'message', 'attachment', 'operation', 'monitor', 'notification', 'policy', 'plan', 'artifact'}
+KINDS = {'conversation', 'message', 'attachment', 'operation', 'monitor', 'notification', 'policy', 'plan', 'artifact', 'turn'}
 
 
 class Store:
@@ -197,6 +197,7 @@ class Store:
             active = conn.execute("""SELECT 1 FROM objects WHERE scope=? AND owner=?
                 AND json_extract(body,'$.conversation')=? AND
                 ((kind='operation' AND state IN ('queued','executing')) OR
+                 (kind='turn' AND state IN ('queued','running')) OR
                  (kind='monitor' AND state='active') OR
                  (kind='plan' AND state='running' AND updated_at>strftime('%s','now')-300)) LIMIT 1""",
                 (context.scope, context.owner, ident)).fetchone()

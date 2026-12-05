@@ -187,5 +187,12 @@
     "modules": [
       "all"
     ]
+  },
+  {
+    "path": "docs/assistant/CONVERSA-CONTEXTO.md",
+    "title": "Conversa progressiva, janela móvel e contexto compartilhado",
+    "modules": [
+      "all"
+    ]
   }
 ]
