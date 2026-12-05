@@ -112,20 +112,38 @@ class NFStockGlobalTests(unittest.TestCase):
         self.clock+=1
         self.assertCountEqual([(self.cid,self.uid,self.target),second],self.sync.due())
 
-    def test_initial_load_above_one_thousand_signals_and_keeps_nsu(self):
+    def test_full_company_load_resumes_through_1025_distinct_originals(self):
+        from app.nfstock import PAGES_PER_PASS
         self.global_settings()
         self.link()
-        self.responses.append(self.page(41,1,1025,*range(1,26)))
-        blocked = self.sync.collect(self.cid,self.uid,self.target)
-        self.assertEqual(('failed','nfstock_batch_limit',1025,0,0),
-                         (blocked['state'],blocked['error'],blocked['available'],blocked['scanned'],self.cursor()))
-        self.assertIn('1025',blocked['detail'])
+        self.client.post(self.scope('/integrations/nfstock/settings'),json={
+            'credential_mode':'office','enabled':True,'targets':[self.target],'interval_override':0}).raise_for_status()
+        self.responses.append(self.page(1,1,1,700))
+        self.sync.collect(self.cid,self.uid,self.target)
+        self.assertEqual([],self.sync.due())
+        url = self.scope('/integrations/nfstock/sync-all')
+        self.assertEqual(202,self.client.post(url).status_code)
+        for page in range(1,42):
+            data = self.page(41,page,1025,*range((page-1)*25+1,page*25+1))
+            for item in data['documentos']:
+                item['xml'] = self.raw.decode().replace('</nfeProc>',f"<!-- {item['nsu']} --></nfeProc>")
+            self.responses.append(data)
+        for chunk in range(7):
+            self.assertEqual([(self.cid,self.uid,self.target)],self.sync.due())
+            result = self.sync.collect(self.cid,self.uid,self.target)
+            if chunk < 6:
+                self.assertEqual(('continuing',700),(result['state'],self.cursor()))
+                # A repeated click must not restart an active scan.
+                if chunk==0:
+                    self.assertEqual(202,self.client.post(url).status_code)
+                    self.assertEqual(PAGES_PER_PASS*25,self.sync.public(self.cid,self.uid)['states'][self.target]['sync']['scanned'])
+        self.assertEqual(('completed',1025,1025),(result['state'],result['scanned'],self.cursor()))
+        self.assertEqual(list(range(1,42)),[p for _,p,_ in self.calls[1:]])
+        self.assertTrue(all(start==0 for start,_,_ in self.calls))
+        self.assertEqual([],self.sync.due())
         with self.core.db.read() as conn:
-            self.assertEqual(0,conn.execute("SELECT count(*) FROM intake_batches WHERE origin='NF-Stock'").fetchone()[0])
-        self.responses.extend([self.page(2,1,2,1),self.page(2,2,2,2)])
-        result = self.sync.collect(self.cid,self.uid,self.target)
-        self.assertEqual(('completed',2,2),(result['state'],result['scanned'],self.cursor()))
-        self.assertEqual([(0,1,True),(0,1,True),(0,2,True)],self.calls)
+            self.assertEqual(1026,conn.execute("SELECT count(*) FROM intake_batches WHERE origin='NF-Stock'").fetchone()[0])
+            self.assertEqual(0,conn.execute("SELECT count(*) FROM operations WHERE scope LIKE 'nfstock-scan:%'").fetchone()[0])
 
     def test_national_nfse_from_nfstock_can_preview_without_auto_posting(self):
         from app.intake import process

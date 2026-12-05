@@ -125,7 +125,7 @@ def register_queue(app,db,path,actor,check_period):
         response=service.remote(config,target,lookup=lambda crm,t,token:service.ranges.fetch_key(crm,t,token,key))
         if not isinstance(response,dict) or response.get('chave')!=key:
             raise DomainError('O NF-Stock devolveu outra referência.',502)
-        nsu,raw=original(response,1)
+        nsu,raw=original(service.hydrate(config,target,response),1)
         if raw is NO_XML or not authorized_xml(raw,key):
             raise DomainError('O NF-Stock não devolveu o XML autorizado desta NFC-e.',422)
         with db.transaction() as conn:

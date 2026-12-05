@@ -68,10 +68,10 @@ class NFStockTests(unittest.TestCase):
         with self.core.db.read() as conn:
             self.assertEqual(1,conn.execute("SELECT count(*) FROM intake_batches WHERE origin='NF-Stock'").fetchone()[0])
         self.clock+=91
-        self.responses.extend([self.page(2,1,2,7),self.page(2,2,2,8)])
+        self.responses.append(self.page(2,2,2,8))
         complete=self.sync.collect(self.cid,self.uid,self.target)
         self.assertEqual(('completed',8),(complete['state'],self.cursor()))
-        self.assertEqual([(0,1,True),(0,2,True),(0,1,True),(0,2,True)],self.calls)
+        self.assertEqual([(0,1,True),(0,2,True),(0,2,True)],self.calls)
         self.assertEqual([],self.sync.due())
         self.clock += 3601
         self.assertEqual([(self.cid,self.uid,self.target)],self.sync.due())
@@ -342,6 +342,153 @@ class NFStockTests(unittest.TestCase):
         self.assertEqual(0,self.cursor())
         self.assertEqual([],self.core.documents(self.cid))
 
+    def test_list_link_without_nsu_reloads_after_restart_and_reaches_acervo(self):
+        import re
+        from app.nfstock_ranges import RangeJobs
+        key = re.search(rb'Id="NFe([^"]+)"',self.raw)[1].decode()
+        url = self.scope('/integrations/nfstock')
+        job = self.client.post(url+'/ranges',json={'target':self.target,'mode':'dates',
+            'start':'2024-11-30','end':'2026-12-01'}).json()
+        counter = []
+        downloads = []
+        original = self.raw.replace(b'><',b'>\r\n<',1)
+        def listing(crm,target,token,job):
+            counter.append((job['position'],job['model']))
+            items = [{'chave':key,'emissao':'2024-11-30','url_download':'https://bucket.example/nota?sig='+str(len(counter))}] if counter[-1]==('2024-11-30',0) else []
+            return dict(total=len(items),pagina=1,paginas=len(items),documentos=items)
+        def download(link,crm,target,token):
+            downloads.append(link)
+            return original
+        self.sync.fetch_xml = download
+        self.sync.ranges.fetch_page = listing
+        self.sync.ranges.step(self.cid,self.target)
+        self.sync.ranges = RangeJobs(self.sync)  # New worker, persisted key and no signed URLs.
+        self.sync.ranges.fetch_page = listing
+        self.sync.ranges.fetch_key = lambda *args:self.fail('A listing link already supplies the original')
+        self.sync.ranges.step(self.cid,self.target)
+        self.assertEqual(['https://bucket.example/nota?sig=2'],downloads)
+        listing_response = self.client.get(url+'/originals')
+        self.assertEqual(200,listing_response.status_code,listing_response.text)
+        row = listing_response.json()['rows'][0]
+        self.assertEqual('fila',row['state'])
+        self.assertEqual(original,self.client.get(url+'/originals/'+row['protocol']+'.xml').content)
+        self.assertTrue(process(self.core.db))
+        row = self.client.get(url+'/originals?q='+key).json()['rows'][0]
+        self.assertEqual(('concluido',key),(row['state'],row['doc']))
+        self.assertEqual([],self.core.documents(self.cid))
+        for _ in range(60):
+            self.sync.ranges.step(self.cid,self.target)
+        finished = self.client.get(url+'/ranges').json()[0]
+        self.assertEqual(('completed',1,0),(finished['state'],finished['archive_count'],self.cursor()))
+        with self.core.db.read() as conn:
+            self.assertFalse(conn.execute("SELECT 1 FROM operations WHERE result_json LIKE '%bucket.example%'").fetchone())
+        self.activate(self.b['id'])
+        other = self.scope('/integrations/nfstock',self.b['id'])
+        self.assertEqual([],self.client.get(other+'/originals').json()['rows'])
+        self.assertEqual(404,self.client.get(other+'/originals/'+row['protocol']+'.xml').status_code)
+
+    def test_link_for_incremental_and_rescan_reuses_original(self):
+        import re
+        key = re.search(rb'Id="NFe([^"]+)"',self.raw)[1].decode()
+        data = self.page(1,1,1,9)
+        data['documentos'] = [{'nsu':9,'chave':key,'modelo':'55','url_download':'https://bucket.example/nota'}]
+        seen = []
+        self.sync.fetch_xml = lambda link,crm,t,token:seen.append(t) or self.raw
+        self.responses.extend([data,data])
+        self.assertEqual('completed',self.sync.collect(self.cid,self.uid,self.target)['state'])
+        self.client.post(self.scope('/integrations/nfstock/sync-all')).raise_for_status()
+        self.assertEqual('completed',self.sync.collect(self.cid,self.uid,self.target)['state'])
+        self.assertEqual([self.target,self.target],seen)
+        self.assertEqual([(0,1,True),(0,1,True)],self.calls)
+        self.assertEqual(1,len(self.client.get(self.scope('/integrations/nfstock/originals')).json()['rows']))
+        # A mismatched or HTML response must never enter the inbox or advance the confirmed NSU.
+        for invalid in (b'<html>login</html>',self.raw.replace(key.encode(),('1'*44).encode())):
+            self.sync.fetch_xml = lambda *args:invalid
+            self.responses.append(data | {'documentos':[data['documentos'][0]|{'nsu':10}]})
+            failure = self.sync.collect(self.cid,self.uid,self.target)
+            self.assertEqual(('failed','nfstock_invalid_xml',9),(failure['state'],failure['error'],self.cursor()))
+
+    def test_full_sync_isolates_companies_and_enqueues_all_linked_establishments(self):
+        other='12345678000276'
+        # Register a second active branch of A and keep B as an unrelated company.
+        with self.core.db.transaction() as conn:
+            from app.core import now
+            conn.execute("""INSERT INTO masters(company_id,kind,code,name,tax_id,data_json,active,created_at,updated_at)
+                         VALUES(?,'establishment','002','Filial sintética',?,'{}',1,?,?)""",(self.cid,other,now(),now()))
+        self.sync.save(self.cid,self.uid,{'crm':'52','targets':[self.target,other],'interval_minutes':0,'token':''})
+        url=self.scope('/integrations/nfstock/sync-all')
+        queued=self.client.post(url)
+        self.assertEqual(202,queued.status_code,queued.text)
+        self.assertCountEqual([self.target,other],queued.json()['targets'])
+        self.assertCountEqual([(self.cid,self.uid,self.target),(self.cid,self.uid,other)],self.sync.due())
+        calls=[]
+        self.sync.fetch=lambda crm,t,token,cursor,page,xml=True:calls.append((t,cursor)) or self.page(1,1,1,5)
+        for task in self.sync.due():
+            self.sync.collect(*task)
+        self.assertCountEqual([(self.target,0),(other,0)],calls)
+        self.assertEqual([],self.sync.due())
+        self.assertEqual(2,len(self.client.get(self.scope('/integrations/nfstock/originals')).json()['rows']))
+        self.assertEqual(0,len(self.sync.public(self.b['id'],self.uid)['states']))
+
+    def test_resume_inside_large_page_after_download_throttling(self):
+        inline=self.raw.decode()
+        page={'total':3,'paginas':1,'pagina':1,'documentos':[
+            {'nsu':1,'modelo':'55','xml':inline},
+            {'nsu':2,'modelo':'55','url_download':'https://storage.example/two'},
+            {'nsu':3,'modelo':'55','xml':' ','url_download':'https://storage.example/three'}]}
+        self.responses.extend([page,page])
+        attempts=[]
+        def download(link,*args):
+            attempts.append(link)
+            if len(attempts)==2:
+                error=DomainError('Aguarde.',429,'nfstock_rate_limit')
+                error.wait=90
+                raise error
+            return self.raw.replace(b'</nfeProc>',f"<!--{link[-3:]}--></nfeProc>".encode())
+        self.sync.fetch_xml=download
+        before=self.sync.collect(self.cid,self.uid,self.target)
+        self.assertEqual(('partial',2,2,0),(before['state'],before['queued'],before['new'],self.cursor()))
+        self.clock+=91
+        after=self.sync.collect(self.cid,self.uid,self.target)
+        self.assertEqual(('completed',3,3,3),(after['state'],after['queued'],after['new'],self.cursor()))
+        self.assertEqual(['two','three','three'],[link.rsplit('/',1)[-1] for link in attempts])
+
+    def test_oversized_page_falls_back_to_references_with_same_pagination(self):
+        from app.nfstock import PAGE_SIZE
+        calls=[]
+        def listing(crm,target,token,cursor,page,xml=True,size=None):
+            calls.append((page,xml,size))
+            if xml:
+                raise DomainError('Lote grande.',502,'nfstock_payload_size')
+            return {'total':1,'paginas':1,'pagina':1,'documentos':[{'nsu':8,'modelo':'55'}]}
+        self.sync.fetch=listing
+        self.sync.ranges.fetch_nsu=lambda *args:{'nsu':8,'modelo':'55','xml':self.raw.decode()}
+        result=self.sync.collect(self.cid,self.uid,self.target)
+        self.assertEqual(('completed',1,8),(result['state'],result['new'],self.cursor()))
+        self.assertEqual([(1,True,None),(1,False,PAGE_SIZE)],calls)
+
+    def test_period_keeps_cancellation_xml_alongside_cte(self):
+        import re
+        from app.nfstock_ranges import MODELS
+        raw=synthetic_xml('auditor_cte',self.target)
+        key=re.search(rb'Id="CTe([^"]+)"',raw)[1].decode()
+        event=('<procEventoCTe xmlns="http://www.portalfiscal.inf.br/cte"><eventoCTe><infEvento>'
+               f'<chCTe>{key}</chCTe><tpEvento>110111</tpEvento></infEvento></eventoCTe></procEventoCTe>').encode()
+        link='https://storage.example/'
+        def listing(crm,t,token,job):
+            items=[{'chave':key,'emissao':job['position'],'url_download':link+'note',
+                    'evento_cancelamento':{'url_download':link+'event'}}] if MODELS[job['model']]=='cte' else []
+            return dict(total=len(items),pagina=1,paginas=len(items),documentos=items)
+        self.sync.ranges.fetch_page=listing
+        self.sync.fetch_xml=lambda uri,*args:{link+'note':raw,link+'event':event}[uri]
+        self.sync.ranges.start(self.cid,self.uid,self.target,dict(mode='dates',start='2026-01-01',end='2026-01-31'))
+        for _ in range(6):
+            self.sync.ranges.step(self.cid,self.target)
+        finished=self.sync.public(self.cid,self.uid)['ranges'][0]
+        self.assertEqual(('completed',2),(finished['state'],finished['archive_count']))
+        with self.core.db.read() as conn:
+            self.assertEqual({raw,event},{bytes(r[0]) for r in conn.execute("SELECT raw FROM intake_batches WHERE origin='NF-Stock'")})
+
     def test_reprocessing_keeps_original_and_checkpoint(self):
         self.raw=self.raw.replace(b'versao="4.00"',b'versao="0.01"',1)
         self.responses.append(self.page(1,1,1,4))
@@ -366,6 +513,45 @@ class NFStockTests(unittest.TestCase):
             return self.page(0,0,0)
         self.sync.fetch=fetch
         self.assertEqual('completed',self.sync.collect(self.cid,self.uid,self.target)['state'])
+
+
+class NFStockDownloadTests(unittest.TestCase):
+    def test_compressed_and_base64_original_preserve_bytes(self):
+        from base64 import encodebytes
+        from gzip import compress
+        from io import BytesIO
+        from zipfile import ZipFile
+        from app.nfstock import xml_content
+        raw=b'<?xml version="1.0" encoding="iso-8859-1"?><CompNfse><Nome>Jo\xe3o</Nome></CompNfse>'
+        archive=BytesIO()
+        with ZipFile(archive,'w') as z:
+            z.writestr('nota.xml',raw)
+        for source in (raw,raw.decode('iso8859-1'),encodebytes(compress(raw)).decode(),archive.getvalue()):
+            self.assertEqual(raw,xml_content({'modelo':'NFS-e','xml':source}))
+        with self.assertRaises(DomainError):
+            xml_content({'modelo':'NFS-e','xml':b'<html><body>Entrar</body></html>'})
+
+    def test_redirect_authentication_and_unavailable_links(self):
+        from unittest.mock import Mock, patch
+        from app.nfstock_download import HOST, download_xml
+        first=Mock(status=302)
+        first.getheader.return_value='https://storage.example/nota?signature=fixture'
+        second=Mock(status=200)
+        second.read.return_value=b'<original/>'
+        with (patch('app.nfstock_download.public_addresses',return_value=['192.0.2.1']) as resolve,
+              patch('app.nfstock_download.HTTPSConnection') as conn,
+              patch('app.nfstock_download.socket.create_connection'), patch('app.nfstock_download.ssl.create_default_context')):
+            conn.return_value.getresponse.side_effect=[first,second]
+            self.assertEqual(b'<original/>',download_xml(HOST+'/api/v1/000001/company/documentos/1','000001','company','fixture'))
+            requests=conn.return_value.request.call_args_list
+            self.assertEqual('Bearer fixture',requests[0].kwargs['headers']['Authorization'])
+            self.assertNotIn('Authorization',requests[1].kwargs['headers'])
+            self.assertEqual(['ms-exportacao-nfstock.pack.alterdata.com.br','storage.example'],[r.args[0] for r in resolve.call_args_list])
+        with patch('app.nfstock_download.socket.create_connection') as connect:
+            with self.assertRaises(DomainError) as failure:
+                download_xml('https://127.0.0.1/nota','000001','company','fixture')
+            self.assertEqual('nfstock_link',failure.exception.code)
+            connect.assert_not_called()
 
 
 @unittest.skipUnless(os.environ.get('ESCRITURA_POSTGRES_TEST_DSN'), 'Requires disposable PostgreSQL 17')

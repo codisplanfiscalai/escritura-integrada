@@ -61,7 +61,7 @@ def receive(conn, cid, cred, establishment, env, origin, name, raw):
     return queue_original(conn, cid, cred, establishment, env, origin, name, raw)
 
 
-def queue_original(conn, cid, cred, establishment, env, origin, name, raw):
+def queue_original(conn, cid, cred, establishment, env, origin, name, raw, *, report_new=False):
     """Queue bytes from callers that already verified the establishment and source."""
     if (
         not 1 <= len(name) <= 240
@@ -70,7 +70,7 @@ def queue_original(conn, cid, cred, establishment, env, origin, name, raw):
         raise DomainError("Origem ou nome de arquivo inválido.", 422)
     sha = digest(raw)
     key = secrets.token_hex(16)
-    conn.execute(
+    inserted = conn.execute(
         """INSERT INTO intake_batches(protocol,company_id,credential,establishment,env,origin,created,sha,raw,filename,state)
         VALUES(?,?,?,?,?,?,?,?,?,?,'fila') ON CONFLICT(company_id,credential,establishment,env,sha) DO NOTHING""",
         (key, cid, cred, establishment, env, origin, now(), sha, raw, name),
@@ -80,7 +80,7 @@ def queue_original(conn, cid, cred, establishment, env, origin, name, raw):
         WHERE company_id=? AND credential=? AND establishment=? AND env=? AND sha=?""",
         (cid, cred, establishment, env, sha),
     ).fetchone()
-    return dict(row)
+    return dict(row) | ({'new': inserted.rowcount == 1} if report_new else {})
 
 
 VERSIONS = {

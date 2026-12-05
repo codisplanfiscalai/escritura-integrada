@@ -5,7 +5,7 @@ import re
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from fastapi import Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 
 from .core import DomainError, digest, now, pack
 from .permissions import require
@@ -78,6 +78,39 @@ def stream_originals(db, params, expected):
 
 def register(app, service, base):
     from .nfstock import record
+
+    @app.get(base+'/originals')
+    def originals(cid:int, request:Request, offset:int=Query(0,ge=0), q:str=Query('',max_length=64)):
+        with service.db.read(snapshot=True) as conn:
+            uid = request.state.session['user']['id']
+            service.access(conn,cid,uid)
+            require(conn,uid,cid,'fiscal.imports','read')
+            term = '%'+q.strip()+'%'
+            rows = conn.execute("""SELECT b.protocol,b.filename,b.establishment,b.created,b.state,
+                f.layout,f.competence,f.doc FROM intake_batches b
+                LEFT JOIN intake_files f ON f.protocol=b.protocol AND f.position=1
+                WHERE b.company_id=? AND b.origin='NF-Stock'
+                AND (?='' OR b.filename LIKE ? OR b.establishment LIKE ? OR f.doc LIKE ? OR f.competence LIKE ?)
+                ORDER BY b.created DESC,b.protocol DESC LIMIT 31 OFFSET ?""",
+                (cid,q.strip(),term,term,term,term,offset)).fetchall()
+            return {'rows':[dict(row) for row in rows[:30]],'more':len(rows)>30}
+
+    @app.get(base+'/originals/{protocol}.xml')
+    def original_file(cid:int,protocol:str,request:Request):
+        with service.db.read(snapshot=True) as conn:
+            uid = request.state.session['user']['id']
+            service.access(conn,cid,uid)
+            require(conn,uid,cid,'fiscal.imports','export')
+            row = conn.execute("""SELECT raw,sha,filename FROM intake_batches WHERE company_id=?
+                AND origin='NF-Stock' AND protocol=?""",(cid,protocol)).fetchone()
+            if not row:
+                raise DomainError('XML não encontrado no acervo desta empresa.',404)
+            raw = bytes(row['raw'])
+            if digest(raw)!=row['sha']:
+                raise DomainError('O conteúdo armazenado diverge do XML recebido.',409)
+            filename = re.sub(r'[^A-Za-z0-9_.-]','_',row['filename'])
+        return Response(raw,media_type='application/xml',headers={
+            'Content-Disposition':f'attachment; filename="{filename}"','Cache-Control':'no-store'})
 
     @app.get(base+'/ranges/archives')
     def archives(cid:int, request:Request, offset:int=Query(0,ge=0)):
