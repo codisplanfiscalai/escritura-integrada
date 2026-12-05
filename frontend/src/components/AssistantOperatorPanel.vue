@@ -15,7 +15,7 @@ onMounted(async()=>{try{await load();if(!active())return;panel=window.ARGWSOpera
   close:()=>emit('close'),
   docked:true,
   onSettings:state.session.user.role==='admin'?()=>emit('settings'):undefined,
-  request:async(path,options)=>{if(!active())throw new DOMException('Contexto alterado','AbortError');const data=await api(`/companies/${fixed.company}/assistant/v2${path}`,{...options,signal:controller.signal,headers:{'X-Assistant-Period':fixed.period,'X-Assistant-Selection':fixed.selection}});if(!active())throw new DOMException('Contexto alterado','AbortError');return data;},
+  request:async(path,options)=>{if(!active())throw new DOMException('Contexto alterado','AbortError');const data=await api(`/companies/${fixed.company}/assistant/v2${path}`,{...options,signal:options.signal?AbortSignal.any([controller.signal,options.signal]):controller.signal,headers:{'X-Assistant-Period':fixed.period,'X-Assistant-Selection':fixed.selection}});if(!active())throw new DOMException('Contexto alterado','AbortError');return data;},
   download:async(path,name)=>{if(!active()||!path.startsWith(`/api/companies/${fixed.company}/assistant/v2/artifacts/`))throw Error('Link fora do contexto ativo.');const blob=await api(path.slice(4),{headers:{'X-Assistant-Period':fixed.period,'X-Assistant-Selection':fixed.selection},responseType:'blob',signal:controller.signal});if(!active())return;const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();URL.revokeObjectURL(url);}
 });
 const dialog=root.value.querySelector('.argws-operator');

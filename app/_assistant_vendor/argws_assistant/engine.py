@@ -46,7 +46,7 @@ class Engine:
     def catalog(self, context):
         self.check(context)
         from . import __version__
-        ai = {'enabled': False, 'configured': False, 'provider': 'openai', 'model': '', 'voice_enabled': False, 'allow_data': False}
+        ai = {'enabled': False, 'configured': False, 'provider': '', 'model': '', 'voice_enabled': False, 'allow_data': False}
         if getattr(self.host, 'ai', None) is not None:
             try:
                 ai.update(self.host.ai.settings())
@@ -58,7 +58,7 @@ class Engine:
                 'context': context.business, 'installation': context.installation,
                 'operations': [op.public() for op in self.host.manifest.operations
                                if op.available and self.host.can_view(context, op.id)],
-                'sources': list(self.host.manifest.sources), 'inference': 'openai' if ai['enabled'] else 'unconfigured',
+                'sources': list(self.host.manifest.sources), 'inference': ai.get('provider', '') if ai['enabled'] else 'unconfigured',
                 'ai': ai, 'can_configure': bool(getattr(self.host, 'can_configure_ai', lambda _c: False)(context)),
                 'remote_provider_enabled': ai['enabled'], 'automatic_approval_enabled': False}
 

@@ -23,7 +23,7 @@ class Turns:
         self.engine.check(context)
         config = self.engine.host.ai.settings()
         if not config.get('enabled') or not config.get('configured'):
-            raise Fault('ai_not_configured', 'Configure a OpenAI para iniciar a conversa.', 503)
+            raise Fault('ai_not_configured', 'Configure a IA nos parâmetros do assistente para iniciar a conversa.', 503)
         if type(share_data) is not bool or (share_data and not config.get('allow_data')):
             raise Fault('external_data_disabled', 'O compartilhamento de resultados está desativado.', 403)
         if not isinstance(text, str) or not 1 <= len(text.strip()) <= 8000 or len(attachments) > 100:
@@ -59,7 +59,7 @@ class Turns:
                     (ident, context.owner, context.scope, canonical(body), canonical(private), clock, clock, key))
         # The synchronous compatibility route uses the same dedupe key.
         self.store.create(context, 'message', {'conversation': conversation['id'], 'role': 'user',
-            'text': text.strip(), 'attachments': list(attachments), 'share_data': share_data}, dedupe=key)
+            'text': text.strip(), 'attachments': list(attachments), 'share_data': share_data, 'client_key': key}, dedupe=key)
         return self.get(context, ident)
 
     def _guard(self, context, row, private):
