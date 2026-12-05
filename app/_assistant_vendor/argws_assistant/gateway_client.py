@@ -9,6 +9,7 @@ from uuid import uuid4
 import httpx
 
 from .ai import AI
+from . import __version__
 from .contracts import Fault, canonical
 from .gateway import KEY_PATH, signature
 
@@ -59,6 +60,10 @@ class Gateway:
         result = self.request('/internal/ai/settings')
         if result.get('protocol') != '1.0':
             raise Fault('core_incompatible', 'Atualize a integração para a versão deste Core.', 503)
+        if result.get('core_version') != __version__:
+            raise Fault('core_incompatible',
+                        'O serviço do agente e a aplicação estão em versões diferentes. '
+                        'Atualize os dois com o pacote da mesma release.', 503)
         return result
 
     def configure(self, data):

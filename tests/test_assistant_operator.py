@@ -90,7 +90,7 @@ class OperatorTests(unittest.TestCase):
                 (self.a['id'], 'reception-company-preferences-v1', 'defaults', 'test',
                  json.dumps({'version': 1, 'nfe_environment': 'production', 'nfse_environment': 'production'}), '2026-11-01'))
         catalog = self.request('/catalog')
-        self.assertEqual('0.7.0', catalog['core_version'])
+        self.assertEqual('0.7.1', catalog['core_version'])
         self.assertFalse(catalog['remote_provider_enabled'])
         self.assertEqual('production', catalog['context']['environment'])
         raw = (Path(__file__).parent/'fixtures/nfe_ficticia.xml').read_bytes()
