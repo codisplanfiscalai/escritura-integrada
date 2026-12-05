@@ -360,9 +360,8 @@ class RangeJobs:
     async def run(self):
         def ready():
             with self.db.read() as conn:
-                # The primary-key prefix contains only live searches, never fiscal documents.
-                rows=conn.execute('SELECT key,value FROM meta WHERE key>=? AND key<? ORDER BY key',
-                                  (ACTIVE,ACTIVE[:-1]+';'))
+                # Locale ordering can put a key ending in ":1" after ";". Match the actual prefix.
+                rows=conn.execute('SELECT key,value FROM meta WHERE key LIKE ? ORDER BY key',(ACTIVE+'%',))
                 tasks=[]
                 for key,when in ((r[0],r[1]) for r in rows):
                     if float(when)<=self.service.clock():

@@ -514,6 +514,35 @@ class NFStockTests(unittest.TestCase):
         self.sync.fetch=fetch
         self.assertEqual('completed',self.sync.collect(self.cid,self.uid,self.target)['state'])
 
+    def test_worker_consumes_pending_historical_job(self):
+        import asyncio
+        from contextlib import suppress
+        ranges = self.sync.ranges
+        ranges.fetch_nsu = lambda crm,target,token,nsu: {'nsu':int(nsu),'modelo':'55','xml':self.raw.decode()}
+        job = ranges.start(self.cid,self.uid,self.target,{'mode':'nsu','start':'17','end':'17'})
+        self.assertEqual('queued',job['state'])
+
+        async def wait_for_original():
+            worker = asyncio.create_task(ranges.run())
+            try:
+                async with asyncio.timeout(6):
+                    while True:
+                        with self.core.db.read() as conn:
+                            state = ranges.list(conn,self.cid)[0]
+                        if state['state']=='completed':
+                            return state
+                        await asyncio.sleep(0.05)
+            finally:
+                worker.cancel()
+                with suppress(asyncio.CancelledError):
+                    await worker
+
+        result = asyncio.run(wait_for_original())
+        self.assertEqual(1,result['archive_count'])
+        with self.core.db.read() as conn:
+            original = conn.execute("SELECT raw FROM intake_batches WHERE company_id=? AND origin='NF-Stock'",(self.cid,)).fetchone()
+        self.assertEqual(self.raw,bytes(original[0]))
+
 
 class NFStockDownloadTests(unittest.TestCase):
     def test_compressed_and_base64_original_preserve_bytes(self):
@@ -556,4 +585,9 @@ class NFStockDownloadTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get('ESCRITURA_POSTGRES_TEST_DSN'), 'Requires disposable PostgreSQL 17')
 class PostgresNFStockTests(PostgresFixture,NFStockTests):
-    pass
+    def test_worker_consumes_pending_historical_job(self):
+        # Apply a language collation even when the CI cluster was initialized with locale C.
+        with self.core.db.transaction() as conn:
+            if conn.execute("SELECT 1 FROM pg_collation WHERE collname='pt-BR-x-icu'").fetchone():
+                conn.execute('ALTER TABLE meta ALTER COLUMN key TYPE TEXT COLLATE "pt-BR-x-icu"')
+        super().test_worker_consumes_pending_historical_job()
