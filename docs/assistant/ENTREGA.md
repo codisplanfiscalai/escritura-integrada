@@ -21,15 +21,13 @@ Os livros são os modelos de referência **existentes** `reference-entries-p1a-v
 
 ## Distribuição integrada
 
-Dependência publicada: **Assistant Core 0.5.0**, pacote `0.5.0-dev.8.g109485f353fb`, revisão `109485f353fb126d5760794b204a51cf3a5b61fd`. Imagem:
-
-`ghcr.io/wkarts/argws-assistant-core@sha256:6ead8e20ef8d0b66311b6ae6c80a55cb153adcccffd2c8074a5e21eac7524dc5`
-
-O SDK foi obtido do ZIP da release, com SHA-256 conferido, e sua revisão coincide com a imagem. `app/_assistant_vendor/core.lock.json` contém a integridade por arquivo; `deploy/assistant-image.lock.json` fixa a imagem. Protocolo de transporte 1.0 e manifesto 2.0 continuam compatíveis. O Compose normal distribui o Core, sem porta pública, com estado e credenciais exclusivos por instalação; desktop usa o SDK empacotado. Não há download de código ou modelo na inicialização. O PIGE360 conserva sua versão previamente fixada até receber atualização própria; não se presume que atualizar o Core altera automaticamente outro hospedeiro.
+Dependência desta atualização: **Assistant Core 0.6.1**. `app/_assistant_vendor/core.lock.json` registra a revisão exata e a integridade por arquivo; `deploy/assistant-image.lock.json` fixa a imagem publicada da mesma revisão. O SDK foi empacotado a partir do código exato aprovado no Core, com hashes conferidos. Consulte [CONVERSA-CONTEXTO.md](CONVERSA-CONTEXTO.md) para as melhorias do chat. Protocolo de transporte 1.0 e manifesto 2.0 continuam compatíveis. O Compose normal distribui o Core, sem porta pública, com estado e credenciais exclusivos por instalação; desktop usa o SDK empacotado. Não há download de código ou modelo na inicialização. O PIGE360 recebe sua atualização coordenada em PR própria; não se presume que atualizar o Core altera automaticamente outro hospedeiro.
 
 O avatar é móvel, responsivo, com anexos, prévia e voz revisável. Uma falha de carregamento após atualização informa a necessidade de recarregar e não descarta edição manual automaticamente. Veja [IA-API.md](IA-API.md) e [operações por pedido](OPERACAO-POR-PEDIDO.md).
 
-## Validação e publicação
+## Evidências da integração anterior
+
+As evidências abaixo referem-se à integração por pedido já entregue. Os testes desta atualização de chat são registrados na sua PR e em CONVERSA-CONTEXTO.md.
 
 Core: [PR #6](https://github.com/wkarts/ARGWS-Assistant-CORE/pull/6), [CI do commit entregue](https://github.com/wkarts/ARGWS-Assistant-CORE/actions/runs/47516259320) e [release publicada](https://github.com/wkarts/ARGWS-Assistant-CORE/releases/tag/0.5.0-dev.8.g109485f353fb). Foram aprovados 74 testes Python e Chromium desktop/móvel, incluindo consentimento, revogação e mudança de configuração.
 

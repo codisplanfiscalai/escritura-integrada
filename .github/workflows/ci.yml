@@ -242,7 +242,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: wkarts/ARGWS-Assistant-CORE
-          ref: 109485f353fb126d5760794b204a51cf3a5b61fd
+          ref: e182ad1777db2fd5d6d50439509f65298a171deb
           path: ci-assistant-core
           persist-credentials: false
       - name: Validar consultas e escrituração confirmada com o Core real

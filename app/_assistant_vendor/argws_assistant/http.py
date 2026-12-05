@@ -4,7 +4,7 @@ import asyncio
 from pathlib import Path
 from uuid import UUID
 
-from fastapi import APIRouter, Request, UploadFile, File, Form
+from fastapi import APIRouter, Request, UploadFile, File, Form, Query
 from fastapi.responses import JSONResponse, Response, FileResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from starlette.concurrency import run_in_threadpool
@@ -101,7 +101,9 @@ def install(app, prefix, resolve_request, store_and_resolver):
             config = {}
         sharing = bool(config.get('allow_data') and consent.get('enabled')
                        and consent.get('configuration_revision') == config.get('revision'))
+        from .turns import Turns
         return {'conversation': current, 'data_sharing_active': sharing, 'messages': engine.list(context, 'message'),
+                'turns': Turns(engine).list(context),
                 'operations': engine.list(context, 'operation'), 'attachments': engine.list(context, 'attachment'),
                 'notifications': engine.list(context, 'notification')}
 
@@ -123,6 +125,33 @@ def install(app, prefix, resolve_request, store_and_resolver):
     def message(data: Message, request: Request):
         engine, context = resolve_request(request)
         return engine.message(context, data.text, data.attachments, client_key=data.client_key, share_data=data.share_data)
+
+    @router.post('/turns', status_code=202)
+    def enqueue_message(data: Message, request: Request):
+        from .turns import Turns
+        engine, context = resolve_request(request)
+        return Turns(engine).enqueue(context, data.text, data.attachments, client_key=data.client_key, share_data=data.share_data)
+
+    @router.get('/turns/{ident}')
+    async def live_turn(ident: UUID, request: Request, after: int = Query(0, ge=0), wait: float = Query(0, ge=0, le=15)):
+        from .turns import Turns, ACTIVE
+        engine, context = await run_in_threadpool(resolve_request, request)
+        turns = Turns(engine)
+        row = await run_in_threadpool(turns.get, context, str(ident))
+        deadline = asyncio.get_running_loop().time()+wait
+        while row['revision'] <= after and row['status'] in ACTIVE and asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(.2)
+            if await request.is_disconnected():
+                return Response(status_code=204)
+            row = await run_in_threadpool(engine.store.get, context, 'turn', str(ident))
+        # Revalidate identity, native record ACLs and consent before any content leaves.
+        return await run_in_threadpool(turns.get, context, str(ident))
+
+    @router.post('/turns/{ident}/cancel')
+    def cancel_turn(ident: UUID, request: Request):
+        from .turns import Turns
+        engine, context = resolve_request(request)
+        return Turns(engine).cancel(context, str(ident))
 
     @router.post('/transcriptions')
     async def transcribe(request: Request, file: UploadFile = File(...), confirmed: bool = Form(False)):
@@ -256,7 +285,7 @@ def install(app, prefix, resolve_request, store_and_resolver):
             media_type='text/javascript' if asset.endswith('.js') else 'text/css',
             headers={'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff'})
 
-    async def worker():
+    async def work_commands():
         while True:
             try:
                 store, resolve = await run_in_threadpool(store_and_resolver)
@@ -270,4 +299,26 @@ def install(app, prefix, resolve_request, store_and_resolver):
                 # Assistant unavailability cannot bring down the native application.
                 worked = False
             await asyncio.sleep(.2 if worked else 2)
+
+    async def work_chats():
+        from .turns import Turns
+        while True:
+            try:
+                store, resolve = await run_in_threadpool(store_and_resolver)
+                worked = await run_in_threadpool(Turns.run_one, store, resolve)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                worked = False
+            await asyncio.sleep(.1 if worked else .3)
+
+    async def worker():
+        # Inference cannot hold up native operation/notification processing.
+        tasks = [asyncio.create_task(work_commands()), asyncio.create_task(work_chats()), asyncio.create_task(work_chats())]
+        try:
+            await asyncio.gather(*tasks)
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
     return worker

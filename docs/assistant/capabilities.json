@@ -82,7 +82,7 @@
       "state": "comprovado",
       "reason": "Recorte NF-e fictícia anexada, revisão e escrituração pelo importador oficial; não afirma cobertura de todas as categorias fiscais.",
       "evidence": "tests/test_assistant_operator.py::OperatorTests::test_new_chat_xml_native_post_correction_and_official_book",
-      "test_sha256": "4700de42b5922218766c733194ab219b10d9176a3bcf6ebfbeff38ede6ad1945"
+      "test_sha256": "c5ad5d35f54bee1e927f9d01aa44d37dd141dab6ec2e94f94768bf73f7e7e9a8"
     },
     {
       "application": "escriture",
@@ -102,7 +102,7 @@
       "state": "comprovado",
       "reason": "Recorte NF-e fictícia anexada, revisão e escrituração pelo importador oficial; não afirma cobertura de todas as categorias fiscais.",
       "evidence": "tests/test_assistant_operator.py::OperatorTests::test_new_chat_xml_native_post_correction_and_official_book",
-      "test_sha256": "4700de42b5922218766c733194ab219b10d9176a3bcf6ebfbeff38ede6ad1945"
+      "test_sha256": "c5ad5d35f54bee1e927f9d01aa44d37dd141dab6ec2e94f94768bf73f7e7e9a8"
     },
     {
       "application": "escriture",
@@ -122,7 +122,7 @@
       "state": "comprovado",
       "reason": "Recorte NF-e fictícia anexada, revisão e escrituração pelo importador oficial; não afirma cobertura de todas as categorias fiscais.",
       "evidence": "tests/test_assistant_operator.py::OperatorTests::test_new_chat_xml_native_post_correction_and_official_book",
-      "test_sha256": "4700de42b5922218766c733194ab219b10d9176a3bcf6ebfbeff38ede6ad1945"
+      "test_sha256": "c5ad5d35f54bee1e927f9d01aa44d37dd141dab6ec2e94f94768bf73f7e7e9a8"
     },
     {
       "application": "escriture",
@@ -182,7 +182,7 @@
       "state": "parcial",
       "reason": "Consulta autorizada e paginada; não comprova todas as regras de negócio do módulo.",
       "evidence": "tests/test_assistant_operator.py::OperatorTests::test_authorized_modules_are_available_without_switching_navigation",
-      "test_sha256": "4700de42b5922218766c733194ab219b10d9176a3bcf6ebfbeff38ede6ad1945"
+      "test_sha256": "c5ad5d35f54bee1e927f9d01aa44d37dd141dab6ec2e94f94768bf73f7e7e9a8"
     },
     {
       "application": "escriture",
@@ -202,7 +202,7 @@
       "state": "parcial",
       "reason": "Consulta autorizada e paginada; não comprova todas as regras de negócio do módulo.",
       "evidence": "tests/test_assistant_operator.py::OperatorTests::test_authorized_modules_are_available_without_switching_navigation",
-      "test_sha256": "4700de42b5922218766c733194ab219b10d9176a3bcf6ebfbeff38ede6ad1945"
+      "test_sha256": "c5ad5d35f54bee1e927f9d01aa44d37dd141dab6ec2e94f94768bf73f7e7e9a8"
     },
     {
       "application": "escriture",

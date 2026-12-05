@@ -10,13 +10,13 @@ import secrets
 import time
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.exceptions import RequestValidationError
 from starlette.concurrency import run_in_threadpool
 
 from . import __version__
 from .ai import AI
-from .contracts import Fault
+from .contracts import Fault, canonical
 from .store import Store
 
 PROTOCOL = '1.0'
@@ -117,6 +117,25 @@ def create_app(root='/state/ai', key_path=KEY_PATH, transport=None):
         if set(data) != {'instructions', 'messages', 'tools', 'revision', 'share_data'}:
             raise Fault('invalid_request', 'Contrato de inferência inválido.', 422)
         return ai.turn(**data)
+
+    @app.post('/internal/ai/stream')
+    def stream(data: dict):
+        if set(data) != {'instructions', 'messages', 'tools', 'revision', 'share_data'}:
+            raise Fault('invalid_request', 'Contrato de inferência inválido.', 422)
+        # Validate before opening the response; provider secrets stay in this process.
+        ai._payload(**data)
+        def events():
+            try:
+                for event in ai.stream(**data):
+                    yield canonical(event)+'\n'
+            except Fault as error:
+                yield canonical({'type': 'error', 'code': error.code, 'detail': error.detail,
+                                 'status': error.status})+'\n'
+            except Exception:
+                yield canonical({'type': 'error', 'code': 'provider_unavailable',
+                                 'detail': 'A resposta foi interrompida.', 'status': 502})+'\n'
+        return StreamingResponse(events(), media_type='application/x-ndjson',
+                                 headers={'X-Accel-Buffering': 'no'})
 
     @app.post('/internal/ai/transcribe')
     def transcribe(data: dict):

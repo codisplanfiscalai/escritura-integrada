@@ -1,4 +1,4 @@
-# Assistente por API — Core 0.5
+# Assistente por API — Core 0.6.1
 
 O avatar móvel permanece disponível na aplicação autenticada. Clique para conversar;
 arraste para reposicionar; Alt + setas também move e ESC fecha o chat. O botão +
@@ -62,3 +62,5 @@ Não houve chave real, consumo pago, emissão, transmissão fiscal ou deploy rea
 A qualidade de um modelo real ainda depende de homologação autorizada na instalação.
 
 Consulte [Operação por pedido](OPERACAO-POR-PEDIDO.md) para filtros flexíveis, acervo sincronizado e capacidades nativas.
+
+Veja [CONVERSA-CONTEXTO.md](CONVERSA-CONTEXTO.md) para resposta progressiva, movimento e redimensionamento da conversa.

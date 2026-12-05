@@ -1,0 +1,11 @@
+# Conversa progressiva e contexto — Assistant Core 0.6.1
+
+A janela compartilhada do Core pode ser movida pelo cabeçalho, redimensionada pelo canto inferior e expandida/restaurada. Alt + setas move ou redimensiona nos controles correspondentes; Esc fecha. A interface usa cinza claro, hierarquia de mensagens, formatação segura e controles de anexos/voz junto ao campo de conversa.
+
+O envio cria uma tarefa privada: a mensagem aparece imediatamente e a resposta chega progressivamente. O campo permanece editável. Não é necessário fechar e abrir entre mensagens. Reabrir ou reconectar retoma a leitura, sem repetir o envio. Interromper resposta impede novos passos e preserva propostas existentes; as gravações seguem a aprovação exata e a fila nativa. Inferência interrompida por reinício não é repetida automaticamente.
+
+A competência efetiva selecionada no Escriture continua sendo o padrão. Competência livre representa o exercício selecionado; um pedido pode informar outro mês ou intervalo e outra empresa autorizada. A normalização de mês/intervalo agora é do Core, sem fallback para o mês do relógio. O Escriture conserva a resolução de empresa, estabelecimento, ambientes, permissões e validações fiscais nativas. O destino da operação não altera o contexto privado da conversa. A implementação dos fluxos fiscais da revisão anterior foi preservada.
+
+A homologação usa banco nativo e documentos fictícios. `scripts/qa_assistant_embedded.py` inicia o worker real do chat e confere três envios seguidos no desktop/celular, movimento, tamanho, upload, prévia editável, Escape e isolamento ao trocar competência. A API OpenAI é uma fixture de protocolo, sem chave real ou cobrança. `tests/test_assistant_workflows.py` continua validando consultas, escrituração, correção e livros pelos serviços oficiais. O CI executa também PostgreSQL e pacote Docker integrado.
+
+SDK e imagem são fixados na mesma revisão; veja `deploy/assistant-image.lock.json` e `app/_assistant_vendor/core.lock.json`. Atualizar o pacote preserva os dados privados e os serviços manuais. A publicação do pacote não substitui sua instalação no servidor. Essa revisão corrige chat e contexto; não declara cobertura de todos os módulos nem prova de modelo real.
