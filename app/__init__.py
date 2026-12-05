@@ -1,3 +1,3 @@
 """Escritura Integrada — implementação nova, independente das referências."""
 
-__version__ = "0.9.5-dev.16"
+__version__ = "0.9.5-dev.17"
