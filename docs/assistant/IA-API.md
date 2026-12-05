@@ -1,4 +1,4 @@
-# Assistente por API — Core 0.4
+# Assistente por API — Core 0.5
 
 O avatar móvel permanece disponível na aplicação autenticada. Clique para conversar;
 arraste para reposicionar; Alt + setas também move e ESC fecha o chat. O botão +
@@ -15,7 +15,7 @@ Somente a OpenAI está implementada. Não é login da assinatura ChatGPT.
 
 Mensagens digitadas seguem para a API quando ativada. Anexos originais permanecem
 na aplicação. Para a IA ler análises/resultados privados, o administrador deve
-permitir e o usuário deve marcar o compartilhamento em cada mensagem. Sem isso,
+permitir e o usuário deve marcar o compartilhamento por conversa, com possibilidade de revogação. Sem isso,
 os resultados nativos continuam visíveis localmente nos cartões. A IA propõe;
 a gravação exige a aprovação da versão exata da prévia no sistema.
 
@@ -60,3 +60,5 @@ da conversa principal. O contrato legado v1 permanece compatível.
 Os testes usam protocolo OpenAI controlado, documentos fictícios e serviços nativos.
 Não houve chave real, consumo pago, emissão, transmissão fiscal ou deploy real.
 A qualidade de um modelo real ainda depende de homologação autorizada na instalação.
+
+Consulte [Operação por pedido](OPERACAO-POR-PEDIDO.md) para filtros flexíveis, acervo sincronizado e capacidades nativas.

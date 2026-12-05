@@ -5,6 +5,7 @@ import PwaInstall from './components/PwaInstall.vue';
 import AccountMfa from './components/AccountMfa.vue';
 import InstallationBrand from './components/InstallationBrand.vue';
 import AssistantLauncher from './components/AssistantLauncher.vue';
+import AssistantLoadError from './components/AssistantLoadError.vue';
 
 import {identity,loadIdentity} from './lib/installation-identity.js';
 import WorkspaceTabs from './components/WorkspaceTabs.vue';
@@ -19,12 +20,12 @@ import {needsCertificateAttention} from './lib/certificates';
 import DashboardView from './views/DashboardView.vue';
 
 import {state,company,api,refreshSession,activate,notify,answer,ask,can,moduleNames} from './lib/workspace';import {taxId,normalized} from './lib/format';
-const AssistantCorePanel = defineAsyncComponent(() => import('./components/AssistantOperatorPanel.vue'));
+const AssistantCorePanel = defineAsyncComponent({loader:()=>import('./components/AssistantOperatorPanel.vue'),errorComponent:AssistantLoadError,timeout:30000});
 const AssistantSettingsView = defineAsyncComponent(() => import('./views/AssistantSettingsView.vue'));
 const assistantOpen = ref(false), workspaceContext = ref(null);
 const assistantLocked = computed(() => !!state.editor || !!state.confirm || state.contextBusy);
 const assistantAvailable = computed(() => Boolean(state.companyId));
-watch([() => state.session?.user?.id, () => state.companyId, () => state.period, () => state.module, assistantLocked], () => { assistantOpen.value = false; });
+watch([() => state.session?.user?.id, () => state.companyId, () => state.period, () => state.module, () => state.contextPreferences.month, assistantLocked], () => { assistantOpen.value = false; });
 async function chooseAssistantContext() {
   assistantOpen.value = false;
   await nextTick();

@@ -23,7 +23,7 @@ class AssistantDistributionTests(unittest.TestCase):
         self.root = Path(temporary.name)
         (self.root / 'deploy').mkdir()
         self.lock = {
-            'protocol': '1.0', 'sdk': '0.4.0', 'version': '0.4.0',
+            'protocol': '1.0', 'sdk': '0.5.0', 'version': '0.4.0',
             'revision': 'a' * 40,
             'image': 'ghcr.io/wkarts/argws-assistant-core@sha256:' + 'b' * 64,
         }
