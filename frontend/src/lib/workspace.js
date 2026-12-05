@@ -15,7 +15,8 @@ export async function api(path, options = {}) {
   if(options.method && options.method!=='GET' && state.companyId){headers['X-Company-Id']=String(state.companyId);headers['X-Year']=state.period.slice(0,4);headers['X-Module']=state.module;}
   if (options.body && !rawBody) headers['Content-Type'] = 'application/json';
   if (state.session?.csrf_token) headers['X-CSRF-Token'] = state.session.csrf_token;
-  const response = await fetch(`/api${path}`, { credentials: 'same-origin', ...fetchOptions, headers, body: options.body && !rawBody ? JSON.stringify(options.body) : options.body });
+  const send = options.onUploadProgress && window.ARGWSOperator?.transfer ? window.ARGWSOperator.transfer : fetch;
+  const response = await send(`/api${path}`, { credentials: 'same-origin', ...fetchOptions, headers, body: options.body && !rawBody ? JSON.stringify(options.body) : options.body });
   if (!response.ok) {
     let data; try { data = await response.json(); } catch { data = {}; }
     const detail = data.detail || data.message || `Não foi possível concluir a operação (${response.status}).`;

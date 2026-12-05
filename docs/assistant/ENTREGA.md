@@ -8,7 +8,7 @@ O avatar acompanha a competência sugerida da aplicação ou mostra competência
 
 Trocar a preferência de mês fecha a conversa anterior e abre o histórico privado correspondente ao reabrir o avatar. Usuário, empresa, sessão e permissões são revalidados na consulta, prévia, aprovação, fila, transação e download. Resultados de outro destino permanecem privados na conversa que os solicitou; links também revalidam o destino. O registro oficial segue as ACLs nativas.
 
-A leitura de resultados pela OpenAI é autorizada uma vez por conversa, com revogação, e depende da configuração administrativa da instalação. Mudança nessa configuração invalida o consentimento anterior. Originais não são enviados. Aprovar leitura não autoriza escrita; cada gravação exige a versão exata da prévia. A IA permanece opcional e desativada em instalações novas.
+A leitura de resultados pelo serviço de IA é autorizada uma vez por conversa, com revogação, e depende da configuração administrativa da instalação. Mudança nessa configuração invalida o consentimento anterior. Originais não são enviados. Aprovar leitura não autoriza escrita; cada gravação exige a versão exata da prévia. A IA permanece opcional e desativada em instalações novas.
 
 ## Fluxos executados e limites
 
@@ -21,7 +21,7 @@ Os livros são os modelos de referência **existentes** `reference-entries-p1a-v
 
 ## Distribuição integrada
 
-Dependência desta atualização: **Assistant Core 0.6.1**. `app/_assistant_vendor/core.lock.json` registra a revisão exata e a integridade por arquivo; `deploy/assistant-image.lock.json` fixa a imagem publicada da mesma revisão. O SDK foi empacotado a partir do código exato aprovado no Core, com hashes conferidos. Consulte [CONVERSA-CONTEXTO.md](CONVERSA-CONTEXTO.md) para as melhorias do chat. Protocolo de transporte 1.0 e manifesto 2.0 continuam compatíveis. O Compose normal distribui o Core, sem porta pública, com estado e credenciais exclusivos por instalação; desktop usa o SDK empacotado. Não há download de código ou modelo na inicialização. O PIGE360 recebe sua atualização coordenada em PR própria; não se presume que atualizar o Core altera automaticamente outro hospedeiro.
+Dependência desta atualização: **Assistant Core 0.7.0**. `app/_assistant_vendor/core.lock.json` registra a revisão exata e a integridade por arquivo; `deploy/assistant-image.lock.json` fixa a imagem publicada da mesma revisão. O SDK foi empacotado a partir do código exato aprovado no Core, com hashes conferidos. Consulte [CONVERSA-CONTEXTO.md](CONVERSA-CONTEXTO.md) para as melhorias do chat. Protocolo de transporte 1.0 e manifesto 2.0 continuam compatíveis. O Compose normal distribui o Core, sem porta pública, com estado e credenciais exclusivos por instalação; desktop usa o SDK empacotado. Não há download de código ou modelo na inicialização. O PIGE360 recebe sua atualização coordenada em PR própria; não se presume que atualizar o Core altera automaticamente outro hospedeiro.
 
 O avatar é móvel, responsivo, com anexos, prévia e voz revisável. Uma falha de carregamento após atualização informa a necessidade de recarregar e não descarta edição manual automaticamente. Veja [IA-API.md](IA-API.md) e [operações por pedido](OPERACAO-POR-PEDIDO.md).
 

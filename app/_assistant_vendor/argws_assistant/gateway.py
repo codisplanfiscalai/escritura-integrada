@@ -1,4 +1,4 @@
-"""Private OCI service: OpenAI transport/configuration, no host database access."""
+"""Private OCI service: provider transport/configuration, no host database access."""
 from __future__ import annotations
 import base64
 import hashlib
@@ -117,6 +117,10 @@ def create_app(root='/state/ai', key_path=KEY_PATH, transport=None):
         if set(data) != {'instructions', 'messages', 'tools', 'revision', 'share_data'}:
             raise Fault('invalid_request', 'Contrato de inferência inválido.', 422)
         return ai.turn(**data)
+
+    @app.post('/internal/ai/models')
+    def models(data: dict):
+        return ai.models(data)
 
     @app.post('/internal/ai/stream')
     def stream(data: dict):

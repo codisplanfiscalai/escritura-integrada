@@ -1,4 +1,4 @@
-# Assistente por API — Core 0.6.1
+# Assistente por API — Core 0.7.0
 
 O avatar móvel permanece disponível na aplicação autenticada. Clique para conversar;
 arraste para reposicionar; Alt + setas também move e ESC fecha o chat. O botão +
@@ -7,11 +7,11 @@ envio da gravação e devolve texto editável ao rascunho. Não envia a mensagem
 
 ## Configuração
 
-Abra Sistema → Assistente · IA com perfil administrador. Informe a chave OpenAI,
+Abra Sistema → Assistente · IA com perfil administrador. Informe a chave da API,
 o identificador do modelo com acesso no projeto e ative a conversa. Configure voz,
 limite de resposta e compartilhamento de dados conforme necessário. Salvar não
 consome API. A chave não retorna ao navegador; o Core a armazena cifrada.
-Somente a OpenAI está implementada. Não é login da assinatura ChatGPT.
+A integração de IA atual usa a credencial da API. Novos provedores dependem de adaptadores instalados no núcleo.
 
 Mensagens digitadas seguem para a API quando ativada. Anexos originais permanecem
 na aplicação. Para a IA ler análises/resultados privados, o administrador deve
@@ -40,9 +40,9 @@ Nenhuma credencial de publicação acompanha o produto.
 
 O pacote offline de imagens do Escriture inclui a imagem do Core. Após docker load,
 use compose.yaml com compose.offline.yaml, o .env do pacote e --pull never; mantenha
-os arquivos lado a lado. O serviço inicia sem registro/Hub. Conversa GPT e voz
+os arquivos lado a lado. O serviço inicia sem registro/Hub. Conversa com IA e voz
 precisam da API online. O perfil local pode manter operações manuais e propostas,
-mas não fornece um modelo GPT offline.
+mas não fornece um modelo de IA offline.
 
 Backup/restauração precisa cobrir banco/arquivos do host e ambos os volumes do Core.
 O backup nativo do host ainda não inclui automaticamente os volumes OCI; faça uma
@@ -57,10 +57,22 @@ não treinamento nem prova de cobertura total. A matriz native-inventory.md mant
 as rotinas ainda sem ferramenta. O catálogo avançado fica em Mais opções, fora
 da conversa principal. O contrato legado v1 permanece compatível.
 
-Os testes usam protocolo OpenAI controlado, documentos fictícios e serviços nativos.
+Os testes usam protocolo da API controlado, documentos fictícios e serviços nativos.
 Não houve chave real, consumo pago, emissão, transmissão fiscal ou deploy real.
 A qualidade de um modelo real ainda depende de homologação autorizada na instalação.
 
 Consulte [Operação por pedido](OPERACAO-POR-PEDIDO.md) para filtros flexíveis, acervo sincronizado e capacidades nativas.
 
 Veja [CONVERSA-CONTEXTO.md](CONVERSA-CONTEXTO.md) para resposta progressiva, movimento e redimensionamento da conversa.
+
+## Seleção do modelo nos parâmetros
+
+Informe a chave da API e use **Atualizar lista de modelos**. Escolha em **Modelo do agente** o identificador que será usado nas conversas e salve. A lista vem da API com os modelos disponíveis para a credencial; é possível buscar pelo nome. Para voz, selecione separadamente o modelo de transcrição. A consulta não salva a chave em edição nem ativa a IA.
+
+O modelo salvo é usado exatamente nas próximas respostas, inclusive após reinício. Uma falha na lista preserva a seleção. Um modelo anteriormente salvo e ausente na consulta permanece identificado; não há troca automática. Escolha um modelo compatível com a finalidade, pois o catálogo também pode incluir modelos de imagem, áudio e outras modalidades. A janela aberta atualiza a indicação do modelo após a alteração.
+
+## Envio e voz
+
+Ao enviar, a mensagem aparece imediatamente e permanece visível durante a atualização do histórico. O chat acompanha a resposta sem precisar fechar a janela. Os anexos mostram progresso e tempo de envio; a confirmação aparece depois da validação.
+
+Clique no microfone para gravar. A tela informa o estado e o tempo decorrido. Ao escolher **Concluir gravação**, o agente transcreve automaticamente e acrescenta o texto ao campo da mensagem, mantendo o rascunho existente. Revise e use **Enviar**. **Descartar** encerra a gravação; durante a transcrição, cancela o acompanhamento e impede que um resultado atrasado seja inserido.

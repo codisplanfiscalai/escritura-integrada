@@ -1,4 +1,4 @@
-"""Installation-owned OpenAI configuration and bounded, stateless inference.
+"""Installation-owned provider-independent configuration and bounded, stateless inference.
 
 Provider keys never reach the browser. This module cannot execute host operations.
 No connection, paid request or model download takes place at import/startup.
@@ -7,25 +7,24 @@ from __future__ import annotations
 
 import json
 import re
-import time
-
-import httpx
 
 from .contracts import Fault, canonical
 from .vault import local_cipher
+from .providers import DEFAULT_PROVIDER, installed_providers
 
-DEFAULTS = {'revision': 0, 'enabled': False, 'provider': 'openai', 'model': '',
+DEFAULTS = {'revision': 0, 'enabled': False, 'provider': DEFAULT_PROVIDER, 'model': '',
             'max_output_tokens': 4096, 'allow_data': False, 'voice_enabled': False,
-            'transcription_model': 'gpt-transcribe', 'api_key': ''}
-MODEL = re.compile(r'^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,119}$')
+            'transcription_model': '', 'api_key': ''}
+MODEL = re.compile(r'^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,255}$')
 
 
 class AI:
     """Local implementation; the OCI gateway exposes this same interface."""
-    def __init__(self, store, transport=None):
+    def __init__(self, store, transport=None, providers=None):
         self.store = store
         self.cipher = local_cipher(store.root)
         self.transport = transport  # Test-only HTTP transport, never a user URL.
+        self.providers = dict(installed_providers() if providers is None else providers)
 
     def _read(self, connection):
         row = connection.execute("SELECT value FROM metadata WHERE key='ai_config'").fetchone()
@@ -53,14 +52,14 @@ class AI:
                 raise Fault('revision_conflict', 'A configuração mudou. Recarregue antes de salvar.')
             updated = previous | {k: v for k, v in data.items() if k not in {'api_key', 'remove_key', 'revision'}}
             key = data.get('api_key', '')
-            if not isinstance(key, str) or (key and (not 10 <= len(key) <= 512 or not key.isascii() or any(c.isspace() for c in key))):
-                raise Fault('invalid_key', 'Confira a chave da API.', 422)
+            self._validate_key(key)
             if data.get('remove_key') is True:
                 updated['api_key'] = ''
             elif key:
                 updated['api_key'] = key
-            if updated['provider'] != 'openai':
-                raise Fault('provider_unavailable', 'Esta versão integra a API da OpenAI.', 422)
+            self._provider(updated['provider'])
+            if updated['provider'] != previous['provider'] and not key:
+                updated['api_key'] = ''
             for field in ('enabled', 'allow_data', 'voice_enabled'):
                 if type(updated[field]) is not bool:
                     raise Fault('invalid_configuration', 'Confira as opções de IA.', 422)
@@ -82,36 +81,43 @@ class AI:
         with self.store.transaction() as conn:
             config = self._read(conn)
         if not config['enabled'] or not config['api_key'] or not config['model']:
-            raise Fault('ai_not_configured', 'Configure a API da OpenAI nas configurações do assistente para conversar com a IA.', 503)
+            raise Fault('ai_not_configured', 'Configure o modelo e a credencial nos parâmetros do assistente para conversar com a IA.', 503)
         if revision is not None and revision != config['revision']:
             raise Fault('ai_configuration_changed', 'A configuração de IA mudou durante a conversa. Envie novamente o pedido.', 409)
         return config
 
-    def _post(self, endpoint, key, **kwargs):
-        # Fixed vendor origin, TLS verification, no redirects/proxy inheritance,
-        # no automatic retries (a retry can create another paid inference).
-        try:
-            with httpx.Client(timeout=httpx.Timeout(55, connect=5), follow_redirects=False,
-                              trust_env=False, transport=self.transport) as client:
-                with client.stream('POST', 'https://api.openai.com/v1/'+endpoint,
-                                   headers={'Authorization': 'Bearer '+key}, **kwargs) as response:
-                    if response.status_code in {401, 403}:
-                        raise Fault('provider_credentials', 'A OpenAI recusou a credencial ou o acesso ao modelo. Confira as configurações.', 502)
-                    if response.status_code == 429:
-                        raise Fault('provider_limit', 'A OpenAI informou limite de uso ou saldo. Confira a conta e tente depois.', 429)
-                    if response.status_code != 200:
-                        raise Fault('provider_unavailable', 'A OpenAI não concluiu o pedido. Confira o modelo e tente depois.', 502)
-                    body = bytearray()
-                    for chunk in response.iter_bytes():
-                        body.extend(chunk)
-                        if len(body) > 2_000_000:
-                            raise Fault('provider_response_size', 'A resposta da IA excedeu o limite.', 502)
-            data = json.loads(body)
-            if not isinstance(data, dict):
-                raise ValueError()
-            return data
-        except (httpx.HTTPError, ValueError):
-            raise Fault('provider_unavailable', 'Não foi possível obter a resposta da OpenAI. Tente novamente.', 502) from None
+    @staticmethod
+    def _validate_key(key):
+        if not isinstance(key, str) or (key and (not 10 <= len(key) <= 512 or not key.isascii() or any(c.isspace() for c in key))):
+            raise Fault('invalid_key', 'Confira a chave da API.', 422)
+
+    def _provider(self, ident):
+        if not isinstance(ident, str) or ident not in self.providers:
+            raise Fault('provider_unavailable', 'A integração de IA selecionada não está instalada.', 422)
+        return self.providers[ident](transport=self.transport)
+
+    def models(self, data):
+        if set(data) - {'revision', 'api_key'} or type(data.get('revision')) is not int:
+            raise Fault('invalid_configuration', 'Consulta de modelos inválida.', 422)
+        with self.store.transaction() as conn:
+            config = self._read(conn)
+        if config['revision'] != data['revision']:
+            raise Fault('revision_conflict', 'A configuração mudou. Recarregue antes de consultar os modelos.', 409)
+        key = data.get('api_key', '')
+        self._validate_key(key)
+        key = key or config['api_key']
+        if not key:
+            raise Fault('configuration_required', 'Informe a chave da API para consultar os modelos disponíveis.', 422)
+        rows = self._provider(config['provider']).models(key)
+        if (not isinstance(rows, list) or len(rows) > 10000 or any(
+                not isinstance(row, dict) or not isinstance(row.get('id'), str) or not MODEL.fullmatch(row['id']) for row in rows)):
+            raise Fault('invalid_model_catalog', 'A lista de modelos recebida é inválida. Tente atualizar novamente.', 502)
+        # Reject responses from a key/configuration changed while the catalog was in flight.
+        with self.store.transaction() as conn:
+            if self._read(conn)['revision'] != config['revision']:
+                raise Fault('revision_conflict', 'A configuração mudou. Recarregue antes de consultar os modelos.', 409)
+        return {'items': [{'id': ident} for ident in sorted({row['id'] for row in rows})],
+                'revision': config['revision']}
 
     def _payload(self, *, instructions, messages, tools, revision, share_data=False):
         config = self._configuration(revision)
@@ -121,37 +127,14 @@ class AI:
             raise Fault('ai_context_limit', 'O contexto excedeu o limite. Reduza a seleção ou inicie uma nova conversa.', 413)
         if len(tools) > 100 or any(t.get('type') != 'function' for t in tools):
             raise Fault('invalid_tools', 'Ferramenta fora do contrato de integração.', 422)
-        return config, {
-            'model': config['model'], 'instructions': instructions, 'input': messages,
-            'tools': tools, 'parallel_tool_calls': False, 'max_output_tokens': config['max_output_tokens'],
-            'store': False, 'include': ['reasoning.encrypted_content']}
-
-    @staticmethod
-    def _result(result, model):
-        if result.get('status') != 'completed' or not isinstance(result.get('output'), list):
-            raise Fault('provider_incomplete', 'A IA não concluiu a resposta. Nenhuma chamada incompleta será executada.', 502)
-        output, calls, texts = result['output'], [], []
-        for item in output:
-            if item.get('type') == 'function_call':
-                try:
-                    args = json.loads(item['arguments'])
-                    if not isinstance(args, dict) or not isinstance(item['call_id'], str) or not isinstance(item['name'], str):
-                        raise ValueError()
-                    calls.append({'id': item['call_id'], 'name': item['name'], 'arguments': args})
-                except (KeyError, TypeError, ValueError):
-                    raise Fault('invalid_model_call', 'A IA propôs dados inválidos. Revise o pedido.', 502) from None
-            elif item.get('type') == 'message':
-                texts.extend(block.get('text', block.get('refusal', '')) for block in item.get('content', [])
-                             if block.get('type') in {'output_text', 'refusal'})
-        if len(calls) > 6:
-            raise Fault('ai_step_limit', 'A IA propôs passos demais para uma única mensagem.', 422)
-        return {'text': '\n'.join(texts)[:32000], 'calls': calls, 'output': output,
-                'model': model, 'usage': result.get('usage', {})}
+        return config, {'instructions': instructions, 'messages': messages, 'tools': tools}
 
     def turn(self, *, on_event=None, **data):
         if on_event is None:
-            config, payload = self._payload(**data)
-            return self._result(self._post('responses', config['api_key'], json=payload), config['model'])
+            config, request = self._payload(**data)
+            result = self._provider(config['provider']).turn(config, request)
+            self._configuration(config['revision'])
+            return result
         result = None
         for event in self.stream(**data):
             if event['type'] == 'result':
@@ -161,75 +144,16 @@ class AI:
         return result
 
     def stream(self, **data):
-        """Only display text is incremental. Tools wait for a completed response.
-
-        No reasoning text, partial arguments or unvalidated calls leave this layer.
-        The connection is never retried; interrupted inference is not replayed.
-        """
-        config, payload = self._payload(**data)
-        payload['stream'] = True
-        started, total, result = time.monotonic(), 0, None
-        try:
-            with httpx.Client(timeout=httpx.Timeout(55, connect=5), follow_redirects=False,
-                              trust_env=False, transport=self.transport) as client:
-                with client.stream('POST', 'https://api.openai.com/v1/responses',
-                                   headers={'Authorization': 'Bearer '+config['api_key']}, json=payload) as response:
-                    if response.status_code in {401, 403}:
-                        raise Fault('provider_credentials', 'A OpenAI recusou a credencial ou o acesso ao modelo.', 502)
-                    if response.status_code == 429:
-                        raise Fault('provider_limit', 'A OpenAI informou limite de uso ou saldo.', 429)
-                    if response.status_code != 200:
-                        raise Fault('provider_unavailable', 'A OpenAI não concluiu o pedido.', 502)
-                    # Some compatible test transports return the completed JSON.
-                    if response.headers.get('content-type', '').startswith('application/json'):
-                        raw = bytearray()
-                        for chunk in response.iter_bytes():
-                            raw.extend(chunk)
-                            if len(raw) > 2_000_000:
-                                raise Fault('provider_response_size', 'A resposta da IA excedeu o limite.', 502)
-                        result = json.loads(raw)
-                    else:
-                        lines = []
-                        for line in response.iter_lines():
-                            total += len(line.encode())
-                            if total > 4_000_000 or time.monotonic()-started > 180:
-                                raise Fault('provider_response_size', 'A resposta da IA excedeu o limite.', 502)
-                            if line:
-                                if line.startswith('data:'):
-                                    lines.append(line[5:].lstrip())
-                                continue
-                            if not lines:
-                                continue
-                            encoded, lines = '\n'.join(lines), []
-                            if encoded == '[DONE]':
-                                break
-                            event = json.loads(encoded)
-                            if not isinstance(event, dict):
-                                raise ValueError()
-                            kind = event.get('type')
-                            if kind in {'response.output_text.delta', 'response.refusal.delta'}:
-                                delta = event.get('delta')
-                                if not isinstance(delta, str):
-                                    raise ValueError()
-                                yield {'type': 'text', 'delta': delta}
-                            elif kind == 'response.completed':
-                                result = event.get('response')
-                                break
-                            elif kind in {'response.failed', 'response.incomplete', 'error'}:
-                                raise Fault('provider_incomplete', 'A resposta foi interrompida. Nenhuma chamada incompleta foi executada.', 502)
-                            else:
-                                yield {'type': 'heartbeat'}
-            if not isinstance(result, dict):
-                raise Fault('provider_incomplete', 'A conexão terminou antes da resposta completa. Confira a conversa antes de reenviar.', 502)
-            self._configuration(config['revision'])
-            yield {'type': 'result', 'result': self._result(result, config['model'])}
-        except (httpx.HTTPError, ValueError, TypeError):
-            raise Fault('provider_unavailable', 'A conexão com a OpenAI foi interrompida. Confira a conversa antes de reenviar.', 502) from None
+        config, request = self._payload(**data)
+        for event in self._provider(config['provider']).stream(config, request):
+            if event.get('type') == 'result':
+                self._configuration(config['revision'])
+            yield event
 
     def transcribe(self, raw, mime, *, confirmed, revision=None):
         config = self._configuration(revision)
         if confirmed is not True or not config['voice_enabled']:
-            raise Fault('voice_disabled', 'Ative a transcrição e confirme o envio da gravação à OpenAI.', 403)
+            raise Fault('voice_disabled', 'Ative a transcrição e confirme o envio da gravação ao serviço de IA.', 403)
         # MediaRecorder containers only. Filename/MIME are server-selected from magic.
         if not 64 <= len(raw) <= 8_000_000:
             raise Fault('audio_size', 'Grave um áudio de até 8 MB.', 413)
@@ -241,10 +165,8 @@ class AI:
             extension, media = 'ogg', 'audio/ogg'
         else:
             raise Fault('invalid_audio', 'Formato de gravação não suportado.', 422)
-        result = self._post('audio/transcriptions', config['api_key'],
-                            files={'file': ('gravacao.'+extension, raw, media)},
-                            data={'model': config['transcription_model'], 'language': 'pt'})
-        text = result.get('text')
+        text = self._provider(config['provider']).transcribe(config, raw, extension, media)
+        self._configuration(config['revision'])
         if not isinstance(text, str) or len(text) > 8000:
             raise Fault('invalid_transcript', 'A transcrição não pôde ser usada. Grave uma mensagem menor.', 502)
         return {'text': text, 'executed': False}

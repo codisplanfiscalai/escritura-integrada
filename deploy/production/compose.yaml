@@ -456,7 +456,7 @@
       ]
     },
     "assistant-core": {
-      "image": "ghcr.io/wkarts/argws-assistant-core@sha256:08158d8c2b4913b373bc974ed368697a0afc9495be4fddf1635ea8ea213c046a",
+      "image": "ghcr.io/wkarts/argws-assistant-core@sha256:42f3cbe4a1bd50fadf7922642cdc1bf17d9c043d2b68519f93da6cae1b3b2e43",
       "pull_policy": "missing",
       "init": true,
       "user": "10001:10001",
