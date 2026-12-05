@@ -91,6 +91,16 @@ class AssistantDistributionTests(unittest.TestCase):
                 distribution.prepare_image(self.root)
         run.assert_not_called()
 
+    def test_sdk_version_is_validated_without_pinning_an_obsolete_release(self):
+        self.lock['sdk'] = '0.7.1'
+        self.write_lock()
+        self.assertEqual(distribution.lock(self.root)['sdk'], '0.7.1')
+        for invalid in ('', 'latest', '0.7', '0.7.1-unknown'):
+            self.lock['sdk'] = invalid
+            self.write_lock()
+            with self.assertRaises(ValueError):
+                distribution.lock(self.root)
+
     def test_offline_reference_matches_the_exported_version(self):
         self.assertEqual(distribution.offline_reference(self.root),
                          'ghcr.io/wkarts/argws-assistant-core:0.7.0')

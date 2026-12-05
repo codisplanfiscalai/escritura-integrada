@@ -298,5 +298,5 @@ function transfer(url,options={}){
   if(signal?.aborted){cancel();return;}signal?.addEventListener('abort',cancel,{once:true});xhr.send(options.body);
  });
 }
-window.ARGWSOperator={version:'0.7.0',mount,transfer};
+window.ARGWSOperator={version:'0.7.1',mount,transfer};
 })();

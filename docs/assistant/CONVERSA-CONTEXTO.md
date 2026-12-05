@@ -1,4 +1,4 @@
-# Conversa progressiva e contexto — Assistant Core 0.7.0
+# Conversa progressiva e contexto — Assistant Core 0.7.1
 
 A janela compartilhada do Core pode ser movida pelo cabeçalho, redimensionada pelo canto inferior e expandida/restaurada. Alt + setas move ou redimensiona nos controles correspondentes; Esc fecha. A interface usa cinza claro, hierarquia de mensagens, formatação segura e controles de anexos/voz junto ao campo de conversa.
 

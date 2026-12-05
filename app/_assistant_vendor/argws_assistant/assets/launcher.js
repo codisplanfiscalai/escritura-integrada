@@ -19,5 +19,5 @@ function mount(container,options={}){
  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 40 40');svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','1.8');svg.setAttribute('aria-hidden','true');
  for(const [name,attrs]of [['rect',{x:6,y:10,width:28,height:23,rx:9}],['path',{d:'M20 6v4M3 19v6M37 19v6M15 27h10'}],['circle',{cx:14,cy:19,r:2}],['circle',{cx:26,cy:19,r:2}],['circle',{cx:20,cy:5,r:1.7}]]){const part=document.createElementNS(ns,name);for(const[k,v]of Object.entries(attrs))part.setAttribute(k,String(v));svg.append(part);}b.append(svg);container.append(b);const handler=bind(b,options);return{...handler,element:b,destroy(){handler.destroy();b.remove();}};
 }
-window.ARGWSLauncher={version:'0.7.0',bind,mount};
+window.ARGWSLauncher={version:'0.7.1',bind,mount};
 })();

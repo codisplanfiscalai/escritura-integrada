@@ -1,7 +1,7 @@
 # Parâmetros e tempo real do agente
 
-O pacote adota o SDK 0.7.0 e a imagem candidata validada na PR #10 do núcleo,
-fixada por digest. A aplicação usa a mesma revisão no SDK e no serviço de IA.
+O pacote adota o SDK 0.7.1 publicado depois do merge da PR #13 do núcleo,
+com imagem fixada por digest. A aplicação usa a mesma revisão no SDK e no serviço de IA.
 A integração mantém as permissões, a sessão e o contexto nativos.
 
 - Lista de modelos consultada com a credencial da instalação, busca e seleção
@@ -17,10 +17,10 @@ A integração mantém as permissões, a sessão e o contexto nativos.
 
 ## Origem e integridade
 
-- Núcleo: `5c62d471a83ce97a9e0e994cdac49a2f2b3f84c6`.
-- Imagem: `ghcr.io/wkarts/argws-assistant-core@sha256:42f3cbe4a1bd50fadf7922642cdc1bf17d9c043d2b68519f93da6cae1b3b2e43`.
-- Hash agregado do SDK: `158d304f1396bfccafd9d5fab0d0890f23b53ff1f7c5fa711226b4ac99513b81`.
-- CI do núcleo: https://github.com/wkarts/ARGWS-Assistant-CORE/actions/runs/47555016159
+- Núcleo: `f8383104d46f2c57c8f2577520dca989184a3dc0`.
+- Imagem: `ghcr.io/wkarts/argws-assistant-core@sha256:07ec7e1babd9a759e14eaa1c240c1057ec7b15084d7d77387d449c2a29b102bc`.
+- Hash agregado do SDK: `4a05c383d63f5e05249fc3e0dbff4ecb2a2b6aa39f2755a8254f505b5e48467b`.
+- CI do núcleo: https://github.com/wkarts/ARGWS-Assistant-CORE/actions/runs/47563124444
 
 ## Limites das provas
 
@@ -34,3 +34,11 @@ A aprovação de merge continua separada da validação e abertura das PRs.
 O CI do núcleo passou com 100 testes Python, navegador desktop/celular e imagem Docker.
 Na aplicação: 17 testes do adaptador aprovados (12 casos legados ignorados), 9 testes de distribuição e compilação Vue aprovados.
 O teste integrado validou três mensagens consecutivas, anexos e transcrição automática no rascunho em desktop e celular, preservando o texto já digitado.
+
+## Correção da interface antiga em uma aplicação atualizada
+
+O SDK 0.7.1 serve JavaScript e CSS do pacote da aplicação, sem buscar arquivos do serviço privado antigo. A configuração confere a versão do serviço com a do SDK. Na atualização, o Compose instalado precisa receber o digest desta release; pull/reinício de uma referência antiga não atualiza o agente. A verificação final exige recarregar a aplicação e conferir os recursos no chat.
+
+Origem: Core `f8383104d46f2c57c8f2577520dca989184a3dc0`; 124 testes Python e CI de navegador/Docker aprovados. README e manuais incluídos no conhecimento do agente atualizados. As provas automatizadas não significam que a instalação de um cliente já tenha sido atualizada.
+
+Validação local da atualização: 27 testes de adaptador/distribuição aprovados e 17 casos legados ignorados; 34 testes de distribuição/infraestrutura aprovados; compilação Vue aprovada. CI integrado e publicação são conferidos na PR correspondente.

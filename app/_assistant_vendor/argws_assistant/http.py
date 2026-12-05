@@ -276,21 +276,13 @@ def install(app, prefix, resolve_request, store_and_resolver):
     def asset(asset: str):
         if asset not in {'operator.js', 'operator.css', 'launcher.js', 'settings.js'}:
             raise Fault('asset_missing', 'Recurso não encontrado.', 404)
-        from .gateway import KEY_PATH
-        if KEY_PATH.parent.is_dir():
-            from .gateway_client import Gateway
-            try:
-                store, _ = store_and_resolver()
-                content = Gateway(store).request('/internal/assets/'+asset, binary=True)
-                return Response(content, media_type='text/javascript' if asset.endswith('.js') else 'text/css',
-                                headers={'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff'})
-            except Fault:
-                # Keep the avatar/error UI available when the service is down.
-                # Inference never silently falls back to another provider.
-                pass
+        # UI and host API are one reviewed SDK. A running, older OCI service must
+        # never replace these assets after the host application has been updated.
+        from . import __version__
         return FileResponse(Path(__file__).parent/'assets'/asset,
             media_type='text/javascript' if asset.endswith('.js') else 'text/css',
-            headers={'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff'})
+            headers={'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff',
+                     'X-Assistant-SDK': __version__})
 
     async def work_commands():
         while True:
