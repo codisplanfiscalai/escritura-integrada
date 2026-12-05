@@ -2,7 +2,7 @@
 DOCUMENTS = [{'path': 'README.md',
   'title': 'Visão geral do Escriture',
   'modules': ['all'],
-  'version': 'a909d80b506f805e943e56dc6453e6f7d4090e3685bebe18213d8d8d086a941a',
+  'version': '08e715ef17099e50610a2989dd366cbb6c362b5ed3e55d9aaad0792b75566b5a',
   'text': '# Escritura Integrada\n'
           '\n'
           'Aplicação única de escrituração fiscal, contábil e financeira para o escritório. Empresa ativa e exercício '
@@ -47,9 +47,11 @@ DOCUMENTS = [{'path': 'README.md',
           '\n'
           '## Instalar no Windows ou macOS\n'
           '\n'
-          'Os instaladores desktop são publicados na [release '
-          'estável](https://github.com/codisplanfiscalai/escritura-integrada/releases/latest). O canal `develop` '
-          'publica as imagens e os pacotes Docker, sem gerar binários desktop:\n'
+          'Os instaladores desktop constam nos assets da [release '
+          'estável](https://github.com/codisplanfiscalai/escritura-integrada/releases/latest) e da [pré-release de '
+          'desenvolvimento](https://github.com/codisplanfiscalai/escritura-integrada/releases/tag/develop). A política '
+          'atual publica binários Windows/macOS, pacotes Docker e imagens GHCR também em `develop`, após os testes '
+          'completos:\n'
           '\n'
           '- Windows x64: `EscrituraIntegrada-<versão>-windows-x64-setup.exe`, com atualização da mesma instalação, '
           'backup e migração da distribuição portátil. O ZIP continua disponível.\n'
@@ -139,10 +141,11 @@ DOCUMENTS = [{'path': 'README.md',
           'Exemplo: com `main` em `0.4.0`, desenvolvimento publica `0.4.1-dev.N`. Ao promover `0.4.1` para a linha '
           'estável, desenvolvimento avança para pelo menos `0.4.2-dev.N`.\n'
           '\n'
-          'O pipeline calcula a versão, sincroniza os manifests, testa o núcleo e a interface, constrói as imagens (e '
-          'os pacotes Windows/macOS apenas em `main`), executa os respectivos smokes e publica assets com manifestos e '
-          'SHA-256. A pré-release atualiza o mesmo marcador; releases estáveis não são reescritas. Uma publicação '
-          'estável sincroniza a versão de desenvolvimento e solicita explicitamente seu novo workflow.\n'
+          'O pipeline calcula a versão, sincroniza os manifests, testa o núcleo e a interface, constrói os pacotes '
+          'Windows/macOS e as imagens conforme a [política de entrega versionada](scripts/ci/delivery_policy.py), '
+          'executa os respectivos smokes e publica assets com manifestos e SHA-256. A pré-release atualiza o mesmo '
+          'marcador; releases estáveis não são reescritas. Uma publicação estável sincroniza a versão de '
+          'desenvolvimento e solicita explicitamente seu novo workflow.\n'
           '\n'
           'Workflows:\n'
           '\n'
