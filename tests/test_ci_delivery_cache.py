@@ -294,6 +294,8 @@ class ImmutableReuseTests(unittest.TestCase):
             for path in ('docker', 'app', 'frontend', 'scripts'):
                 shutil.copytree(ROOT / path, root / path, ignore=shutil.ignore_patterns('__pycache__','node_modules','dist'))
             for path in ('Dockerfile', '.dockerignore', 'VERSION', 'requirements.txt'): shutil.copy2(ROOT / path, root / path)
+            (root/'deploy').mkdir()
+            shutil.copy2(ROOT/'deploy/assistant-image.lock.json', root/'deploy/assistant-image.lock.json')
             def plan(): return image_plan((root/'VERSION').read_text().strip(), 'develop', 'a'*40, root=root)['images']
             before = plan()
             data = root/'app/data/account-plan-default.json'; data.write_bytes(data.read_bytes()+b'\n')
@@ -302,6 +304,12 @@ class ImmutableReuseTests(unittest.TestCase):
             before = after
             source = root/'app/sped_generator/api.py'; source.write_bytes(source.read_bytes()+b'\n# input fixture\n')
             after = plan(); self.assertNotEqual(before['app']['content_id'], after['app']['content_id'])
+            before = after
+            core = root/'deploy/assistant-image.lock.json'
+            dependency = json.loads(core.read_text()); dependency['image'] = 'ghcr.io/wkarts/argws-assistant-core@sha256:'+'f'*64
+            core.write_text(json.dumps(dependency))
+            after = plan(); self.assertNotEqual(before['app']['content_id'], after['app']['content_id'])
+            for name in ('base','redis','postgres','mysql','minio','pgadmin'): self.assertEqual(before[name]['content_id'], after[name]['content_id'])
             before = after
             lock = root/'docker/runtime.lock'; lock.write_bytes(lock.read_bytes()+b'\n# cache-invalidation fixture\n')
             after = plan()
