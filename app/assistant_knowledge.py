@@ -1174,7 +1174,7 @@ DOCUMENTS = [{'path': 'README.md',
  {'path': 'docs/assistant/ENTREGA.md',
   'title': 'Cobertura comprovada e limitações do adaptador',
   'modules': ['all'],
-  'version': '9c572fe099e3860cc543b0953103f2311dfa4ec6f34a78733af3bc29f7731363',
+  'version': 'e270b893ef50934380db36081ecd76e4fbda65bbc6b6315c1cd1a49f38b6e714',
   'text': '# Assistente integrado — revisão de operação por pedido\n'
           '\n'
           'Esta revisão corrige os bloqueios observados na conversa e amplia o catálogo para **60 ferramentas '
@@ -1195,7 +1195,7 @@ DOCUMENTS = [{'path': 'README.md',
           'transação e download. Resultados de outro destino permanecem privados na conversa que os solicitou; links '
           'também revalidam o destino. O registro oficial segue as ACLs nativas.\n'
           '\n'
-          'A leitura de resultados pela OpenAI é autorizada uma vez por conversa, com revogação, e depende da '
+          'A leitura de resultados pelo serviço de IA é autorizada uma vez por conversa, com revogação, e depende da '
           'configuração administrativa da instalação. Mudança nessa configuração invalida o consentimento anterior. '
           'Originais não são enviados. Aprovar leitura não autoriza escrita; cada gravação exige a versão exata da '
           'prévia. A IA permanece opcional e desativada em instalações novas.\n'
@@ -1223,7 +1223,7 @@ DOCUMENTS = [{'path': 'README.md',
           '\n'
           '## Distribuição integrada\n'
           '\n'
-          'Dependência desta atualização: **Assistant Core 0.6.1**. `app/_assistant_vendor/core.lock.json` registra a '
+          'Dependência desta atualização: **Assistant Core 0.7.0**. `app/_assistant_vendor/core.lock.json` registra a '
           'revisão exata e a integridade por arquivo; `deploy/assistant-image.lock.json` fixa a imagem publicada da '
           'mesma revisão. O SDK foi empacotado a partir do código exato aprovado no Core, com hashes conferidos. '
           'Consulte [CONVERSA-CONTEXTO.md](CONVERSA-CONTEXTO.md) para as melhorias do chat. Protocolo de transporte '
@@ -1273,8 +1273,8 @@ DOCUMENTS = [{'path': 'README.md',
  {'path': 'docs/assistant/IA-API.md',
   'title': 'Chat, anexos, voz e privacidade do assistente',
   'modules': ['all'],
-  'version': 'e35b37a702d3289df576597673a678c3196b04bde53be481f30789ae9098d8c9',
-  'text': '# Assistente por API — Core 0.6.1\n'
+  'version': '4de9f2ecd0ea0d116b599fce1cfe78e2a828a24397472b4646f64973ea6395f8',
+  'text': '# Assistente por API — Core 0.7.0\n'
           '\n'
           'O avatar móvel permanece disponível na aplicação autenticada. Clique para conversar;\n'
           'arraste para reposicionar; Alt + setas também move e ESC fecha o chat. O botão +\n'
@@ -1283,11 +1283,12 @@ DOCUMENTS = [{'path': 'README.md',
           '\n'
           '## Configuração\n'
           '\n'
-          'Abra Sistema → Assistente · IA com perfil administrador. Informe a chave OpenAI,\n'
+          'Abra Sistema → Assistente · IA com perfil administrador. Informe a chave da API,\n'
           'o identificador do modelo com acesso no projeto e ative a conversa. Configure voz,\n'
           'limite de resposta e compartilhamento de dados conforme necessário. Salvar não\n'
           'consome API. A chave não retorna ao navegador; o Core a armazena cifrada.\n'
-          'Somente a OpenAI está implementada. Não é login da assinatura ChatGPT.\n'
+          'A integração de IA atual usa a credencial da API. Novos provedores dependem de adaptadores instalados no '
+          'núcleo.\n'
           '\n'
           'Mensagens digitadas seguem para a API quando ativada. Anexos originais permanecem\n'
           'na aplicação. Para a IA ler análises/resultados privados, o administrador deve\n'
@@ -1318,9 +1319,9 @@ DOCUMENTS = [{'path': 'README.md',
           '\n'
           'O pacote offline de imagens do Escriture inclui a imagem do Core. Após docker load,\n'
           'use compose.yaml com compose.offline.yaml, o .env do pacote e --pull never; mantenha\n'
-          'os arquivos lado a lado. O serviço inicia sem registro/Hub. Conversa GPT e voz\n'
+          'os arquivos lado a lado. O serviço inicia sem registro/Hub. Conversa com IA e voz\n'
           'precisam da API online. O perfil local pode manter operações manuais e propostas,\n'
-          'mas não fornece um modelo GPT offline.\n'
+          'mas não fornece um modelo de IA offline.\n'
           '\n'
           'Backup/restauração precisa cobrir banco/arquivos do host e ambos os volumes do Core.\n'
           'O backup nativo do host ainda não inclui automaticamente os volumes OCI; faça uma\n'
@@ -1335,7 +1336,7 @@ DOCUMENTS = [{'path': 'README.md',
           'as rotinas ainda sem ferramenta. O catálogo avançado fica em Mais opções, fora\n'
           'da conversa principal. O contrato legado v1 permanece compatível.\n'
           '\n'
-          'Os testes usam protocolo OpenAI controlado, documentos fictícios e serviços nativos.\n'
+          'Os testes usam protocolo da API controlado, documentos fictícios e serviços nativos.\n'
           'Não houve chave real, consumo pago, emissão, transmissão fiscal ou deploy real.\n'
           'A qualidade de um modelo real ainda depende de homologação autorizada na instalação.\n'
           '\n'
@@ -1343,7 +1344,31 @@ DOCUMENTS = [{'path': 'README.md',
           'capacidades nativas.\n'
           '\n'
           'Veja [CONVERSA-CONTEXTO.md](CONVERSA-CONTEXTO.md) para resposta progressiva, movimento e redimensionamento '
-          'da conversa.\n'},
+          'da conversa.\n'
+          '\n'
+          '## Seleção do modelo nos parâmetros\n'
+          '\n'
+          'Informe a chave da API e use **Atualizar lista de modelos**. Escolha em **Modelo do agente** o '
+          'identificador que será usado nas conversas e salve. A lista vem da API com os modelos disponíveis para a '
+          'credencial; é possível buscar pelo nome. Para voz, selecione separadamente o modelo de transcrição. A '
+          'consulta não salva a chave em edição nem ativa a IA.\n'
+          '\n'
+          'O modelo salvo é usado exatamente nas próximas respostas, inclusive após reinício. Uma falha na lista '
+          'preserva a seleção. Um modelo anteriormente salvo e ausente na consulta permanece identificado; não há '
+          'troca automática. Escolha um modelo compatível com a finalidade, pois o catálogo também pode incluir '
+          'modelos de imagem, áudio e outras modalidades. A janela aberta atualiza a indicação do modelo após a '
+          'alteração.\n'
+          '\n'
+          '## Envio e voz\n'
+          '\n'
+          'Ao enviar, a mensagem aparece imediatamente e permanece visível durante a atualização do histórico. O chat '
+          'acompanha a resposta sem precisar fechar a janela. Os anexos mostram progresso e tempo de envio; a '
+          'confirmação aparece depois da validação.\n'
+          '\n'
+          'Clique no microfone para gravar. A tela informa o estado e o tempo decorrido. Ao escolher **Concluir '
+          'gravação**, o agente transcreve automaticamente e acrescenta o texto ao campo da mensagem, mantendo o '
+          'rascunho existente. Revise e use **Enviar**. **Descartar** encerra a gravação; durante a transcrição, '
+          'cancela o acompanhamento e impede que um resultado atrasado seja inserido.\n'},
  {'path': 'docs/NF_STOCK.md',
   'title': 'NF-Stock: sincronização documental',
   'modules': ['fiscal'],
@@ -3076,7 +3101,7 @@ DOCUMENTS = [{'path': 'README.md',
  {'path': 'docs/assistant/OPERACAO-POR-PEDIDO.md',
   'title': 'Operações por empresa e competência; acervo sincronizado e confirmação',
   'modules': ['all'],
-  'version': '13b9559dabd20bffa4d1796dc3e93a382390ebe7c102d83ed1667ca27fc3d22d',
+  'version': '50872b13527b6f1c1a05af7783bea264a0103d811adab22bc41de10c1d3ebf72',
   'text': '# Conversa e operações por empresa e competência\n'
           '\n'
           'O contexto mostrado no avatar acompanha a aplicação: mês sugerido ou competência\n'
@@ -3104,7 +3129,7 @@ DOCUMENTS = [{'path': 'README.md',
           'versões conflitantes, cancelamento ou competência fechada continuam pendências\n'
           'nativas. Não se inferem enquadramentos fiscais nem se criam títulos financeiros.\n'
           '\n'
-          'O compartilhamento de resultados com OpenAI é uma escolha revogável por conversa,\n'
+          'O compartilhamento de resultados com o serviço de IA é uma escolha revogável por conversa,\n'
           'desativada inicialmente e subordinada à configuração da instalação. Não reenvia\n'
           'originais. Alterar a configuração de IA invalida a escolha anterior. Gravação exige\n'
           'aprovar a versão exata da prévia mesmo quando a leitura foi autorizada.\n'
@@ -3134,8 +3159,8 @@ DOCUMENTS = [{'path': 'README.md',
  {'path': 'docs/assistant/CONVERSA-CONTEXTO.md',
   'title': 'Conversa progressiva, janela móvel e contexto compartilhado',
   'modules': ['all'],
-  'version': 'c0b4e5abf28579647d78801032b460c8503bcbe280776a07726090297ef9ca97',
-  'text': '# Conversa progressiva e contexto — Assistant Core 0.6.1\n'
+  'version': '370b537f62c24a04a8692b5002b4cb8e2df2731655af44a6930b476f6a7cd13f',
+  'text': '# Conversa progressiva e contexto — Assistant Core 0.7.0\n'
           '\n'
           'A janela compartilhada do Core pode ser movida pelo cabeçalho, redimensionada pelo canto inferior e '
           'expandida/restaurada. Alt + setas move ou redimensiona nos controles correspondentes; Esc fecha. A '
@@ -3157,9 +3182,9 @@ DOCUMENTS = [{'path': 'README.md',
           '\n'
           'A homologação usa banco nativo e documentos fictícios. `scripts/qa_assistant_embedded.py` inicia o worker '
           'real do chat e confere três envios seguidos no desktop/celular, movimento, tamanho, upload, prévia '
-          'editável, Escape e isolamento ao trocar competência. A API OpenAI é uma fixture de protocolo, sem chave '
-          'real ou cobrança. `tests/test_assistant_workflows.py` continua validando consultas, escrituração, correção '
-          'e livros pelos serviços oficiais. O CI executa também PostgreSQL e pacote Docker integrado.\n'
+          'editável, Escape e isolamento ao trocar competência. A API de IA é uma fixture de protocolo, sem chave real '
+          'ou cobrança. `tests/test_assistant_workflows.py` continua validando consultas, escrituração, correção e '
+          'livros pelos serviços oficiais. O CI executa também PostgreSQL e pacote Docker integrado.\n'
           '\n'
           'SDK e imagem são fixados na mesma revisão; veja `deploy/assistant-image.lock.json` e '
           '`app/_assistant_vendor/core.lock.json`. Atualizar o pacote preserva os dados privados e os serviços '

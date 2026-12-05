@@ -46,7 +46,7 @@ class Gateway:
                                 'provider_response_size', 'invalid_model_call', 'ai_step_limit', 'ai_context_limit',
                                 'revision_conflict', 'configuration_required', 'invalid_configuration', 'invalid_key',
                                 'invalid_model', 'provider_unavailable', 'voice_disabled', 'audio_size', 'invalid_audio',
-                                'invalid_transcript', 'installation_mismatch', 'rate_limit'}
+                                'invalid_transcript', 'invalid_model_catalog', 'installation_mismatch', 'rate_limit'}
                         if (isinstance(problem, dict) and problem.get('code') in safe and
                                 isinstance(problem.get('detail'), str) and len(problem['detail']) <= 500):
                             raise Fault(problem['code'], problem['detail'], response.status_code)
@@ -63,6 +63,9 @@ class Gateway:
 
     def configure(self, data):
         return self.request('/internal/ai/settings', 'PUT', data)
+
+    def models(self, data):
+        return self.request('/internal/ai/models', 'POST', data)
 
     def turn(self, *, on_event=None, **data):
         if on_event is None:

@@ -9,7 +9,8 @@ from uuid import uuid4
 from .contracts import Fault, canonical, fingerprint
 
 INSTRUCTIONS = '''Você é o assistente integrado à aplicação. Converse em português do Brasil,
-com clareza e naturalidade. Entenda o objetivo, use as ferramentas disponíveis e pergunte
+com clareza e naturalidade. Apresente-se como assistente da aplicação e evite marcas
+de provedores na apresentação. Entenda o objetivo, use as ferramentas disponíveis e pergunte
 somente pelos dados que faltam. Use search_manual para explicar fluxos do sistema e cite
 o título, caminho e versão das fontes retornadas. Não afirme conhecer rotinas sem evidência.
 O catálogo contém somente as operações autorizadas neste contexto. Use search_operations
@@ -53,7 +54,7 @@ def respond(engine, context, text, attachments=(), *, client_key=None, share_dat
     ai = engine.host.ai
     config = ai.settings()
     if not config.get('enabled') or not config.get('configured'):
-        raise Fault('ai_not_configured', 'Configure a API da OpenAI nas configurações do assistente para iniciar a conversa.', 503)
+        raise Fault('ai_not_configured', 'Configure o modelo e a credencial nos parâmetros do assistente para iniciar a conversa.', 503)
     if type(share_data) is not bool or (share_data and not config.get('allow_data')):
         raise Fault('external_data_disabled', 'O envio de dados dos módulos à IA está desativado.', 403)
     if not isinstance(text, str) or not 1 <= len(text.strip()) <= 8000 or len(attachments) > 100:
@@ -94,7 +95,7 @@ def respond(engine, context, text, attachments=(), *, client_key=None, share_dat
             raise Fault('turn_in_progress', 'Aguarde a resposta da mensagem anterior.', 409)
         conn.execute("UPDATE objects SET state='running',updated_at=? WHERE id=?", (time.time(), turn['id']))
     engine.store.create(context, 'message', {'conversation': conversation, 'role': 'user', 'text': text.strip(),
-        'attachments': list(attachments), 'share_data': share_data, 'turn': turn['id']}, dedupe=key)
+        'attachments': list(attachments), 'share_data': share_data, 'turn': turn['id'], 'client_key': key}, dedupe=key)
     operations, citations, analyses, tool_errors, accesses = [], [], [], [], []
     buffered, last_emit = '', 0
     def emit(event):
@@ -248,7 +249,7 @@ def respond(engine, context, text, attachments=(), *, client_key=None, share_dat
                 if len(encoded) > 24000:
                     encoded = canonical({'partial': True, 'detail': 'Resultado extenso disponível integralmente nos cartões da aplicação.',
                                          'excerpt_as_data': encoded[:20000]})
-                messages.append({'type': 'function_call_output', 'call_id': call['id'], 'output': encoded})
+                messages.append({'role': 'tool', 'call_id': call['id'], 'content': encoded})
         if not answer:
             answer = 'Confira os resultados e as propostas abaixo. Diga como deseja continuar.'
     except Fault as exc:
@@ -263,7 +264,7 @@ def respond(engine, context, text, attachments=(), *, client_key=None, share_dat
         engine._visible(context, 'message', {'role': 'assistant', 'operations': operations,
                                              'accesses': accesses, 'analyses': analyses})
         message = engine.store.create(context, 'message', {'conversation': conversation, 'role': 'assistant',
-            'text': answer, 'model': model, 'provider': 'openai', 'operations': list(dict.fromkeys(operations)),
+            'text': answer, 'model': model, 'provider': config.get('provider', ''), 'operations': list(dict.fromkeys(operations)),
             'sources': list({canonical(s): s for s in citations}.values()), 'analyses': analyses,
             'share_data': share_data, 'error': error, 'tool_errors': tool_errors, 'accesses': accesses,
             'turn': turn['id'], 'executed': False})

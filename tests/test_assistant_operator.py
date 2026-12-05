@@ -55,6 +55,23 @@ class OperatorTests(unittest.TestCase):
         self.assertEqual(200, response.status_code, response.text)
         self.assertTrue(response.json()['configured'])
         self.assertNotIn('test-not-real-key', response.text)
+        import httpx
+        ai = self.app.state.assistant_operator.ai
+        observed = []
+        def models(request):
+            observed.append(request)
+            self.assertEqual('GET', request.method)
+            self.assertEqual('/v1/models', request.url.path)
+            return httpx.Response(200, json={'data': [{'id': 'selected-agent-model'}]})
+        ai.transport = httpx.MockTransport(models)
+        before = ai.settings()
+        models_path = '/api/system/assistant/models'
+        catalog = self.client.post(models_path, json={'revision': before['revision']})
+        self.assertEqual(200, catalog.status_code, catalog.text)
+        self.assertEqual([{'id': 'selected-agent-model'}], catalog.json()['items'])
+        self.assertEqual('no-store', catalog.headers['cache-control'])
+        self.assertEqual(before, ai.settings())
+        self.assertNotIn('test-not-real-key', catalog.text)
         created = self.client.post('/api/users', json={'username': 'reader-ai', 'password': 'Senha-ficticia-reader-123!',
             'role': 'custom', 'company_ids': [self.a['id']], 'permissions': []})
         self.assertEqual(201, created.status_code, created.text)
@@ -62,6 +79,8 @@ class OperatorTests(unittest.TestCase):
             login = peer.post('/api/login', json={'username': 'reader-ai', 'password': 'Senha-ficticia-reader-123!'}).json()
             peer.headers.update({'X-CSRF-Token': login['csrf_token']})
             self.assertEqual(403, peer.get(path).status_code)
+            self.assertEqual(403, peer.post(models_path, json={'revision': before['revision']}).status_code)
+            self.assertEqual(1, len(observed))
             self.assertEqual(403, peer.put(path, json={'revision': 1, 'enabled': False}).status_code)
         self.assertTrue(self.client.get(path).json()['enabled'])
 
@@ -71,7 +90,7 @@ class OperatorTests(unittest.TestCase):
                 (self.a['id'], 'reception-company-preferences-v1', 'defaults', 'test',
                  json.dumps({'version': 1, 'nfe_environment': 'production', 'nfse_environment': 'production'}), '2026-11-01'))
         catalog = self.request('/catalog')
-        self.assertEqual('0.6.1', catalog['core_version'])
+        self.assertEqual('0.7.0', catalog['core_version'])
         self.assertFalse(catalog['remote_provider_enabled'])
         self.assertEqual('production', catalog['context']['environment'])
         raw = (Path(__file__).parent/'fixtures/nfe_ficticia.xml').read_bytes()

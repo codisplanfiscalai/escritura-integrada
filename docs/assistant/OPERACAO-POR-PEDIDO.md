@@ -25,7 +25,7 @@ são identificados; regra de CFOP ausente, recebimento incerto, XML incompleto,
 versões conflitantes, cancelamento ou competência fechada continuam pendências
 nativas. Não se inferem enquadramentos fiscais nem se criam títulos financeiros.
 
-O compartilhamento de resultados com OpenAI é uma escolha revogável por conversa,
+O compartilhamento de resultados com o serviço de IA é uma escolha revogável por conversa,
 desativada inicialmente e subordinada à configuração da instalação. Não reenvia
 originais. Alterar a configuração de IA invalida a escolha anterior. Gravação exige
 aprovar a versão exata da prévia mesmo quando a leitura foi autorizada.

@@ -79,7 +79,7 @@
 .argws-extras{position:absolute;inset:79px 0 0;background:#f5f7f9;z-index:4;overflow:auto;padding:18px}
 .argws-extras h3{font-size:14px;margin:18px 0 9px}
 .argws-extras form{margin:14px 0}
-.argws-operator input:not([type=checkbox]),.argws-operator select,.argws-settings input:not([type=checkbox]){max-width:100%;width:100%;border:1px solid #d5dfe6;border-radius:8px;padding:9px;background:#fff;color:inherit;font:inherit}
+.argws-operator input:not([type=checkbox]),.argws-operator select,.argws-settings input:not([type=checkbox]),.argws-settings select{max-width:100%;width:100%;border:1px solid #d5dfe6;border-radius:8px;padding:9px;background:#fff;color:inherit;font:inherit}
 .argws-operator label{font-size:12px}
 .argws-operator fieldset{margin:10px 0;padding:10px;border:1px solid #dfe6eb;border-radius:9px;min-width:0}
 .argws-operator legend{font-size:12px;color:#607683}
@@ -87,7 +87,7 @@
 .argws-editor label{display:block;margin:7px 0}
 .argws-operator .argws-resize{position:absolute;bottom:0;right:0;width:20px;height:20px;min-height:0;padding:0;border:0;border-radius:0;background:transparent;color:#9babb4;font-size:14px;cursor:nwse-resize;touch-action:none;z-index:5}
 .argws-operator .argws-jump{position:absolute;bottom:200px;left:50%;transform:translateX(-50%);z-index:3;border-radius:20px;background:white;box-shadow:0 3px 16px #24343e18;font-size:11px;padding:6px 12px}
-.argws-settings{font:14px/1.5 system-ui,sans-serif;max-width:640px;margin:0 auto;color:#233541}.argws-settings label{display:block;margin:14px 0}.argws-settings input:not([type=checkbox]){display:block;margin-top:5px}.argws-settings .argws-check{display:flex}.argws-settings .argws-note{color:#657580}.argws-settings button{margin-right:8px}.argws-settings h2{font-size:20px}
+.argws-settings{font:14px/1.5 system-ui,sans-serif;max-width:640px;margin:0 auto;color:#233541}.argws-settings label{display:block;margin:14px 0}.argws-settings input:not([type=checkbox]),.argws-settings select{display:block;margin-top:5px}.argws-settings .argws-check{display:flex}.argws-settings .argws-note{color:#657580}.argws-settings button{margin-right:8px}.argws-settings h2{font-size:20px}
 .argws-launcher{position:fixed;right:20px;bottom:18px;z-index:81;width:58px;height:58px;border:1px solid #c4cfd9;border-radius:50%;display:grid;place-items:center;background:#edf1f4;color:#36586d;box-shadow:0 4px 18px #293e5233;cursor:grab;touch-action:none;user-select:none;padding:9px}.argws-launcher svg{width:36px;height:36px;pointer-events:none}.argws-launcher:active{cursor:grabbing}.argws-launcher:disabled{opacity:.5;cursor:wait}.argws-launcher::after{content:'Assistente';position:absolute;right:65px;padding:4px 8px;border-radius:6px;background:#edf1f4;box-shadow:0 1px 7px #293e521a;color:#36586d;font:12px system-ui,sans-serif;opacity:0;pointer-events:none}.argws-launcher:hover::after,.argws-launcher:focus-visible::after{opacity:1}
 .argws-launcher{z-index:83}
 @keyframes argws-pulse{0%,100%{opacity:.35;transform:scale(.85)}50%{opacity:1;transform:scale(1.1)}}
@@ -95,3 +95,13 @@
 @media(max-width:600px){.argws-dock{right:8px;bottom:calc(78px + env(safe-area-inset-bottom));width:calc(100vw - 16px);max-height:calc(100dvh - 94px - env(safe-area-inset-bottom));height:calc(100dvh - 94px - env(safe-area-inset-bottom));border-radius:14px}.argws-chat-header{padding:10px 9px;gap:6px}.argws-chat-header .argws-avatar{width:30px;height:30px;font-size:21px}.argws-chat-header strong{font-size:14px}.argws-operator .argws-chat-header button{width:28px}.argws-messages{padding:18px 14px 8px}.argws-message.user{margin-left:28px}.argws-composer{padding:10px 12px 8px}.argws-launcher{right:14px;bottom:calc(14px + env(safe-area-inset-bottom));width:54px;height:54px}.argws-operator textarea{font-size:16px;min-height:58px}.argws-extras{inset:71px 0 0}.argws-compose-hint{display:none}.argws-operator .argws-resize{display:none}}
 @media(max-height:500px){.argws-dock{bottom:8px;max-height:calc(100dvh - 16px);height:calc(100dvh - 16px)}.argws-provider{display:none}.argws-share{margin-top:5px}.argws-operator textarea{min-height:48px}.argws-messages{padding-top:12px}.argws-chat-header{padding-top:8px;padding-bottom:8px}}
 @media print{.argws-operator,.argws-launcher{display:none!important}}
+
+.argws-model-catalog{background:#f3f4f5;border:1px solid #d5dfe6;padding:12px;margin-top:16px}.argws-model-catalog label{margin:0 0 10px}.argws-model-catalog .argws-note{margin-bottom:0}.argws-settings select{min-height:40px}
+
+.argws-pending>small:last-child{display:block;margin-top:7px;opacity:.75;font-size:10px}
+.argws-transfer,.argws-voice-preview{background:#f0f2f4;border:1px solid #d8dfe4;border-radius:8px;padding:10px;margin-bottom:9px;font-size:12px;overflow-wrap:anywhere;flex-shrink:0}
+.argws-transfer small{display:block;color:#60707b;margin-bottom:4px}.argws-transfer progress{display:block;width:100%;height:6px;margin-top:8px;accent-color:#496577}
+.argws-record-status{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:7px;font-weight:600}.argws-record-status time{font-variant-numeric:tabular-nums;white-space:nowrap}
+.argws-voice-preview[data-state=recording] .argws-record-status>span:before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:#b65c59;margin-right:7px;animation:argws-pulse 1.2s ease-in-out infinite}
+.argws-voice-preview[data-state=transcribing] .argws-record-status>span:before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:#4c758c;margin-right:7px;animation:argws-pulse 1.2s ease-in-out infinite}
+.argws-voice-preview button{margin:8px 7px 0 0}.argws-voice-preview small{color:#61717c;display:block}

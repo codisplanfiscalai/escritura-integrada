@@ -14,6 +14,7 @@ import threading
 import time
 from pathlib import Path
 from fastapi import Request
+from fastapi.responses import JSONResponse
 
 from ._assistant_vendor.argws_assistant.contracts import Context, Fault, Manifest, Operation, fingerprint
 from ._assistant_vendor.argws_assistant.engine import Engine
@@ -514,6 +515,9 @@ def register(app, core):
     @app.put('/api/system/assistant/settings')
     def ai_configure(data: dict, request: Request):
         return ai_administrator(request).configure(data)
+    @app.post('/api/system/assistant/models')
+    def ai_models(data: dict, request: Request):
+        return JSONResponse(ai_administrator(request).models(data), headers={'Cache-Control': 'no-store'})
     def resolve(request):
         cid = int(request.path_params['cid'])
         host = Host(runtime, {'session': digest(request.state.token.encode())})

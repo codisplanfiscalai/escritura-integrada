@@ -20,10 +20,15 @@ def main():
     import httpx
     fixture.app.state.assistant_operator.state()
     ai = fixture.app.state.assistant_operator.ai
-    ai.transport = httpx.MockTransport(lambda request: httpx.Response(200, json={
-        'status': 'completed', 'output': [{'type': 'message', 'role': 'assistant', 'content': [
-            {'type': 'output_text', 'text': 'Olá! Esta resposta valida o protocolo de conversa em homologação.'}]}]}))
-    ai.configure({'revision': 0, 'api_key': 'test-not-real-key', 'model': 'gpt-protocol-fixture', 'enabled': True})
+    def protocol(request):
+        if request.url.path == '/v1/audio/transcriptions':
+            return httpx.Response(200, json={'text': 'Transcrição de homologação para revisar.'})
+        if request.url.path == '/v1/models':
+            return httpx.Response(200, json={'data': [{'id': 'gpt-protocol-fixture'}, {'id': 'audio-protocol-fixture'}]})
+        return httpx.Response(200, json={'status': 'completed', 'output': [{'type': 'message', 'role': 'assistant',
+            'content': [{'type': 'output_text', 'text': 'Olá! Esta resposta valida o protocolo de conversa em homologação.'}]}]})
+    ai.transport = httpx.MockTransport(protocol)
+    ai.configure({'revision': 0, 'api_key': 'test-not-real-key', 'model': 'gpt-protocol-fixture', 'enabled': True, 'voice_enabled': True, 'transcription_model': 'audio-protocol-fixture'})
     sock = socket.socket()
     sock.bind(('127.0.0.1', 0))
     address = f'http://127.0.0.1:{sock.getsockname()[1]}'
@@ -47,9 +52,9 @@ def main():
             time.sleep(.04)
         assert server.started
         with sync_playwright() as runtime:
-            browser = runtime.chromium.launch(executable_path=sys.argv[1] if len(sys.argv)>1 else None, args=['--no-sandbox'])
+            browser = runtime.chromium.launch(executable_path=sys.argv[1] if len(sys.argv)>1 else None, args=['--no-sandbox', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'])
             for name, width in [('desktop', 1440), ('mobile', 390)]:
-                page = browser.new_page(viewport={'width': width, 'height': 900}, locale='pt-BR')
+                page = browser.new_page(viewport={'width': width, 'height': 900}, locale='pt-BR', permissions=['microphone'])
                 page.context.add_cookies([{'name': 'escritura_session', 'value': fixture.client.cookies['escritura_session'],
                     'url': address, 'httpOnly': True, 'sameSite': 'Strict'}])
                 errors, external, assistant_requests = [], [], []
@@ -104,6 +109,18 @@ def main():
                     assert pane.bounding_box()['x'] < before['x']
                     dialog.get_by_role('button', name='Redimensionar conversa', exact=True).press('Alt+ArrowLeft')
                     assert pane.bounding_box()['width'] < before['width']
+                draft = dialog.get_by_label('Mensagem para o assistente')
+                draft.fill('Texto já digitado.')
+                dialog.get_by_role('button', name='Gravar mensagem de voz', exact=True).click()
+                expect(dialog.get_by_text('Gravando', exact=True)).to_be_visible()
+                page.wait_for_timeout(400)
+                with page.expect_response(lambda response: response.url.endswith('/assistant/v2/transcriptions')) as transcription:
+                    dialog.get_by_role('button', name='Concluir gravação', exact=True).click()
+                assert transcription.value.status == 200, transcription.value.text()
+                expect(draft).to_have_value('Texto já digitado.\nTranscrição de homologação para revisar.')
+                expect(dialog.get_by_text('Pronto para enviar · revise o texto abaixo', exact=True)).to_be_visible()
+                expect(dialog.get_by_role('button', name='Enviar', exact=True)).to_be_enabled()
+                draft.fill('')
                 xml = (Path(__file__).resolve().parents[1]/'tests/fixtures/nfe_ficticia.xml').read_bytes()
                 xml = xml.replace(b'12345678000195', fixture.a['tax_id'].encode())
                 with page.expect_file_chooser() as chooser:
