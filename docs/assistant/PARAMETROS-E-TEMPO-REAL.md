@@ -18,7 +18,7 @@ A integração mantém as permissões, a sessão e o contexto nativos.
 ## Origem e integridade
 
 - Núcleo: `f8383104d46f2c57c8f2577520dca989184a3dc0`.
-- Imagem: `ghcr.io/wkarts/argws-assistant-core@sha256:07ec7e1babd9a759e14eaa1c240c1057ec7b15084d7d77387d449c2a29b102bc`.
+- Imagem de referência do SDK/testes/offline: `ghcr.io/wkarts/argws-assistant-core@sha256:07ec7e1babd9a759e14eaa1c240c1057ec7b15084d7d77387d449c2a29b102bc`.
 - Hash agregado do SDK: `4a05c383d63f5e05249fc3e0dbff4ecb2a2b6aa39f2755a8254f505b5e48467b`.
 - CI do núcleo: https://github.com/wkarts/ARGWS-Assistant-CORE/actions/runs/47563124444
 
@@ -42,3 +42,7 @@ O SDK 0.7.1 serve JavaScript e CSS do pacote da aplicação, sem buscar arquivos
 Origem: Core `f8383104d46f2c57c8f2577520dca989184a3dc0`; 124 testes Python e CI de navegador/Docker aprovados. README e manuais incluídos no conhecimento do agente atualizados. As provas automatizadas não significam que a instalação de um cliente já tenha sido atualizada.
 
 Validação local da atualização: 27 testes de adaptador/distribuição aprovados e 17 casos legados ignorados; 34 testes de distribuição/infraestrutura aprovados; compilação Vue aprovada. CI integrado e publicação são conferidos na PR correspondente.
+
+## Imagem no ambiente de implantação
+
+O `.env` dos pacotes online inclui `ASSISTANT_CORE_IMAGE=ghcr.io/wkarts/argws-assistant-core:latest`. O Compose consulta o registro em pull/up (`pull_policy: always`) e permite selecionar outra referência pela mesma variável. O digest acima permanece a referência validada do SDK e do pacote offline. Preserve configurações e volumes ao atualizar a aplicação e o Core.

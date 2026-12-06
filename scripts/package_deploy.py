@@ -8,7 +8,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-from assistant_distribution import lock as assistant_lock
+from assistant_distribution import DEFAULT_IMAGE as ASSISTANT_CORE_IMAGE, lock as assistant_lock
 from image_tools import ROOT, SERVICE_IMAGE_NAMES, read_json, sha256_file, validate_manifest, write_json
 
 
@@ -24,7 +24,8 @@ def deployment_env(manifest, environment, *, support_aliases=False):
             "# Mantenha o bind existente. Instalação nova: vazio usa volume persistente.",
             "ESCRITURA_APP_DATA_BIND=", "ESCRITURA_POSTGRES_DATA_BIND=", "ESCRITURA_DATABASE_SCHEMA=public", "ESCRITURA_MIGRATION_SOURCE=",
             "ESCRITURA_BIND=127.0.0.1", "ESCRITURA_PORT=" + port,
-            "ESCRITURA_IMAGE=" + app_reference, "ESCRITURA_COOKIE_SECURE=0", "",
+            "ESCRITURA_IMAGE=" + app_reference, "ASSISTANT_CORE_IMAGE=" + ASSISTANT_CORE_IMAGE,
+            "ESCRITURA_COOKIE_SECURE=0", "",
             "# PostgreSQL operacional e pgAdmin; Redis, MySQL, MinIO e OpenS3 opcionais."]
     for name in SERVICE_IMAGE_NAMES:
         image = manifest["images"][name]

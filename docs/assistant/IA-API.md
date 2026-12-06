@@ -21,8 +21,10 @@ a gravação exige a aprovação da versão exata da prévia no sistema.
 
 ## Pacote e atualização
 
-O Compose normal já inclui assistant-core, sem porta pública, por digest registrado
-em assistant-image.lock.json. Não instale um servidor central ou clone outro projeto.
+O Compose normal inclui assistant-core, sem porta pública. O `.env` define
+`ASSISTANT_CORE_IMAGE=ghcr.io/wkarts/argws-assistant-core:latest`, com fallback
+para a mesma imagem e `pull_policy: always` no serviço. Não instale um servidor
+central nem clone outro projeto.
 O backend importa o SDK do mesmo Core e acessa o serviço pela rede privada. A interface é sempre servida pelo SDK empacotado no host; o serviço antigo
 não pode substituir seus arquivos. Versões diferentes do SDK e do serviço são
 informadas pela integração. O host continua responsável pela sessão, permissões e execução pelos serviços nativos.
@@ -32,10 +34,12 @@ Compose; o backend só lê o transporte. Nunca compartilhe esses volumes entre
 instalações. Preserve o nome do projeto nas atualizações. Não execute down -v.
 O Compose não faz a saúde do sistema manual depender da saúde da IA.
 
-Uma versão nova do Core entra por atualização revisada do pacote do hospedeiro,
-com novo SHA/digest, sem latest nem download de código a cada início. Esta revisão
-fixa a revisão publicada registrada em `deploy/assistant-image.lock.json`,
-com a mesma revisão e integridade no SDK e na imagem OCI.
+O Core publica `latest` em toda release estável. Pull/up atualiza essa imagem;
+reiniciar o contêiner não baixa outra versão. Para selecionar uma versão ou digest,
+altere `ASSISTANT_CORE_IMAGE` no `.env`. Aplicação e Core devem permanecer compatíveis.
+O `deploy/assistant-image.lock.json` registra SDK, revisão e digest usados na
+validação e distribuição offline; não substitui a seleção online no `.env`.
+Não há download de código ou modelo de IA na inicialização.
 Obter imagem privada pode exigir acesso ao pacote GHCR no primeiro pull/build.
 Nenhuma credencial de publicação acompanha o produto.
 

@@ -50,7 +50,13 @@ def main():
     for name in required:
         if name.endswith('_IMAGE'):env[name]='synthetic-app:local'
     def run(command,**kwargs):return subprocess.run(command,check=True,text=True,capture_output=True,**kwargs)
-    resolved=json.loads(run(['docker','compose','--env-file','/dev/null','-f',str(path),'config','--format','json'],env=env).stdout)
+    resolve=['docker','compose','--env-file','/dev/null','-f',str(path),'config','--format','json']
+    env.pop('ASSISTANT_CORE_IMAGE',None)
+    default=json.loads(run(resolve,env=env).stdout)['services']['assistant-core']
+    assert default['image']=='ghcr.io/wkarts/argws-assistant-core:latest' and default['pull_policy']=='always'
+    # Prove the environment override, then use the reviewed digest for repeatable acceptance.
+    env['ASSISTANT_CORE_IMAGE']=lock['image']
+    resolved=json.loads(run(resolve,env=env).stdout)
     service=resolved['services']['assistant-core']
     assert service['image']==lock['image'] and not service.get('ports') and service['read_only']
     assert 'assistant-core' not in resolved['services']['app'].get('depends_on',{})
