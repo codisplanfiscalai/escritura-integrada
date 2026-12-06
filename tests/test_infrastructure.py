@@ -178,10 +178,10 @@ class InfrastructureTests(unittest.TestCase):
                     self.assertNotIn('environment', service)
                     continue
                 if name == 'assistant-core':
-                    self.assertRegex(service['image'], r'^ghcr.io/wkarts/argws-assistant-core@sha256:[a-f0-9]{64}$')
+                    self.assertEqual(service['image'], '${ASSISTANT_CORE_IMAGE:-ghcr.io/wkarts/argws-assistant-core:latest}')
                     self.assertNotIn('ports', service)
                     self.assertEqual(service['user'], '10001:10001')
-                    self.assertEqual(service['pull_policy'], 'missing')
+                    self.assertEqual(service['pull_policy'], 'always')
                     self.assertTrue(data['networks']['assistant']['internal'])
                     self.assertNotIn('assistant-core',data['services']['app']['depends_on'])
                     continue
@@ -321,7 +321,9 @@ class InfrastructureTests(unittest.TestCase):
             for key, content in pairs.items():
                 if "PASSWORD" in key:
                     self.assertEqual(content, "")
-                if key.endswith("_IMAGE"):
+                if key == "ASSISTANT_CORE_IMAGE":
+                    self.assertEqual(content, "ghcr.io/wkarts/argws-assistant-core:latest")
+                elif key.endswith("_IMAGE"):
                     self.assertTrue(content.startswith(GHCR_PREFIX))
             self.assertEqual(pairs["MINIO_ROOT_USER"], "")
 
@@ -337,6 +339,7 @@ class InfrastructureTests(unittest.TestCase):
                 self.assertEqual(pairs["ESCRITURA_IMAGE"], expected)
                 for name in SERVICE_IMAGE_NAMES:
                     self.assertEqual(pairs[name.upper() + "_IMAGE"], data["images"][name]["reference"])
+                self.assertEqual(pairs["ASSISTANT_CORE_IMAGE"], "ghcr.io/wkarts/argws-assistant-core:latest")
             self.assertEqual(data, original)
         example = (ROOT / "deploy/develop/.env.example").read_text()
         self.assertIn("ESCRITURA_IMAGE=" + GHCR_PREFIX + ":develop\n", example)
@@ -447,12 +450,16 @@ class InfrastructureTests(unittest.TestCase):
                     self.assertIn(b'COFRE A1', archive.read(next(n for n in archive.namelist() if Path(n).name == 'LEIA-ME.txt')))
                     # Assert the shipped bytes, not just equality to a possibly stale template.
                     for service_name, service in bundled_compose["services"].items():
-                        self.assertEqual(service["pull_policy"], "always" if service_name == "app" or service_name.endswith('-data-init') else "missing")
+                        self.assertEqual(service["pull_policy"], "always" if service_name in {"app", "assistant-core"} or service_name.endswith('-data-init') else "missing")
                     self.assertEqual(['compose.ferramentas.yaml', 'compose.offline.yaml', 'compose.yaml'], sorted(Path(n).name for n in archive.namelist() if Path(n).suffix in {'.yaml','.yml'}))
                     env_text = archive.read(next(n for n in archive.namelist() if Path(n).name == '.env')).decode()
                     env_values = dict(line.split('=',1) for line in env_text.splitlines() if line and not line.startswith('#'))
                     expected_app = data['images']['app']['reference'] if entry['environment']=='production' else data['images']['app']['repository']+':develop'
                     self.assertEqual(expected_app, env_values['ESCRITURA_IMAGE'])
+                    self.assertEqual(env_values['ASSISTANT_CORE_IMAGE'], 'ghcr.io/wkarts/argws-assistant-core:latest')
+                    offline = json.loads(archive.read(next(n for n in archive.namelist() if Path(n).name == 'compose.offline.yaml')))
+                    self.assertEqual(offline['services']['assistant-core']['pull_policy'], 'never')
+                    self.assertNotIn('latest', offline['services']['assistant-core']['image'])
                     for service_name in SERVICE_IMAGE_NAMES:
                         self.assertEqual(data['images'][service_name]['reference'], env_values[service_name.upper()+'_IMAGE'])
                     # The same Compose interpolates the verified pinned reference

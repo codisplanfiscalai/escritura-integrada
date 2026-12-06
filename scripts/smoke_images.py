@@ -19,7 +19,7 @@ from pathlib import Path
 
 from image_tools import OPTIONAL_NAMES, SERVICE_IMAGE_NAMES, read_json, run, validate_manifest, write_json
 from image_tools import ROOT
-from assistant_distribution import offline_reference
+from assistant_distribution import lock as assistant_lock, offline_reference
 from package_deploy import deployment_env
 
 
@@ -150,6 +150,7 @@ def smoke_fresh_minio(images, *, offline=False):
             config['services']['assistant-core']['pull_policy'] = 'never'
         (root/'compose.yaml').write_text(json.dumps(config))
         env = {**os.environ, 'COMPOSE_PROFILES':'minio', 'ESCRITURA_APP_DATA_BIND':'./data/app',
+               'ASSISTANT_CORE_IMAGE':assistant_lock()['image'],
                'ESCRITURA_POSTGRES_DATA_BIND':'', 'ESCRITURA_DATABASE_SCHEMA':'public',
                'ESCRITURA_MIGRATION_SOURCE':'',
                'ESCRITURA_IMAGE':images['app']['reference'], 'POSTGRES_IMAGE':images['postgres']['reference'],

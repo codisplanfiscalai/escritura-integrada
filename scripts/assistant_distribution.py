@@ -5,6 +5,8 @@ import re
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_IMAGE = 'ghcr.io/wkarts/argws-assistant-core:latest'
+COMPOSE_IMAGE = '${ASSISTANT_CORE_IMAGE:-' + DEFAULT_IMAGE + '}'
 
 
 def lock(root=ROOT):
@@ -52,7 +54,8 @@ def prepare_image(root=ROOT):
 
 
 def service(root=ROOT):
-    return {'image': lock(root)['image'], 'pull_policy': 'missing', 'init': True,
+    lock(root)  # Preserve validation of the SDK/offline dependency manifest.
+    return {'image': COMPOSE_IMAGE, 'pull_policy': 'always', 'init': True,
         'user': '10001:10001', 'read_only': True, 'environment': {'CORE_MODE': 'gateway'},
         'volumes': [{'type': 'volume', 'source': 'assistant_state', 'target': '/state'},
                     {'type': 'volume', 'source': 'assistant_transport', 'target': '/run/assistant'}],

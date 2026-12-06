@@ -100,16 +100,24 @@ O motor admite adaptadores de provedores; a interface é neutra e o adaptador at
 
 ### Atualizar o conjunto do agente
 
-A ordem de entrega é **Core primeiro → integração no Escritura/PIGE360 → publicação → atualização da instalação**. Toda mudança deve atualizar os READMEs dos três projetos. O [manifesto da imagem](deploy/assistant-image.lock.json) fixa SDK, revisão e digest; os ativos do chat acompanham o SDK do Escritura e não são substituídos por arquivos de um serviço antigo.
+A ordem de entrega é **Core primeiro → integração no Escritura/PIGE360 → publicação → atualização da instalação**. Atualize os READMEs dos três projetos junto com cada mudança. O [manifesto](deploy/assistant-image.lock.json) mantém SDK, revisão e digest de referência para a validação e o pacote offline.
 
-Na stack instalada, atualize a imagem de `assistant-core` para o digest do Compose da mesma release do Escritura. Preserve nome do projeto, credenciais e volumes de dados, cofre, estado e transporte do agente. Então execute a atualização pelo Dockge ou, no diretório da stack:
+A imagem do agente é configurada no `.env`, como as outras dependências, tanto em desenvolvimento quanto em produção:
+
+```dotenv
+ASSISTANT_CORE_IMAGE=ghcr.io/wkarts/argws-assistant-core:latest
+```
+
+O serviço usa `image: ${ASSISTANT_CORE_IMAGE:-ghcr.io/wkarts/argws-assistant-core:latest}` e `pull_policy: always`. Toda release estável do Core publica `latest`; atualizar a stack consulta o registro. Para fixar uma versão ou digest, altere somente essa variável. A interface acompanha o SDK da aplicação e a integração informa incompatibilidade de versões; atualize aplicação e agente em conjunto.
+
+**Stacks antigas:** substitua uma vez o digest literal em `services.assistant-core.image` pela expressão acima, configure `pull_policy: always` e acrescente a variável ao `.env`. Preserve nome do projeto, credenciais e volumes. Depois use Atualizar/Implantar no Dockge ou execute no diretório da stack:
 
 ```sh
 docker compose pull app assistant-core
 docker compose up -d app assistant-core
 ```
 
-Um Compose antigo continua apontando para o digest antigo mesmo após baixar a imagem nova do aplicativo. **Reiniciar** apenas o contêiner não troca essa referência. Depois da atualização, recarregue o navegador, confira a versão no rodapé e valide os parâmetros, o envio, o progresso de anexos e a gravação no chat. Diferença entre versões do serviço e do SDK é informada pela integração. O merge e a release no GitHub não aplicam alterações automaticamente no servidor.
+Recarregue o navegador e confira o modelo, envio, anexos e gravação. Reiniciar um contêiner não baixa uma imagem nova. A publicação no GitHub não atualiza automaticamente a instalação. Consulte o [procedimento completo de atualização](docs/DEPLOY.md), incluindo os demais serviços da stack.
 
 ## Recursos do aplicativo
 
