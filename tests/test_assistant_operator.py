@@ -90,7 +90,8 @@ class OperatorTests(unittest.TestCase):
                 (self.a['id'], 'reception-company-preferences-v1', 'defaults', 'test',
                  json.dumps({'version': 1, 'nfe_environment': 'production', 'nfse_environment': 'production'}), '2026-11-01'))
         catalog = self.request('/catalog')
-        self.assertEqual('0.7.1', catalog['core_version'])
+        from app._assistant_vendor.argws_assistant import __version__ as sdk_version
+        self.assertEqual(sdk_version, catalog['core_version'])
         self.assertFalse(catalog['remote_provider_enabled'])
         self.assertEqual('production', catalog['context']['environment'])
         raw = (Path(__file__).parent/'fixtures/nfe_ficticia.xml').read_bytes()
@@ -121,6 +122,8 @@ class OperatorTests(unittest.TestCase):
         self.assertEqual('booked', reviewed['document']['status'])
         book = self.run_operation('fiscal.books.generate', {'kind': 'fiscal-entries', 'model': 'reference-entries-p1a-v1'})
         self.assertTrue(book['artifact']['native'])
+        self.assertEqual('Livro de entradas · 11/2026', book['artifact']['title'])
+        self.assertEqual('livro-entradas-2026-11.pdf', book['artifact']['name'])
         self.assertEqual('booked', book['artifact']['filters']['status'])
         pdf = self.client.get(book['download'], headers={'X-Assistant-Period': '2026-11'})
         self.assertEqual(200, pdf.status_code, pdf.text[:100] if pdf.status_code != 200 else '')

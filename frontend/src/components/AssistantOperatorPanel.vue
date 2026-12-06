@@ -2,7 +2,7 @@
 import {onMounted,onUnmounted,ref} from 'vue';
 import {assistantAssets} from '../lib/assistant-assets.js';
 import {api,company,state} from '../lib/workspace.js';
-const emit=defineEmits(['close','settings']);
+const emit=defineEmits(['close']);
 const root=ref(null),error=ref('');
 const fixed={company:state.companyId,period:state.period,module:state.module,user:state.session.user.id,selection:state.contextPreferences.month?`${state.period.slice(0,4)}-${state.contextPreferences.month}`:'free'};
 const controller=new AbortController();let panel;const previousFocus=document.activeElement;
@@ -14,7 +14,6 @@ onMounted(async()=>{try{await load();if(!active())return;panel=window.ARGWSOpera
   contextLabel:`${company.value?.name||'Empresa'} · ${fixed.selection==='free'?`Competência livre · ${fixed.period.slice(0,4)}`:fixed.selection} · ${fixed.module}`,
   close:()=>emit('close'),
   docked:true,
-  onSettings:state.session.user.role==='admin'?()=>emit('settings'):undefined,
   request:async(path,options)=>{if(!active())throw new DOMException('Contexto alterado','AbortError');const data=await api(`/companies/${fixed.company}/assistant/v2${path}`,{...options,signal:options.signal?AbortSignal.any([controller.signal,options.signal]):controller.signal,headers:{'X-Assistant-Period':fixed.period,'X-Assistant-Selection':fixed.selection}});if(!active())throw new DOMException('Contexto alterado','AbortError');return data;},
   download:async(path,name)=>{if(!active()||!path.startsWith(`/api/companies/${fixed.company}/assistant/v2/artifacts/`))throw Error('Link fora do contexto ativo.');const blob=await api(path.slice(4),{headers:{'X-Assistant-Period':fixed.period,'X-Assistant-Selection':fixed.selection},responseType:'blob',signal:controller.signal});if(!active())return;const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();URL.revokeObjectURL(url);}
 });

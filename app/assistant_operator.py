@@ -431,9 +431,10 @@ class Host:
         report = core.fiscal_report(cid, args['kind'], start, end, '', 'booked', '', '', '')
         report['model'] = args['model']
         content, _ = report_model_pdf(report, args['model'], 1, False)
-        metadata = {'filters': {'start': start, 'end': end, 'status': 'booked', 'kind': args['kind']},
+        title = ('Livro de entradas' if args['kind'] == 'fiscal-entries' else 'Livro de saídas')+' · '+month[5:]+'/'+month[:4]
+        metadata = {'title': title, 'filters': {'start': start, 'end': end, 'status': 'booked', 'kind': args['kind']},
             'model': selected, 'version': fingerprint(report), 'native': True, 'arguments': args}
-        artifact = self.runtime.vault.put(owner_context, content, name=args['kind']+'-'+month+'.pdf', kind='pdf',
+        artifact = self.runtime.vault.put(owner_context, content, name=('livro-entradas-' if args['kind'] == 'fiscal-entries' else 'livro-saidas-')+month+'.pdf', kind='pdf',
             conversation=Engine(self.store, self).conversation(owner_context)['id'], object_kind='artifact',
             operation='fiscal.books.generate', metadata=metadata)
         return {'artifact': artifact, 'download': f'/api/companies/{owner_context.business["company"]}/assistant/v2/artifacts/{artifact["id"]}/download',

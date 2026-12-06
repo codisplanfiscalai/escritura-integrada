@@ -1,4 +1,4 @@
-# Assistente por API — Core 0.7.1
+# Assistente por API — Core 0.8.0
 
 O avatar móvel permanece disponível na aplicação autenticada. Clique para conversar;
 arraste para reposicionar; Alt + setas também move e ESC fecha o chat. O botão +

@@ -56,5 +56,5 @@ function mount(element,options){
  controls();request('GET').then(r=>{state=r;fill();if(state.has_key)void loadModels();else catalogNote.textContent='Informe a chave da API e atualize a lista para selecionar o modelo.';}).catch(e=>{if(alive&&e.name!=='AbortError')error.textContent=e.message;});
  return{destroy(){alive=false;++sequence;abort.abort();fields.api_key.value='';element.replaceChildren();}};
 }
-window.ARGWSSettings={version:'0.7.1',mount};
+window.ARGWSSettings={version:'0.8.0',mount};
 })();
