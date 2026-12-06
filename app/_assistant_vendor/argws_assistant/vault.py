@@ -6,7 +6,7 @@ import os
 
 from .contracts import Fault
 
-MIMES = {'xml': 'application/xml', 'pdf': 'application/pdf', 'png': 'image/png',
+MIMES = {'xml': 'application/xml', 'pdf': 'application/pdf', 'csv': 'text/csv; charset=utf-8', 'png': 'image/png',
          'jpeg': 'image/jpeg', 'webp': 'image/webp'}
 
 

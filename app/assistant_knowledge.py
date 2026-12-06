@@ -2,7 +2,7 @@
 DOCUMENTS = [{'path': 'README.md',
   'title': 'Visão geral do Escriture',
   'modules': ['all'],
-  'version': '2322071c6097f320980862c51fb93b2d6ebf68ab020c8cb0060cdade3caa314b',
+  'version': '8ecde57bb736d0d9bcfdf2eea04e2ca1a06bde90f590ebd86c74f972aed47963',
   'text': '# Escritura Integrada\n'
           '\n'
           'Aplicação única de escrituração fiscal, contábil e financeira para o escritório. Empresa ativa e exercício '
@@ -164,6 +164,12 @@ DOCUMENTS = [{'path': 'README.md',
           'modelos** consulta novamente; salvar aplica a escolha. Os modelos retornados pela API podem ter capacidades '
           'diferentes, e a seleção não é substituída silenciosamente.\n'
           '\n'
+          '- Configuração exclusiva do administrador, na área de Sistema e protegida também na API. O chat não oferece '
+          'parâmetros nem atalho de configuração.\n'
+          '- Respostas voltadas ao resultado, sem citações automáticas de manuais nem objetos JSON. Dados nativos '
+          'aparecem em resumos e tabelas; ausência de registros é explícita.\n'
+          '- Arquivos prontos exibem nome, formato, tamanho e botão de download, inclusive durante o envio de outra '
+          'mensagem. Falha no download permite nova tentativa.\n'
           '- Interface neutra, sem marca do fornecedor, com o modelo selecionado no cabeçalho.\n'
           '- Mensagens aparecem imediatamente, com estado e tempo de envio; a resposta acompanha a conversa aberta.\n'
           '- Anexos exibem progresso real da transferência, confirmação e erro, mantendo os originais na aplicação.\n'
@@ -1214,7 +1220,7 @@ DOCUMENTS = [{'path': 'README.md',
  {'path': 'docs/assistant/ENTREGA.md',
   'title': 'Cobertura comprovada e limitações do adaptador',
   'modules': ['all'],
-  'version': 'aa9b10791f6026d990094a1d731b20b0595621e5d1de56dc84348cc64d05c815',
+  'version': '64c7bc3c56d253ec20891c7c0bd6ac5de7fb1184de327b8a62acc9d3cd3a751a',
   'text': '# Assistente integrado — revisão de operação por pedido\n'
           '\n'
           'Esta revisão corrige os bloqueios observados na conversa e amplia o catálogo para **60 ferramentas '
@@ -1263,7 +1269,7 @@ DOCUMENTS = [{'path': 'README.md',
           '\n'
           '## Distribuição integrada\n'
           '\n'
-          'Dependência desta atualização: **Assistant Core 0.7.1**. `app/_assistant_vendor/core.lock.json` registra a '
+          'Dependência desta atualização: **Assistant Core 0.8.0**. `app/_assistant_vendor/core.lock.json` registra a '
           'revisão exata e a integridade por arquivo; `deploy/assistant-image.lock.json` fixa a imagem de referência '
           'dos testes e do pacote offline. O Compose online usa `ASSISTANT_CORE_IMAGE` no `.env`, com `latest` como '
           'padrão e `pull_policy: always`. O SDK foi empacotado a partir do código exato aprovado no Core, com hashes '
@@ -1314,8 +1320,8 @@ DOCUMENTS = [{'path': 'README.md',
  {'path': 'docs/assistant/IA-API.md',
   'title': 'Chat, anexos, voz e privacidade do assistente',
   'modules': ['all'],
-  'version': '5e172353f187fa386b514237094447488476dc568e454d1584fa0bba37fbcbd3',
-  'text': '# Assistente por API — Core 0.7.1\n'
+  'version': '3786c2a75922ecde327fd43db7648bdbc9976e123cb7c63ffee22a4f9d9c3368',
+  'text': '# Assistente por API — Core 0.8.0\n'
           '\n'
           'O avatar móvel permanece disponível na aplicação autenticada. Clique para conversar;\n'
           'arraste para reposicionar; Alt + setas também move e ESC fecha o chat. O botão +\n'
@@ -3206,8 +3212,8 @@ DOCUMENTS = [{'path': 'README.md',
  {'path': 'docs/assistant/CONVERSA-CONTEXTO.md',
   'title': 'Conversa progressiva, janela móvel e contexto compartilhado',
   'modules': ['all'],
-  'version': '0f78aed3db47d8bcaaec457e6797df9df5f4149491cb6ffe6e1481747c9daf73',
-  'text': '# Conversa progressiva e contexto — Assistant Core 0.7.1\n'
+  'version': '35b21af9050af43592b63c685699244249d8ff531cdbba8a8b234e0f04885279',
+  'text': '# Conversa progressiva e contexto — Assistant Core 0.8.0\n'
           '\n'
           'A janela compartilhada do Core pode ser movida pelo cabeçalho, redimensionada pelo canto inferior e '
           'expandida/restaurada. Alt + setas move ou redimensiona nos controles correspondentes; Esc fecha. A '

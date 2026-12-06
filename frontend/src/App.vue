@@ -359,7 +359,7 @@ function confirmAction(){if(state.confirm.required&&!confirmInput.value.trim())r
     <div class="connection" :title="'Conectado · '+applicationVersion"><span class="dot green"></span><span :class="{'sr-only':isRail}">Conectado</span><small v-if="!isRail">{{applicationVersion}}</small></div>
   </div>
 </aside><div v-if="mobileMenu" class="sidebar-scrim" @click="mobileMenu=false"></div>
-<AssistantCorePanel v-if="assistantOpen && assistantAvailable" @close="assistantOpen=false" @settings="assistantOpen=false;navigate('assistant-settings')"/>
+<AssistantCorePanel v-if="assistantOpen && assistantAvailable" @close="assistantOpen=false"/>
 <BaseModal v-else-if="assistantOpen" title="Assistente integrado" narrow @close="assistantOpen=false">
   <div class="assistant-welcome"><span class="assistant-avatar"><Icon name="assistant" :size="28"/></span><div><h3>Como podemos começar?</h3><p v-if="!state.companyId">Selecione uma empresa e confira a competência para conversar com o assistente. O atendimento fica vinculado ao seu usuário e ao contexto escolhido.</p><p v-else>O assistente desta versão tem operações nos módulos Fiscal, Contábil e Financeiro. Abra um desses módulos pelo menu para continuar.</p></div></div>
   <template #footer><button class="button" @click="assistantOpen=false">Fechar</button><button v-if="!state.companyId" class="button primary" @click="chooseAssistantContext">Selecionar empresa e competência</button></template>

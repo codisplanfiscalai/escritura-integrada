@@ -102,13 +102,13 @@ def install(app, prefix, resolve_request, store_and_resolver):
         consent = current.get('data_sharing', {})
         try:
             config = engine.host.ai.settings() if getattr(engine.host, 'ai', None) else {}
-        except Fault:
-            config = {}
+        except Fault as exc:
+            config = {'error': exc.detail}
         sharing = bool(config.get('allow_data') and consent.get('enabled')
                        and consent.get('configuration_revision') == config.get('revision'))
         from .turns import Turns
         return {'conversation': current, 'data_sharing_active': sharing, 'messages': engine.list(context, 'message'),
-                'ai': {key: config.get(key) for key in ('revision', 'enabled', 'configured', 'model', 'voice_enabled', 'allow_data')},
+                'ai': {key: config.get(key) for key in ('revision', 'enabled', 'configured', 'model', 'voice_enabled', 'allow_data', 'error')},
                 'turns': Turns(engine).list(context),
                 'operations': engine.list(context, 'operation'), 'attachments': engine.list(context, 'attachment'),
                 'notifications': engine.list(context, 'notification')}

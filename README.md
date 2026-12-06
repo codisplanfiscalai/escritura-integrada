@@ -90,6 +90,9 @@ Versionamento, concorrência, recuperação de falhas, caches e comandos de manu
 
 Em **Sistema → Assistente · IA**, o administrador configura a chave da API e escolhe os modelos de conversa e transcrição em listas consultadas com essa credencial. A busca filtra a lista; **Atualizar lista de modelos** consulta novamente; salvar aplica a escolha. Os modelos retornados pela API podem ter capacidades diferentes, e a seleção não é substituída silenciosamente.
 
+- Configuração exclusiva do administrador, na área de Sistema e protegida também na API. O chat não oferece parâmetros nem atalho de configuração.
+- Respostas voltadas ao resultado, sem citações automáticas de manuais nem objetos JSON. Dados nativos aparecem em resumos e tabelas; ausência de registros é explícita.
+- Arquivos prontos exibem nome, formato, tamanho e botão de download, inclusive durante o envio de outra mensagem. Falha no download permite nova tentativa.
 - Interface neutra, sem marca do fornecedor, com o modelo selecionado no cabeçalho.
 - Mensagens aparecem imediatamente, com estado e tempo de envio; a resposta acompanha a conversa aberta.
 - Anexos exibem progresso real da transferência, confirmação e erro, mantendo os originais na aplicação.
