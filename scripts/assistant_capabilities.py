@@ -18,6 +18,14 @@ def generate():
             evidence = WORKFLOW + '::WorkflowTests::test_every_registered_native_projection_executes_in_real_database'
             state = 'parcial'
             reason = 'Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.'
+        elif op.id in {'system.companies.create','system.companies.certificate'}:
+            evidence = WORKFLOW + '::WorkflowTests::test_company_create_and_protected_certificate_form'
+            state = 'comprovado'
+            reason = 'Cadastro nativo e envio direto ao cofre de um A1 sintético na empresa recém-cadastrada.'
+        elif op.id == 'fiscal.year.book':
+            evidence = WORKFLOW + '::WorkflowTests::test_annual_bookkeeping_continues_past_first_hundred_and_keeps_pending'
+            state = 'comprovado'
+            reason = 'Escrituração por exercício com 101 XMLs, documentos existentes, revisão pendente e repetição.'
         elif op.id in COMMANDS:
             evidence = WORKFLOW + '::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services'
             state = 'comprovado'

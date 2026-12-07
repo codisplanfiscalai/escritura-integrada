@@ -43,6 +43,108 @@ class WorkflowTests(unittest.TestCase):
     def prepare(self, operation, args):
         return self.request('/operations', {'operation': operation, 'arguments': args, 'client_key': uuid4().hex})
 
+    def test_company_create_and_protected_certificate_form(self):
+        import os
+        import tempfile
+        from unittest.mock import patch
+        from test_reception_remote import MATRIX, PASSWORD, make_certificate
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.serialization.pkcs12 import serialize_key_and_certificates
+
+        fields = {'code': 'A101', 'name': 'Empresa sintética', 'tax_id': MATRIX, 'regime': 'lucro_real'}
+        registered = self.run_operation('system.companies.create', fields, True)
+        cid = registered['company_id']
+        self.assertEqual(self.a['id'], self.client.get('/api/session').json()['active_company_id'])
+        self.assertEqual(MATRIX, registered['tax_id'])
+        target = {'scope': {'company': fields['code']}}
+        self.assertEqual(cid, self.run_operation('system.companies.certificate', target)['company_id'])
+        key, cert = make_certificate()
+        pfx = serialize_key_and_certificates(b'fixture', key, cert, None, serialization.BestAvailableEncryption(PASSWORD))
+        options = {'version': 0, 'environments': {'nfe_distribution': ['homologation']}, 'allow_adn_procuration': False}
+        with tempfile.TemporaryDirectory() as vault, patch.dict(os.environ, {'ESCRITURA_RECEPTION_VAULT_DIR': vault}):
+            uploaded = self.client.post(self.scope('/reception-credential', cid),
+                files={'certificate': ('teste.p12', pfx)}, data={'password': PASSWORD.decode(), 'options': json.dumps(options)})
+            self.assertEqual(200, uploaded.status_code, uploaded.text)
+            self.assertEqual(MATRIX, uploaded.json()['holder_cnpj'])
+        inspected = self.run_operation('system.companies.certificate', target)
+        self.assertIn('Já existe A1', inspected['message'])
+        self.assertNotIn(PASSWORD.decode(), self.client.get(self.endpoint('/conversation'),
+                         headers={'X-Assistant-Period': '2026-11'}).text)
+        duplicate = self.client.post(self.endpoint('/operations'), headers={'X-Assistant-Period': '2026-11'},
+            json={'operation': 'system.companies.create', 'arguments': fields, 'client_key': uuid4().hex})
+        self.assertEqual(409, duplicate.status_code)
+        self.assertEqual('company_exists', duplicate.json()['code'])
+
+    def test_company_creation_keeps_global_admin_requirement(self):
+        from fastapi.testclient import TestClient
+        self.client.post('/api/users', json={'username':'cadastro', 'password':'Senha-ficticia-reader-123!',
+            'role':'custom', 'company_ids':[self.a['id']], 'permissions': [
+                {'company_id':self.a['id'], 'routine':'system.companies','action':'edit','effect':'allow'},
+                {'company_id':self.a['id'],'routine':'fiscal.documents','action':'read','effect':'allow'}]})
+        with TestClient(self.app) as peer:
+            session = peer.post('/api/login',json={'username':'cadastro','password':'Senha-ficticia-reader-123!'}).json()
+            peer.headers.update({'X-CSRF-Token':session['csrf_token'], 'X-Assistant-Period':'2026-11'})
+            self.activate(self.a['id'], client=peer)
+            catalog = peer.get(self.endpoint('/catalog'))
+            self.assertEqual(200, catalog.status_code, catalog.text)
+            self.assertNotIn('system.companies.create', [row['id'] for row in catalog.json()['operations']])
+
+    def test_annual_bookkeeping_continues_past_first_hundred_and_keeps_pending(self):
+        from tests.test_core import CoreApiTests
+        self.production(self.a)
+        for number in range(1, 102):
+            self.receive(self.a, 1 if number <= 100 else 12, number)
+        mapping = self.client.post(self.scope('/fiscal-import-mappings'), json={
+            'direction':'incoming', 'model':'55', 'source_cfop':'5102', 'target_cfop':'1102',
+            'valid_from':'2026-01-01', 'valid_to':'', 'reason':'Teste anual', 'responsible':'Teste'})
+        self.assertEqual(200, mapping.status_code, mapping.text)
+        # October contains one document awaiting separate review and one reviewed.
+        for i in range(2):
+            doc = self.core.create_document(self.a['id'], CoreApiTests.document(self, f'ANUAL-{i}') |
+                {'posting_date':'2026-10-31', 'source_hash':f'ANUAL-{i}'}, 'teste')
+            if i:
+                self.core.review_document(self.a['id'], doc['id'], {'version':doc['version'],'reason':'Teste'}, 'teste')
+        args = {'scope': {'year': '2026', 'company': self.a['code']}}
+        result = self.run_operation('fiscal.year.book', args, True)
+        self.assertEqual(102, result['documents_booked'])
+        by_month = {row['period']: row for row in result['monthly_summary']}
+        self.assertEqual(12, len(by_month))
+        self.assertEqual(100, by_month['2026-01']['documents_booked'])
+        self.assertEqual(1, by_month['2026-12']['documents_booked'])
+        self.assertEqual(1, by_month['2026-10']['existing_pending'])
+        self.assertEqual(1, result['pending'])
+        self.assertFalse(self.prepare('fiscal.year.book', args)['preview']['summary']['can_execute'])
+        self.assertFalse(self.core.documents(self.b['id']))
+
+    def test_annual_company_scope_includes_branches_and_allows_single_establishment(self):
+        from tests.test_core import CoreApiTests
+        from app.core import cnpj_digits
+        base = self.a['tax_id'][:8]+'0002'
+        branch_cnpj = base + cnpj_digits(base)
+        branch = self.core.save_master(self.a['id'], 'establishment',
+            {'code':'F02', 'name':'Filial de teste', 'tax_id':branch_cnpj}, 'teste')
+        for number, unit in [('M1',None), ('F1',branch['id'])]:
+            item = self.core.create_document(self.a['id'], CoreApiTests.document(self, number) |
+                {'establishment_id':unit, 'source_hash':number}, 'teste')
+            self.core.review_document(self.a['id'],item['id'],{'version':item['version'],'reason':'Teste'},'teste')
+        self.production(self.a)
+        self.receive(self.a | {'tax_id':branch_cnpj}, 12, 555)
+        mapping = self.client.post(self.scope('/fiscal-import-mappings'), json={'direction':'incoming',
+            'model':'55','source_cfop':'5102','target_cfop':'1102','valid_from':'2026-01-01',
+            'valid_to':'','reason':'Teste de filial','responsible':'Teste'})
+        self.assertEqual(200, mapping.status_code, mapping.text)
+        whole = {'scope': {'year':'2026'}}
+        only_branch = {'scope': {'year':'2026','branch':branch_cnpj}}
+        preview = self.prepare('fiscal.year.book', whole)['preview']['summary']
+        self.assertEqual({self.a['tax_id'], branch_cnpj}, set(preview['target']['estabelecimentos']))
+        self.assertEqual(2, sum(m['existing_eligible'] for m in preview['monthly_summary']))
+        result = self.run_operation('fiscal.year.book', only_branch, True)
+        self.assertEqual(branch_cnpj, result['target']['branch'])
+        self.assertEqual(2, result['documents_booked'])
+        december = self.core.documents(self.a['id'], '2026-12')
+        self.assertEqual([branch['id']], [d.get('establishment_id') for d in december])
+        self.assertEqual(1, self.run_operation('fiscal.year.book', whole, True)['documents_booked'])
+
     def test_suggested_month_free_year_and_explicit_range_do_not_use_session_month(self):
         fixed = {'X-Assistant-Period': '2026-11', 'X-Assistant-Selection': '2026-09'}
         free = fixed | {'X-Assistant-Selection': 'free'}

@@ -15,6 +15,7 @@ MONTH = MONTH_SCHEMA
 SCOPE = {'type': 'object', 'additionalProperties': False, 'properties': {
     'company': {'type': 'string', 'minLength': 1, 'maxLength': 160,
                 'description': 'Empresa solicitada: código, CNPJ ou nome. O host resolve e verifica o acesso; omitir usa a ativa.'},
+    'year': {'type': 'string', 'pattern': '^(19|20|21)[0-9]{2}$', 'description': 'Exercício completo, janeiro a dezembro, mesmo com mês ativo.'},
     'period': MONTH | {'description': 'Competência solicitada, inclusive fora do mês ou ano de navegação.'},
     'start': MONTH | {'description': 'Primeira competência do intervalo, inclusiva.'},
     'end': MONTH | {'description': 'Última competência do intervalo, inclusiva.'},
@@ -72,6 +73,6 @@ def resolve(conn, context, args, permissions=()):
     if branch not in establishments(conn, cid):
         raise Fault('branch_unavailable', 'Estabelecimento não disponível nesta empresa.', 403)
     selected = select_months(context.business['period'],
-                             {key: scope[key] for key in ('period', 'start', 'end') if key in scope})
+                             {key: scope[key] for key in ('year', 'period', 'start', 'end') if key in scope})
     config = preferences(conn, cid)
     return Target(cid, company['name'], branch, selected, config['nfe_environment'], config['nfse_environment'])

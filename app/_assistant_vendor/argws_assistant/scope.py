@@ -48,8 +48,13 @@ def month_range(start, end, *, limit=60):
 def select_months(active, requested=None, *, limit=60):
     """Explicit month/range wins; a free navigation year defaults to its 12 months."""
     requested = {} if requested is None else requested
-    if not isinstance(requested, dict) or set(requested)-{'period', 'start', 'end'}:
+    if not isinstance(requested, dict) or set(requested)-{'year', 'period', 'start', 'end'}:
         raise Fault('invalid_period_range', 'Seleção de competências inválida.', 422)
+    if 'year' in requested:
+        year = requested['year']
+        if len(requested) != 1 or not isinstance(year, str) or not re.fullmatch(r'(19|20|21)[0-9]{2}', year):
+            raise Fault('invalid_period_range', 'Informe um único exercício de quatro dígitos.', 422)
+        return month_range(year+'-01', year+'-12', limit=limit)
     if 'period' in requested and ('start' in requested or 'end' in requested):
         raise Fault('invalid_period_range', 'Use uma competência ou um intervalo.', 422)
     if ('start' in requested) != ('end' in requested):

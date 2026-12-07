@@ -3,6 +3,29 @@
   "operations": [
     {
       "application": "escriture",
+      "operation": "fiscal.year.book",
+      "module": "fiscal",
+      "title": "Escriturar o ano inteiro da empresa, de janeiro a dezembro, incluindo matriz e filiais ou o estabelecimento solicitado, documentos importados e XMLs sincronizados",
+      "native_source": "app/assistant_year.py",
+      "permissions": [
+        "fiscal.documents:book",
+        "fiscal.documents:read",
+        "fiscal.imports:read",
+        "fiscal.imports:import"
+      ],
+      "risk": "high",
+      "query": false,
+      "preview": true,
+      "execution": true,
+      "confirmation": "explicit",
+      "reversal": "native_handoff",
+      "state": "comprovado",
+      "reason": "Escrituração por exercício com 101 XMLs, documentos existentes, revisão pendente e repetição.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_annual_bookkeeping_continues_past_first_hundred_and_keeps_pending",
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
+    },
+    {
+      "application": "escriture",
       "operation": "fiscal.inbox.list",
       "module": "fiscal",
       "title": "Consultar XMLs já sincronizados na recepção, inclusive NF-Stock, por empresa e intervalo",
@@ -19,7 +42,7 @@
       "state": "comprovado",
       "reason": "Dois XMLs NF-e fictícios de competências diferentes, escrituração nativa, duplicidade, correção e livros de entradas. Outras categorias exigem ensaio próprio.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_synchronized_xmls_prepare_book_correct_and_deliver_native_monthly_books",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -41,7 +64,7 @@
       "state": "comprovado",
       "reason": "Dois XMLs NF-e fictícios de competências diferentes, escrituração nativa, duplicidade, correção e livros de entradas. Outras categorias exigem ensaio próprio.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_synchronized_xmls_prepare_book_correct_and_deliver_native_monthly_books",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -61,7 +84,7 @@
       "state": "parcial",
       "reason": "Filtros e intervalo executados; cenário específico com todos os estados documentais ainda pendente.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_suggested_month_free_year_and_explicit_range_do_not_use_session_month",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -82,7 +105,7 @@
       "state": "comprovado",
       "reason": "Recorte NF-e fictícia anexada, revisão e escrituração pelo importador oficial; não afirma cobertura de todas as categorias fiscais.",
       "evidence": "tests/test_assistant_operator.py::OperatorTests::test_new_chat_xml_native_post_correction_and_official_book",
-      "test_sha256": "c5ad5d35f54bee1e927f9d01aa44d37dd141dab6ec2e94f94768bf73f7e7e9a8"
+      "test_sha256": "101b5f11085a6fcbb48d542d2860b3923c435e0abaffee6292f58f4a201e086d"
     },
     {
       "application": "escriture",
@@ -102,7 +125,7 @@
       "state": "comprovado",
       "reason": "Recorte NF-e fictícia anexada, revisão e escrituração pelo importador oficial; não afirma cobertura de todas as categorias fiscais.",
       "evidence": "tests/test_assistant_operator.py::OperatorTests::test_new_chat_xml_native_post_correction_and_official_book",
-      "test_sha256": "c5ad5d35f54bee1e927f9d01aa44d37dd141dab6ec2e94f94768bf73f7e7e9a8"
+      "test_sha256": "101b5f11085a6fcbb48d542d2860b3923c435e0abaffee6292f58f4a201e086d"
     },
     {
       "application": "escriture",
@@ -122,7 +145,7 @@
       "state": "comprovado",
       "reason": "Recorte NF-e fictícia anexada, revisão e escrituração pelo importador oficial; não afirma cobertura de todas as categorias fiscais.",
       "evidence": "tests/test_assistant_operator.py::OperatorTests::test_new_chat_xml_native_post_correction_and_official_book",
-      "test_sha256": "c5ad5d35f54bee1e927f9d01aa44d37dd141dab6ec2e94f94768bf73f7e7e9a8"
+      "test_sha256": "101b5f11085a6fcbb48d542d2860b3923c435e0abaffee6292f58f4a201e086d"
     },
     {
       "application": "escriture",
@@ -142,7 +165,7 @@
       "state": "parcial",
       "reason": "Contrato e serviços nativos preservados. A gravação foi ensaiada por importação aprovada; a chamada isolada deste comando requer cenário próprio.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_suggested_month_free_year_and_explicit_range_do_not_use_session_month",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -162,7 +185,7 @@
       "state": "comprovado",
       "reason": "Dois XMLs NF-e fictícios de competências diferentes, escrituração nativa, duplicidade, correção e livros de entradas. Outras categorias exigem ensaio próprio.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_synchronized_xmls_prepare_book_correct_and_deliver_native_monthly_books",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -182,7 +205,7 @@
       "state": "parcial",
       "reason": "Consulta autorizada e paginada; não comprova todas as regras de negócio do módulo.",
       "evidence": "tests/test_assistant_operator.py::OperatorTests::test_authorized_modules_are_available_without_switching_navigation",
-      "test_sha256": "c5ad5d35f54bee1e927f9d01aa44d37dd141dab6ec2e94f94768bf73f7e7e9a8"
+      "test_sha256": "101b5f11085a6fcbb48d542d2860b3923c435e0abaffee6292f58f4a201e086d"
     },
     {
       "application": "escriture",
@@ -202,7 +225,48 @@
       "state": "parcial",
       "reason": "Consulta autorizada e paginada; não comprova todas as regras de negócio do módulo.",
       "evidence": "tests/test_assistant_operator.py::OperatorTests::test_authorized_modules_are_available_without_switching_navigation",
-      "test_sha256": "c5ad5d35f54bee1e927f9d01aa44d37dd141dab6ec2e94f94768bf73f7e7e9a8"
+      "test_sha256": "101b5f11085a6fcbb48d542d2860b3923c435e0abaffee6292f58f4a201e086d"
+    },
+    {
+      "application": "escriture",
+      "operation": "system.companies.create",
+      "module": "system",
+      "title": "Cadastrar nova empresa com código, razão social, CNPJ e regime. Após o cadastro, o cartão permite incluir o certificado digital A1",
+      "native_source": "app/core.py",
+      "permissions": [
+        "system.companies:create"
+      ],
+      "risk": "high",
+      "query": false,
+      "preview": true,
+      "execution": true,
+      "confirmation": "explicit",
+      "reversal": "native_handoff",
+      "state": "comprovado",
+      "reason": "Cadastro nativo e envio direto ao cofre de um A1 sintético na empresa recém-cadastrada.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_company_create_and_protected_certificate_form",
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
+    },
+    {
+      "application": "escriture",
+      "operation": "system.companies.certificate",
+      "module": "system",
+      "title": "Abrir o formulário protegido para incluir ou substituir certificado digital A1 PFX/P12 e senha da empresa",
+      "native_source": "app/reception_vault.py",
+      "permissions": [
+        "system.companies:read",
+        "system.companies:edit"
+      ],
+      "risk": "low",
+      "query": true,
+      "preview": true,
+      "execution": true,
+      "confirmation": "none",
+      "reversal": "not_applicable",
+      "state": "comprovado",
+      "reason": "Cadastro nativo e envio direto ao cofre de um A1 sintético na empresa recém-cadastrada.",
+      "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_company_create_and_protected_certificate_form",
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -222,7 +286,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -242,7 +306,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -262,7 +326,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -282,7 +346,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -302,7 +366,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -322,7 +386,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -342,7 +406,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -362,7 +426,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -382,7 +446,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -402,7 +466,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -422,7 +486,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -442,7 +506,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -462,7 +526,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -482,7 +546,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -502,7 +566,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -522,7 +586,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -542,7 +606,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -562,7 +626,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -582,7 +646,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -602,7 +666,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -622,7 +686,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -642,7 +706,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -662,7 +726,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -682,7 +746,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -702,7 +766,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -722,7 +786,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -742,7 +806,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -762,7 +826,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -782,7 +846,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -802,7 +866,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -822,7 +886,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -842,7 +906,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -862,7 +926,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -882,7 +946,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -902,7 +966,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -922,7 +986,7 @@
       "state": "parcial",
       "reason": "Consulta real da projeção autorizada; a fixture pode não conter registros deste recurso. Não comprova todas as regras nem operações do módulo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_every_registered_native_projection_executes_in_real_database",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -942,7 +1006,7 @@
       "state": "comprovado",
       "reason": "Criação/correção, estorno, baixa ou fechamento/reabertura nativos, conforme o comando, em base descartável. Sem efeito externo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -962,7 +1026,7 @@
       "state": "comprovado",
       "reason": "Criação/correção, estorno, baixa ou fechamento/reabertura nativos, conforme o comando, em base descartável. Sem efeito externo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -982,7 +1046,7 @@
       "state": "comprovado",
       "reason": "Criação/correção, estorno, baixa ou fechamento/reabertura nativos, conforme o comando, em base descartável. Sem efeito externo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -1003,7 +1067,7 @@
       "state": "comprovado",
       "reason": "Criação/correção, estorno, baixa ou fechamento/reabertura nativos, conforme o comando, em base descartável. Sem efeito externo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -1023,7 +1087,7 @@
       "state": "comprovado",
       "reason": "Criação/correção, estorno, baixa ou fechamento/reabertura nativos, conforme o comando, em base descartável. Sem efeito externo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -1043,7 +1107,7 @@
       "state": "comprovado",
       "reason": "Criação/correção, estorno, baixa ou fechamento/reabertura nativos, conforme o comando, em base descartável. Sem efeito externo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -1063,7 +1127,7 @@
       "state": "comprovado",
       "reason": "Criação/correção, estorno, baixa ou fechamento/reabertura nativos, conforme o comando, em base descartável. Sem efeito externo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -1083,7 +1147,7 @@
       "state": "comprovado",
       "reason": "Criação/correção, estorno, baixa ou fechamento/reabertura nativos, conforme o comando, em base descartável. Sem efeito externo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -1103,7 +1167,7 @@
       "state": "comprovado",
       "reason": "Criação/correção, estorno, baixa ou fechamento/reabertura nativos, conforme o comando, em base descartável. Sem efeito externo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -1123,7 +1187,7 @@
       "state": "comprovado",
       "reason": "Criação/correção, estorno, baixa ou fechamento/reabertura nativos, conforme o comando, em base descartável. Sem efeito externo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -1143,7 +1207,7 @@
       "state": "comprovado",
       "reason": "Criação/correção, estorno, baixa ou fechamento/reabertura nativos, conforme o comando, em base descartável. Sem efeito externo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -1163,7 +1227,7 @@
       "state": "comprovado",
       "reason": "Criação/correção, estorno, baixa ou fechamento/reabertura nativos, conforme o comando, em base descartável. Sem efeito externo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -1183,7 +1247,7 @@
       "state": "comprovado",
       "reason": "Criação/correção, estorno, baixa ou fechamento/reabertura nativos, conforme o comando, em base descartável. Sem efeito externo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     },
     {
       "application": "escriture",
@@ -1203,7 +1267,7 @@
       "state": "comprovado",
       "reason": "Criação/correção, estorno, baixa ou fechamento/reabertura nativos, conforme o comando, em base descartável. Sem efeito externo.",
       "evidence": "tests/test_assistant_workflows.py::WorkflowTests::test_native_accounting_finance_and_period_operations_preserve_manual_services",
-      "test_sha256": "8bce43793f553138bef3cab9cec0dc02b154161c6d9e078c33beb3e0bf2a485b"
+      "test_sha256": "dcb3f81a4c39832aa637f8d8b95c0c58febc7b2044382f92df3f68b639d6c73b"
     }
   ]
 }
