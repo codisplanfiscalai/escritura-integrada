@@ -239,12 +239,16 @@ class PostgresCoreTests(PostgresFixture,_CoreApiTests):
 
 
 
+from tests import test_product_analysis as _analysis
 from tests import test_bank_movement_report as _bank
 from tests import test_trial_balance_report as _trial
 from tests import test_fiscal_sales_accounting as _sales
 from tests import test_global_account_plans as _plans
 from tests import test_integration_domains as _integrations
 from tests import test_reception_vault as _vault
+
+@unittest.skipUnless(DSN,'Requires disposable PostgreSQL 17')
+class PostgresProductAnalysisTests(PostgresFixture,_analysis.ProductAnalysisTests): pass
 
 @unittest.skipUnless(DSN,'Requires disposable PostgreSQL 17')
 class PostgresBankTests(PostgresFixture,_bank.BankReportTests): pass

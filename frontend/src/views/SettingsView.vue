@@ -1,4 +1,5 @@
 <script setup>
+import ProductAnalysisControls from '../components/ProductAnalysisControls.vue';
 import FiscalSeriesSettings from '../components/FiscalSeriesSettings.vue';
 import FiscalLibraryPanel from '../components/FiscalLibraryPanel.vue';
 import DateInput from '../components/DateInput.vue';
@@ -15,6 +16,8 @@ const sections=[{id:'catalogs',name:'Cadastros fiscais',icon:'book'},{id:'rules'
 const catalogKinds=[{id:'cfop',name:'CFOP',singular:'CFOP',length:4},{id:'ncm',name:'NCM',singular:'NCM',length:8},{id:'revenue',name:'Códigos de receita',singular:'código de receita'},{id:'service',name:'Códigos de serviço',singular:'código de serviço'}];
 const section=ref(props.initialSection),catalogKind=ref('cfop'),query=ref(''),catalogStatus=ref('active'),ruleStatus=ref('active'),direction=ref(''),auditEntity=ref(''),auditLimit=ref(100);
 const modal=ref(''),form=ref({}),selected=ref(null),context=ref({}),busy=ref(false),error=ref(''),detailLoading=ref(false),versions=ref([]),versionSelected=ref(null),simulation=ref(null),selectionQuery=ref('');
+const analysisParameters=ref(false);
+watch(()=>[state.companyId,state.period],()=>{analysisParameters.value=false;});
 const showsRules = ['rules', 'templates'].includes(props.initialSection);
 const owner=`settings-${uid()}`;
 let baseline='',requestSequence=0;
@@ -111,6 +114,8 @@ onUnmounted(()=>{requestSequence++;releaseEditor();});
       <button v-if="section!=='audit'" class="button primary" :disabled="loading||busy||!!loadError" v-allow="[section==='catalogs'?'fiscal.masters':'fiscal.parameters','create']" @click="newRecord"><Icon name="plus"/>{{section==='catalogs'?`Novo ${kindInfo.singular}`:section==='rules'?'Nova regra':'Novo modelo'}}</button>
       <button v-else class="button outline" :disabled="loading||busy" @click="reload"><Icon :name="loading?'loading':'refresh'"/>Atualizar histórico</button>
     </header>
+    <div v-if="section==='rules'&&can('fiscal.parameters','edit')&&can('fiscal.product_analysis','edit')" class="actions"><button class="button" @click="analysisParameters=true">Parâmetros de produtos e margens</button></div>
+    <ProductAnalysisControls v-if="analysisParameters" parameter-only initial-kind="policy" :filters="{start:state.period,end:state.period}" @close="analysisParameters=false" @saved="analysisParameters=false;notify('Parâmetros salvos.')"/>
     <FiscalSeriesSettings v-if="section==='rules'"/>
     <FiscalLibraryPanel v-if="section==='rules'||section==='templates'" mode="patterns"/>
     <FiscalLibraryPanel v-if="section==='catalogs'" mode="catalogs" initial-kind="service"/>

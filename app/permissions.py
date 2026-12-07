@@ -9,6 +9,7 @@ ACTIONS = {'read': 'Consultar', 'create': 'Incluir', 'edit': 'Editar', 'delete':
            'settle': 'Realizar baixas', 'reverse': 'Estornar', 'close': 'Fechar', 'reopen': 'Reabrir'}
 ROUTINES = {
     'system.integrations': ('Integrações por empresa', 'read create delete'),
+    'fiscal.product_analysis': ('Análise de produtos e margens', 'read create edit export print'),
     'fiscal.documents': ('Escrituração e documentos', 'read create edit delete book reverse export print'),
     'fiscal.imports': ('Importações fiscais', 'read import export delete manifest'),
     'fiscal.shared_parties': ('Catálogo global de terceiros', 'read create edit delete'),
@@ -164,6 +165,10 @@ def route_policy(path, method, query, payload, session):
     if tail == '':
         return 'system.companies', action, False
     root = tail.strip('/').split('/')[0]
+    if root == 'product-analysis':
+        if '/exports/' in tail: return 'fiscal.product_analysis', 'print' if '/exports/pdf' in tail else 'export', False
+        if '/reports/' in tail: return 'fiscal.product_analysis', 'print' if tail.endswith('/pdf') else 'export', False
+        return 'fiscal.product_analysis', ('edit' if method=='PUT' else 'create' if method=='POST' else 'read'), False
     if root == 'accounting-responsibility-options':
         return 'system.companies', 'edit', False
     if root == 'integrations':
@@ -212,6 +217,7 @@ def route_policy(path, method, query, payload, session):
         return 'fiscal.imports', 'export' if tail.endswith('/report') else 'import' if write else 'read', False
     if root == 'service-books':
         if '/manual' in tail: return 'fiscal.documents',action,False
+        if '/exports/' in tail: return 'fiscal.product_analysis', 'print' if '/exports/pdf' in tail else 'export', False
         if '/reports/' in tail: return 'fiscal.reports','export' if query.get('format','json')!='json' else 'read',False
         if '/journals/' in tail: return 'accounting.journals','read',False
         if '/sources/' in tail: return 'fiscal.documents','export',False

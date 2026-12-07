@@ -40,6 +40,7 @@ def export_report(result,kind):
         return trial_balance_pdf(result)
     rows=result['rows'];keys=list(dict.fromkeys(k for r in rows for k in r))
     labels=dict(LABELS)
+    labels.update(result.get('labels', {}))
     if result['kind'].startswith('services-'):
         from .service_print import LABELS as service_labels
         labels.update(service_labels);keys=[k for k in keys if k!='ref']
@@ -60,7 +61,7 @@ def export_report(result,kind):
         meta.append(['Totais conferíveis',''])
         for k,v in result['totals'].items():meta.append([labels.get(k,k),display(k,v)])
         for ws in [sheet,raw]:ws.append([labels.get(k,k) if ws is sheet else k for k in keys])
-        for row in rows:
+        for row_number,row in enumerate(rows,2):
             for ws in [sheet,raw]:
                 values=[]
                 for k in keys:
@@ -73,7 +74,8 @@ def export_report(result,kind):
                             rendered='Classificações completas na aba Classificações declaradas (excede o limite de uma célula Excel). '
                         values.append(rendered)
                 ws.append(values)
-                for cell in ws[ws.max_row]:
+                for column in range(1,len(values)+1):
+                    cell=ws.cell(row_number,column)
                     if isinstance(cell.value,str):cell.data_type='s'  # texto do usuário nunca vira fórmula
                     cell.alignment=Alignment(vertical='top',wrap_text=True)
                     if ws is sheet and keys[cell.column-1].endswith('_cents'):cell.number_format='#,##0.00;[Red]-#,##0.00'
@@ -133,6 +135,8 @@ def export_report(result,kind):
     if totals:
         table=LongTable(totals,colWidths=[width*.7,width*.3]);table.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,-1),colors.HexColor('#eef5f3')),('VALIGN',(0,0),(-1,-1),'TOP'),('BOTTOMPADDING',(0,0),(-1,-1),5)]));story.extend([table,Spacer(1,16)])
     anchors=[k for k in ['document','date','account_name','partner_name','tax'] if k in keys][:2]
+    if result['kind'].startswith('product-analysis-'):
+        anchors=[k for k in ['name','supplier','document','item','period','component'] if k in keys][:2]
     rest=[k for k in keys if k not in anchors];blocks=[anchors+rest[i:i+5] for i in range(0,len(rest),5)] or [anchors]
     for index,columns in enumerate(blocks):
         if not columns:continue
