@@ -59,6 +59,7 @@ const DocumentsView = defineAsyncComponent(() => import('./views/DocumentsView.v
 const FinanceView = defineAsyncComponent(() => import('./views/FinanceView.vue'));
 const ImportView = defineAsyncComponent(() => import('./views/ImportView.vue'));
 const ReconcileView = defineAsyncComponent(() => import('./views/ReconcileView.vue'));
+const ProductAnalysisView = defineAsyncComponent(() => import('./views/ProductAnalysisView.vue'));
 const ReportsView = defineAsyncComponent(() => import('./views/ReportsView.vue'));
 const SettingsView = defineAsyncComponent(() => import('./views/SettingsView.vue'));
 const PeriodsView = defineAsyncComponent(() => import('./views/PeriodsView.vue'));
@@ -93,6 +94,7 @@ const menus=[
 {id:'federal-services',label:'Guias e certidões',icon:'filecheck',component:FederalView,module:'fiscal',group:'federal',routine:'fiscal.assessments'},
 {id:'assisted',label:'Apuração assistida',icon:'reports',component:AssistedView,module:'fiscal',routine:'fiscal.assessments'},
 {id:'assessments',label:'Apurações e ajustes',icon:'reports',component:AssessmentsView,module:'fiscal',routine:'fiscal.assessments'},
+{id:'product-analysis',label:'Produtos e margens',icon:'reports',component:ProductAnalysisView,module:'fiscal',routine:'fiscal.product_analysis'},
 {id:'fiscal-reports',label:'Livros e relatórios fiscais',icon:'reports',component:ReportsView,module:'fiscal',routine:'fiscal.reports',props:{area:'fiscal'}},
 {id:'periods',label:'Competências fiscais',icon:'periods',component:PeriodsView,module:'fiscal',routine:'fiscal.periods',props:{module:'fiscal'}},
 {id:'accounting-sped',label:'SPED',icon:'book',component:SpedWorkspaceView,module:'accounting',routine:'accounting.journals',props:{area:'accounting'}},

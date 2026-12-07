@@ -517,6 +517,28 @@ def main():
                         shot('mobile-controls.png')
                         assert page.evaluate('document.documentElement.scrollWidth') <= 391
                         page.set_viewport_size({'width':1440,'height':1000})
+                        navigate('Produtos e margens')
+                        analytics=page.locator('.pa:visible')
+                        expect(analytics.get_by_role('heading',name='Produtos e margens')).to_be_visible()
+                        analytics.get_by_role('button',name='Ano inteiro').click()
+                        expect(analytics.get_by_label('Competência inicial')).to_have_value(re.compile(r'.+-01'))
+                        expect(analytics.get_by_label('Competência final')).to_have_value(re.compile(r'.+-12'))
+                        analytics.get_by_role('tab',name='Compras e vendas').click()
+                        expect(analytics.get_by_role('heading',name='Vendas dos mesmos produtos no período')).to_be_visible()
+                        analytics.get_by_role('tab',name='Inventário').click()
+                        expect(analytics.get_by_role('heading',name='Inventário valorizado')).to_be_visible()
+                        analytics.get_by_role('tab',name='Relatórios').click()
+                        analytics.get_by_label('Modelo de relatório').select_option('summary')
+                        with page.expect_download() as product_report:
+                            analytics.get_by_role('button',name='Exportar Excel').click()
+                        from openpyxl import load_workbook
+                        with open(product_report.value.path(),'rb') as report_file:
+                            assert load_workbook(report_file,read_only=True)['Dados'].max_row==13
+                        analytics.get_by_role('button',name='Controles da análise').click()
+                        expect(page.get_by_role('dialog')).to_be_visible()
+                        page.keyboard.press('Escape');expect(page.get_by_role('dialog')).to_have_count(0)
+                        shot('produtos-margens-relatorios.png')
+                        report['checks'].append('Análise de produtos: ano completo, compras e vendas, inventário, Excel e controles')
                         navigate('SPED')
                         workspace=page.locator('.sped-workspace')
                         expect(workspace.get_by_role('heading',name='SPED',exact=True)).to_be_visible()

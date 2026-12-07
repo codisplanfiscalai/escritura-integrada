@@ -48,9 +48,12 @@ def create_app(data_dir=None, demo=False):
         from .intake import run as run_intake
         inbox_task = asyncio.create_task(run_intake(database))
         assisted_task = None if demo else asyncio.create_task(run_assisted(database))
+        from .product_analysis_exports import run as run_product_exports
+        export_task = asyncio.create_task(run_product_exports(core))
         operator_task = asyncio.create_task(application.state.assistant_operator_worker())
         try: yield
         finally:
+            export_task.cancel()
             operator_task.cancel()
             if installer_task:
                 installer_task.cancel()
@@ -62,6 +65,7 @@ def create_app(data_dir=None, demo=False):
             if nfstock_task: nfstock_task.cancel()
             import contextlib
             with contextlib.suppress(asyncio.CancelledError): await inbox_task
+            with contextlib.suppress(asyncio.CancelledError): await export_task
             if assisted_task:
                 with contextlib.suppress(asyncio.CancelledError): await assisted_task
             if reception_task:
@@ -86,6 +90,8 @@ def create_app(data_dir=None, demo=False):
     register_operational_settings(application, core, actor=lambda request: request.state.session['user']['username'])
     from .fiscal_library_api import register_fiscal_library_routes
     register_fiscal_library_routes(application, core, actor=lambda request: request.state.session['user']['username'])
+    from .product_analysis_api import register as register_product_analysis
+    register_product_analysis(application, core, lambda request: request.state.session['user']['username'])
     from .fiscal_api import register_fiscal_routes
     register_fiscal_routes(application, core, actor=lambda request: request.state.session['user']['username'])
     from .document_preview import register as register_document_preview
@@ -233,6 +239,8 @@ def create_app(data_dir=None, demo=False):
                     await run_in_threadpool(core.authorize, session['user'], permission_cid, writing, privileged, routine, action or 'read')
                 except DomainError as exc:
                     return JSONResponse({'detail': exc.detail, 'code': exc.code}, exc.status)
+                if re.match(r'^/api/companies/\d+/product-analysis(?:/|$)',path) and permission_cid!=session['active_company_id']:
+                    return JSONResponse({'detail':'Ative a empresa desta análise antes de consultar seus dados.','code':'stale_context'},409)
                 if mutating:
                     csrf = request.headers.get("x-csrf-token", "")
                     if not csrf or not hmac.compare_digest(csrf, session["csrf_token"]):
