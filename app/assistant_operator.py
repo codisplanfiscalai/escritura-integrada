@@ -61,7 +61,7 @@ INBOX = schema(PAGE['properties'] | {
     'total_review': {'type': 'object'},
 })
 OPS = (
-    operation('fiscal.year.book', 'Escriturar ano inteiro da empresa: janeiro a dezembro, documentos já importados e todos os XMLs sincronizados, com resultado por competência',
+    operation('fiscal.year.book', 'Escriturar o ano inteiro da empresa, de janeiro a dezembro, incluindo matriz e filiais ou o estabelecimento solicitado, documentos importados e XMLs sincronizados',
         ('fiscal.documents:book','fiscal.documents:read','fiscal.imports:read','fiscal.imports:import'),
         schema({'scope': SCOPE | {'required': ['year'], 'properties': {k: SCOPE['properties'][k] for k in ('year','company','branch')}},
                 **{k: INBOX['properties'][k] for k in ('cfop_mappings','purchase_destination','total_review')}}, ('scope',)),
@@ -377,7 +377,7 @@ class Host:
                 result = results[0] if len(results) == 1 else {'periods': [
                     {'period': dest.business['period'], 'result': item} for dest, item in zip(destinations, results)]}
                 if operation.id != assistant_native.CREATE_COMPANY:
-                    result['target'] = target.public()
+                    result.setdefault('target', target.public())
                 sealed = self.runtime.cipher.encrypt(pack(result).encode()).decode()
                 conn.execute('INSERT INTO operations(company_id,scope,key,request_hash,result_json,created_at) VALUES(?,?,?,?,?,?)',
                     (origin_cid, 'assistant-v2:'+context.scope, execution_id, fingerprint(args), pack({'sealed': sealed}), now()))

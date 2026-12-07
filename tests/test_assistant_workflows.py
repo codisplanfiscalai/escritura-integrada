@@ -116,6 +116,35 @@ class WorkflowTests(unittest.TestCase):
         self.assertFalse(self.prepare('fiscal.year.book', args)['preview']['summary']['can_execute'])
         self.assertFalse(self.core.documents(self.b['id']))
 
+    def test_annual_company_scope_includes_branches_and_allows_single_establishment(self):
+        from tests.test_core import CoreApiTests
+        from app.core import cnpj_digits
+        base = self.a['tax_id'][:8]+'0002'
+        branch_cnpj = base + cnpj_digits(base)
+        branch = self.core.save_master(self.a['id'], 'establishment',
+            {'code':'F02', 'name':'Filial de teste', 'tax_id':branch_cnpj}, 'teste')
+        for number, unit in [('M1',None), ('F1',branch['id'])]:
+            item = self.core.create_document(self.a['id'], CoreApiTests.document(self, number) |
+                {'establishment_id':unit, 'source_hash':number}, 'teste')
+            self.core.review_document(self.a['id'],item['id'],{'version':item['version'],'reason':'Teste'},'teste')
+        self.production(self.a)
+        self.receive(self.a | {'tax_id':branch_cnpj}, 12, 555)
+        mapping = self.client.post(self.scope('/fiscal-import-mappings'), json={'direction':'incoming',
+            'model':'55','source_cfop':'5102','target_cfop':'1102','valid_from':'2026-01-01',
+            'valid_to':'','reason':'Teste de filial','responsible':'Teste'})
+        self.assertEqual(200, mapping.status_code, mapping.text)
+        whole = {'scope': {'year':'2026'}}
+        only_branch = {'scope': {'year':'2026','branch':branch_cnpj}}
+        preview = self.prepare('fiscal.year.book', whole)['preview']['summary']
+        self.assertEqual({self.a['tax_id'], branch_cnpj}, set(preview['target']['estabelecimentos']))
+        self.assertEqual(2, sum(m['existing_eligible'] for m in preview['monthly_summary']))
+        result = self.run_operation('fiscal.year.book', only_branch, True)
+        self.assertEqual(branch_cnpj, result['target']['branch'])
+        self.assertEqual(2, result['documents_booked'])
+        december = self.core.documents(self.a['id'], '2026-12')
+        self.assertEqual([branch['id']], [d.get('establishment_id') for d in december])
+        self.assertEqual(1, self.run_operation('fiscal.year.book', whole, True)['documents_booked'])
+
     def test_suggested_month_free_year_and_explicit_range_do_not_use_session_month(self):
         fixed = {'X-Assistant-Period': '2026-11', 'X-Assistant-Selection': '2026-09'}
         free = fixed | {'X-Assistant-Selection': 'free'}

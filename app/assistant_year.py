@@ -1,4 +1,4 @@
-"""Annual native bookkeeping for one authorized establishment and fiscal year."""
+"""Annual native bookkeeping for the authorized establishments of one company and fiscal year."""
 import json
 from collections import Counter
 
@@ -12,12 +12,14 @@ from ._assistant_vendor.argws_assistant.contracts import fingerprint
 
 
 def collect(core, conn, target, args, uid):
-    inbox, sources = assistant_inbox.prepare(core, conn, target, args, uid)
+    authorized = establishments(conn, target.company)
+    branches = (target.branch,) if args['scope'].get('branch') else tuple(sorted(authorized))
+    units = {authorized[tax_id] for tax_id in branches}
+    inbox, sources = assistant_inbox.prepare(core, conn, target, args, uid, branches=branches)
     preview = inbox['summary']
     settings = get_settings(conn, target.company)
     can_review = (not settings['require_separate_document_review'] and
                   decision(conn, uid, target.company, 'fiscal.documents', 'edit')['allowed'])
-    unit = establishments(conn, target.company)[target.branch]
     selected, revisions = [], []
     monthly = {row['period']: dict(row, already_booked=0, existing_eligible=0, existing_pending=0)
                for row in preview['monthly_summary']}
@@ -33,7 +35,7 @@ def collect(core, conn, target, args, uid):
         for row in conn.execute('SELECT id,version,status,extra_json FROM documents '
                                 'WHERE company_id=? AND period=? ORDER BY id', (target.company, month)):
             extra = json.loads(row['extra_json'])
-            if extra.get('establishment_id') != unit:
+            if extra.get('establishment_id') not in units:
                 continue
             if row['status'] == 'booked':
                 stats['already_booked'] += 1
@@ -53,7 +55,7 @@ def collect(core, conn, target, args, uid):
                 selected.append((month, row['id'], row['version']))
     summary = dict(preview, monthly_summary=list(monthly.values()),
                    can_execute=bool(selected or sources),
-                   warnings=[{'period': m, 'reason': r, 'count': n} for (m,r),n in reasons.items()])
+                   warnings=preview['warnings'] + [{'period': m, 'reason': r, 'count': n} for (m,r),n in reasons.items()])
     return ({'state': fingerprint([inbox['state'], revisions]), 'summary': summary},
             (inbox, sources), selected)
 
@@ -84,6 +86,6 @@ def execute(core, conn, target, args, uid, actor, approval):
         finally:
             conn.execute('RELEASE SAVEPOINT assistant_year_document')
     pending = sum(row['existing_pending'] + row['pending_documents'] for row in months.values())
-    return {'monthly_summary': list(months.values()), 'documents_booked': sum(m['documents_booked'] for m in months.values()),
+    return {'target': annual['summary']['target'], 'monthly_summary': list(months.values()), 'documents_booked': sum(m['documents_booked'] for m in months.values()),
             'pending': pending, 'message': 'Exercício processado com pendências.' if pending else 'Exercício processado.',
             'warnings': result['warnings'] + annual['summary']['warnings'] + [{'period': m, 'reason': r, 'count': n} for (m,r),n in reasons.items()]}

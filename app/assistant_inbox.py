@@ -5,6 +5,7 @@ native import and books eligible items. No network synchronization or fiscal sen
 """
 import base64
 from collections import Counter
+from dataclasses import replace
 from .core import DomainError, company_row, pack
 from . import intake
 from .importers import parse_file
@@ -13,9 +14,11 @@ from .service_register import establishments
 from ._assistant_vendor.argws_assistant.contracts import fingerprint
 
 
-def sources(conn, target, args):
-    conditions = ['b.company_id=?', 'b.establishment=?', "(f.competence BETWEEN ? AND ? OR f.competence='')"]
-    values = [target.company, target.branch, target.periods[0], target.periods[-1]]
+def sources(conn, target, args, *, branches=None):
+    allowed = branches if branches is not None else (target.branch,)
+    marks = ','.join('?' for _ in allowed)
+    conditions = ['b.company_id=?', f'b.establishment IN ({marks})', "(f.competence BETWEEN ? AND ? OR f.competence='')"]
+    values = [target.company, *allowed, target.periods[0], target.periods[-1]]
     if args.get('origin', 'all') != 'all':
         conditions.append('b.origin=?'); values.append(args['origin'])
     if args.get('query'):
@@ -58,7 +61,7 @@ def parse_source(core, conn, target, row, uid):
     return source, parsed
 
 
-def prepare(core, conn, target, args, uid):
+def prepare(core, conn, target, args, uid, *, branches=None):
     # Explicit single-page selections remain available. A complete period request
     # is scanned inside the same native read snapshot, irrespective of page size.
     paged = 'page' in args and 'year' not in args.get('scope', {})
@@ -67,7 +70,7 @@ def prepare(core, conn, target, args, uid):
         nonlocal has_more
         current = page
         while True:
-            selection = sources(conn, target, args | {'page': current})
+            selection = sources(conn, target, args | {'page': current}, branches=branches)
             yield from selection['items']
             has_more = selection['has_more']
             if paged or not has_more:
@@ -76,17 +79,19 @@ def prepare(core, conn, target, args, uid):
 
     has_more = False
     items, executable, states = [], [], []
-    counts = Counter()
+    counts, reasons = Counter(), Counter()
     monthly = {period: Counter() for period in target.periods}
     detail_size = 0
     for row in selected_rows():
         item = {k: row[k] for k in ('reference', 'origin', 'filename', 'layout', 'competence', 'doc')}
+        if branches is not None:
+            item['branch'] = row['establishment']
         try:
             if row['state'] != 'disponivel':
                 raise DomainError(row['detail'] or 'Arquivo ainda indisponível na recepção.', 409)
             if row['layout'] not in intake.VERSIONS:
                 raise DomainError('Este fluxo exige XML completo suportado pelo importador nativo.', 409)
-            source, parsed = parse_source(core, conn, target, row, uid)
+            _, parsed = parse_source(core, conn, replace(target, branch=row['establishment']), row, uid)
             if not parsed['can_confirm'] or not parsed['documents']:
                 raise DomainError('O parser nativo identificou pendências: '+ '; '.join(
                     issue.get('message', '') for issue in parsed['issues'])[:800], 409)
@@ -125,6 +130,8 @@ def prepare(core, conn, target, args, uid):
         bucket['sources_count'] += 1
         for doc in item.get('documents') or [item]:
             bucket[doc['status']] += 1
+            if doc['status'] == 'pending' and doc.get('reason'):
+                reasons[(row['competence'] or 'Sem competência', doc['reason'])] += 1
         # The SDK persists approval and receipt together with a 1 MB limit.
         # Bind all originals to the approval hash even when detail is abbreviated.
         item_size = len(pack(item).encode())
@@ -142,6 +149,10 @@ def prepare(core, conn, target, args, uid):
         'date_confirmation': 'Ao aprovar, confirme as datas de escrituração propostas a partir dos XMLs. Revise recebimentos divergentes antes de aprovar.',
         'financial_effects': False, 'external_effects': False,
         'note': 'Somente os itens aptos desta seleção serão escriturados. Pendências e duplicados permanecem identificados.'}
+    summary['warnings'] = [{'period': m, 'reason': r, 'count': n} for (m,r),n in reasons.items()]
+    if branches is not None and len(branches) > 1:
+        summary['target'].pop('branch')
+        summary['target']['estabelecimentos'] = list(branches)
     if len(items) < sum(counts.values()):
         summary['note'] += f" Detalhes exibidos para {len(items)} de {sum(counts.values())} arquivos. Os totais e a seleção para aprovação abrangem todos os arquivos encontrados."
     return {'state': fingerprint([target.public(), states, has_more]), 'summary': summary}, executable

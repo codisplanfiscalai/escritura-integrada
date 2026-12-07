@@ -2,7 +2,7 @@
 DOCUMENTS = [{'path': 'README.md',
   'title': 'Visão geral do Escriture',
   'modules': ['all'],
-  'version': '8fdc66699b06db8e311fc6667a71f63bd82f2be35e4bc16472a6a8dd57d12535',
+  'version': 'ebecd48c6e42dbf92e3f616eec84a58320064082c438ce7c59101ce6b82d8358',
   'text': '# Escritura Integrada\n'
           '\n'
           'Aplicação única de escrituração fiscal, contábil e financeira para o escritório. Empresa ativa e exercício '
@@ -390,8 +390,9 @@ DOCUMENTS = [{'path': 'README.md',
           'assistente.\n'
           '\n'
           'Para escriturar o exercício, informe a empresa e o ano. A proposta percorre o acervo sincronizado e os '
-          'documentos já importados do estabelecimento escolhido. Após a aprovação, o resultado mostra janeiro a '
-          'dezembro, os documentos escriturados e as pendências de revisão. Meses vazios também aparecem.\n'},
+          'documentos já importados da matriz e das filiais ativas da empresa. Quando o pedido informa o CNPJ de um '
+          'estabelecimento, a seleção abrange apenas esse estabelecimento. Após a aprovação, o resultado mostra '
+          'janeiro a dezembro, os documentos escriturados e as pendências de revisão. Meses vazios também aparecem.\n'},
  {'path': 'docs/ESCRITURACAO_RECEPCAO_SPED_APURACAO.md',
   'title': 'Recepção, escrituração, SPED e apuração',
   'modules': ['fiscal'],

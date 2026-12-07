@@ -219,4 +219,4 @@ Os cenários e os limites dos testes estão em [VALIDACAO_0_6.md](docs/VALIDACAO
 
 O administrador pode pedir o cadastro de uma empresa, conferir código, razão social, CNPJ e regime e aprovar a proposta. No cartão da empresa, **Configurar certificado A1** abre o formulário protegido para o arquivo PFX/P12, a senha e os ambientes autorizados. O comprovante do cofre pode ser consultado pelo assistente.
 
-Para escriturar o exercício, informe a empresa e o ano. A proposta percorre o acervo sincronizado e os documentos já importados do estabelecimento escolhido. Após a aprovação, o resultado mostra janeiro a dezembro, os documentos escriturados e as pendências de revisão. Meses vazios também aparecem.
+Para escriturar o exercício, informe a empresa e o ano. A proposta percorre o acervo sincronizado e os documentos já importados da matriz e das filiais ativas da empresa. Quando o pedido informa o CNPJ de um estabelecimento, a seleção abrange apenas esse estabelecimento. Após a aprovação, o resultado mostra janeiro a dezembro, os documentos escriturados e as pendências de revisão. Meses vazios também aparecem.
