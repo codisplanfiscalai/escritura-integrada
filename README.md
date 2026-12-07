@@ -214,3 +214,9 @@ python -m uvicorn app.api:app --host 127.0.0.1 --port 8765
 A [expansão 0.6](docs/EXPANSAO_0_6.md) documenta a precedência de permissões, a apuração revisada, a matriz de implementação/validação e as limitações concretas.
 
 Os cenários e os limites dos testes estão em [VALIDACAO_0_6.md](docs/VALIDACAO_0_6.md).
+
+### Cadastro e escrituração pelo assistente
+
+O administrador pode pedir o cadastro de uma empresa, conferir código, razão social, CNPJ e regime e aprovar a proposta. No cartão da empresa, **Configurar certificado A1** abre o formulário protegido para o arquivo PFX/P12, a senha e os ambientes autorizados. O comprovante do cofre pode ser consultado pelo assistente.
+
+Para escriturar o exercício, informe a empresa e o ano. A proposta percorre o acervo sincronizado e os documentos já importados do estabelecimento escolhido. Após a aprovação, o resultado mostra janeiro a dezembro, os documentos escriturados e as pendências de revisão. Meses vazios também aparecem.

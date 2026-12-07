@@ -2,7 +2,7 @@
 DOCUMENTS = [{'path': 'README.md',
   'title': 'Visão geral do Escriture',
   'modules': ['all'],
-  'version': '8ecde57bb736d0d9bcfdf2eea04e2ca1a06bde90f590ebd86c74f972aed47963',
+  'version': '8fdc66699b06db8e311fc6667a71f63bd82f2be35e4bc16472a6a8dd57d12535',
   'text': '# Escritura Integrada\n'
           '\n'
           'Aplicação única de escrituração fiscal, contábil e financeira para o escritório. Empresa ativa e exercício '
@@ -380,7 +380,18 @@ DOCUMENTS = [{'path': 'README.md',
           'A [expansão 0.6](docs/EXPANSAO_0_6.md) documenta a precedência de permissões, a apuração revisada, a matriz '
           'de implementação/validação e as limitações concretas.\n'
           '\n'
-          'Os cenários e os limites dos testes estão em [VALIDACAO_0_6.md](docs/VALIDACAO_0_6.md).\n'},
+          'Os cenários e os limites dos testes estão em [VALIDACAO_0_6.md](docs/VALIDACAO_0_6.md).\n'
+          '\n'
+          '### Cadastro e escrituração pelo assistente\n'
+          '\n'
+          'O administrador pode pedir o cadastro de uma empresa, conferir código, razão social, CNPJ e regime e '
+          'aprovar a proposta. No cartão da empresa, **Configurar certificado A1** abre o formulário protegido para o '
+          'arquivo PFX/P12, a senha e os ambientes autorizados. O comprovante do cofre pode ser consultado pelo '
+          'assistente.\n'
+          '\n'
+          'Para escriturar o exercício, informe a empresa e o ano. A proposta percorre o acervo sincronizado e os '
+          'documentos já importados do estabelecimento escolhido. Após a aprovação, o resultado mostra janeiro a '
+          'dezembro, os documentos escriturados e as pendências de revisão. Meses vazios também aparecem.\n'},
  {'path': 'docs/ESCRITURACAO_RECEPCAO_SPED_APURACAO.md',
   'title': 'Recepção, escrituração, SPED e apuração',
   'modules': ['fiscal'],

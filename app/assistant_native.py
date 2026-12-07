@@ -3,7 +3,7 @@
 No route, table, method, SQL or URL is accepted from the model. The integration
 projections and commands below are reviewed native application services.
 """
-from .core import ensure_open, select_one, money
+from .core import COMPANY_FIELDS, REGIMES, ensure_open, select_one, money
 from .integration_resources import RESOURCES, page
 from ._assistant_vendor.argws_assistant.contracts import Fault, fingerprint
 
@@ -36,13 +36,23 @@ for module, label in (('fiscal','fiscal'),('accounting','contábil'),('financial
 READS = {f'native.{name}.read': name for name in RESOURCES if name != 'documents'}
 PERIODS = {f'{module}.periods.{verb}': (module, verb == 'close')
            for module in ('fiscal','accounting','financial','social') for verb in ('close','reopen')}
-COMMANDS = {'accounting.cost_centers.create', 'accounting.cost_centers.correct',
+CREATE_COMPANY = 'system.companies.create'
+CERTIFICATE = 'system.companies.certificate'
+COMMANDS = {CREATE_COMPANY, CERTIFICATE, 'accounting.cost_centers.create', 'accounting.cost_centers.correct',
             'accounting.journals.create', 'accounting.journals.reverse',
             'financial.titles.create', 'financial.titles.settle', *PERIODS}
 
 
 def operations(factory):
     result = []
+    company_fields = {key: {'type': 'string', 'maxLength': 500} for key in COMPANY_FIELDS if key != 'profile_json'}
+    company_fields['regime'] = {'type': 'string', 'enum': sorted(REGIMES)}
+    company_fields['create_default_accounts'] = {'type': 'boolean'}
+    result.append(factory(CREATE_COMPANY, 'Cadastrar nova empresa com código, razão social, CNPJ e regime. Após o cadastro, o cartão permite incluir o certificado digital A1',
+        ('system.companies:create',), obj(company_fields, ('code','name','tax_id','regime')),
+        write=True, effects=('native_company_create',), risk='high', module='system'))
+    result.append(factory(CERTIFICATE, 'Abrir o formulário protegido para incluir ou substituir certificado digital A1 PFX/P12 e senha da empresa',
+        ('system.companies:read','system.companies:edit'), obj({}), module='system', source='app/reception_vault.py'))
     for ident, name in READS.items():
         spec = RESOURCES[name]
         inputs = obj({'after': {'type': ['integer', 'string']}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100},
@@ -84,14 +94,14 @@ def select_periods(operation, target, args, context):
     if operation.id in READS and not RESOURCES[READS[operation.id]].period:
         return target.periods[:1]
     if operation.id in PERIODS:
-        if context.business['period'].endswith('-free') and not any(k in args.get('scope', {}) for k in ('period','start')):
+        if context.business['period'].endswith('-free') and not any(k in args.get('scope', {}) for k in ('period','start','year')):
             raise Fault('period_required', 'Informe a competência ou intervalo que deseja fechar/reabrir.', 422)
         return target.periods
     if operation.id in COMMANDS:
         day = args.get('date') or args.get('issue_date')
         if day:
             month = day[:7]
-            if args.get('scope') and any(k in args['scope'] for k in ('period','start')) and month not in target.periods:
+            if args.get('scope') and any(k in args['scope'] for k in ('period','start','year')) and month not in target.periods:
                 raise Fault('date_outside_scope', 'A data da operação diverge do período solicitado.', 422)
             return (month,)
         return target.periods[:1]
@@ -100,6 +110,15 @@ def select_periods(operation, target, args, context):
 
 def preview(core, conn, context, operation, args):
     cid, month = int(context.business['company']), context.business['period']
+    if operation.id == CERTIFICATE:
+        return {'state': fingerprint([cid, operation.id]), 'summary': {'note': 'Selecione o certificado e informe a senha no formulário protegido.'}}
+    if operation.id == CREATE_COMPANY:
+        values = core._company_values(args)
+        if conn.execute('SELECT 1 FROM companies WHERE lower(code)=lower(?) OR tax_id=?', (values['code'], values['tax_id'])).fetchone():
+            raise Fault('company_exists', 'Já existe empresa com este código ou CNPJ.', 409)
+        public = {k: v for k, v in values.items() if v and k != 'profile_json'}
+        public['create_default_accounts'] = args.get('create_default_accounts', False)
+        return {'state': fingerprint(public), 'summary': {'after': public}}
     before = None
     if operation.id == 'accounting.cost_centers.correct':
         before = select_one(conn, 'cost_centers', cid, args['id'])
@@ -141,6 +160,18 @@ def preview(core, conn, context, operation, args):
 def execute(core, conn, context, operation, args, actor, approval, execution_id):
     cid, month = int(context.business['company']), context.business['period']
     ident = operation.id
+    if ident == CREATE_COMPANY:
+        company = core.create_company(args, actor)
+        return {'company_id': company['id'], 'company_name': company['name'], 'tax_id': company['tax_id'],
+                'message': 'Empresa cadastrada.'}
+    if ident == CERTIFICATE:
+        from .reception_vault import CompanyA1Vault
+        from .core import company_row
+        company = company_row(conn, cid)
+        credential = CompanyA1Vault(core.db).status(cid, int(context.principal))
+        return {'company_id': cid, 'company_name': company['name'], 'tax_id': company['tax_id'],
+                'message': 'Já existe A1 cadastrado.' if credential['configured'] else 'Empresa sem A1 cadastrado.',
+                'note': 'Use o botão para enviar o arquivo e a senha diretamente ao cofre.'}
     if ident in READS:
         name = READS[ident]; spec = RESOURCES[name]
         result = page(conn, cid, name, args.get('after'), args.get('limit', 100), month if spec.period else None, args.get('id'))

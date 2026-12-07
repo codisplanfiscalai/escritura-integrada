@@ -36,7 +36,8 @@ def schema(properties, required=()):
 
 
 def operation(ident, title, permissions, inputs=EMPTY, *, write=False, effects=(), risk='low', source='app/core.py', module='fiscal'):
-    inputs = inputs | {'properties': inputs.get('properties', {}) | {'scope': SCOPE}}
+    if ident != assistant_native.CREATE_COMPANY:
+        inputs = inputs | {'properties': {'scope': SCOPE} | inputs.get('properties', {})}
     description = title + '. Escopo opcional resolve empresa por nome/código e competência ou intervalo, sem trocar a navegação. Omitir segue a seleção da tela (livre = exercício inteiro).'
     return Operation(ident, module, title, description, inputs, {'type': 'object'}, tuple(permissions),
         ('company', 'branch', 'period', 'environment', 'module'), risk, tuple(effects),
@@ -60,6 +61,11 @@ INBOX = schema(PAGE['properties'] | {
     'total_review': {'type': 'object'},
 })
 OPS = (
+    operation('fiscal.year.book', 'Escriturar ano inteiro da empresa: janeiro a dezembro, documentos já importados e todos os XMLs sincronizados, com resultado por competência',
+        ('fiscal.documents:book','fiscal.documents:read','fiscal.imports:read','fiscal.imports:import'),
+        schema({'scope': SCOPE | {'required': ['year'], 'properties': {k: SCOPE['properties'][k] for k in ('year','company','branch')}},
+                **{k: INBOX['properties'][k] for k in ('cfop_mappings','purchase_destination','total_review')}}, ('scope',)),
+        write=True, effects=('native_import','native_fiscal_bookkeeping'), risk='high', source='app/assistant_year.py'),
     operation('fiscal.inbox.list', 'Consultar XMLs já sincronizados na recepção, inclusive NF-Stock, por empresa e intervalo',
         ('fiscal.imports:read',), INBOX, source='app/intake.py'),
     operation('fiscal.inbox.book', 'Preparar e escriturar XMLs sincronizados por critérios, sem pedir upload nem identificadores internos',
@@ -199,6 +205,8 @@ class Host:
             raise Fault('stale_context', 'A empresa, competência, sessão ou permissão mudou.', 403)
         if operation:
             try:
+                if operation.id == assistant_native.CREATE_COMPANY:
+                    require(conn, int(context.principal), None, admin=True)
                 resolve_target(conn, context, arguments, operation.permissions)
             except DomainError as exc:
                 raise Fault(exc.code, exc.detail, exc.status) from None
@@ -299,7 +307,7 @@ class Host:
 
     def _destinations(self, context, operation, args, conn):
         target = resolve_target(conn, context, args, operation.permissions)
-        selected = target.periods[:1] if operation.id.startswith('fiscal.inbox.') else target.periods
+        selected = target.periods[:1] if operation.id.startswith('fiscal.inbox.') or operation.id == 'fiscal.year.book' else target.periods
         native_periods = assistant_native.select_periods(operation, target, args, context)
         if native_periods is not None:
             selected = native_periods
@@ -318,10 +326,15 @@ class Host:
 
     def _preview(self, context, operation, args, conn):
         target, destinations = self._destinations(context, operation, args, conn)
+        if operation.id == 'fiscal.year.book':
+            from .assistant_year import collect
+            return collect(self.native(conn), conn, target, args, int(context.principal))[0]
         if operation.id == 'fiscal.inbox.book':
             from .assistant_inbox import prepare
             return prepare(self.native(conn), conn, target, args, int(context.principal))[0]
         previews = [self._preview_native(destination, operation, args, conn, context) for destination in destinations]
+        if operation.id == assistant_native.CREATE_COMPANY:
+            return previews[0]
         summary = {'target': target.public(), 'effects': operation.effects}
         if len(previews) == 1:
             summary.update(previews[0]['summary'])
@@ -363,7 +376,8 @@ class Host:
                            for dest in destinations]
                 result = results[0] if len(results) == 1 else {'periods': [
                     {'period': dest.business['period'], 'result': item} for dest, item in zip(destinations, results)]}
-                result['target'] = target.public()
+                if operation.id != assistant_native.CREATE_COMPANY:
+                    result['target'] = target.public()
                 sealed = self.runtime.cipher.encrypt(pack(result).encode()).decode()
                 conn.execute('INSERT INTO operations(company_id,scope,key,request_hash,result_json,created_at) VALUES(?,?,?,?,?,?)',
                     (origin_cid, 'assistant-v2:'+context.scope, execution_id, fingerprint(args), pack({'sealed': sealed}), now()))
@@ -378,6 +392,10 @@ class Host:
         cid = int(context.business['company'])
         if operation.id in assistant_native.READS or operation.id in assistant_native.COMMANDS:
             return assistant_native.execute(core, conn, context, operation, args, actor, approval, execution_id)
+        if operation.id == 'fiscal.year.book':
+            from .assistant_year import execute
+            target = resolve_target(conn, owner_context, args, operation.permissions)
+            return execute(core, conn, target, args, int(context.principal), actor, approval)
         if operation.id.startswith('fiscal.inbox.'):
             from .assistant_inbox import sources, execute
             target = resolve_target(conn, owner_context, args, operation.permissions)

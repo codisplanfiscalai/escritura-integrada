@@ -18,7 +18,11 @@ Não inclua fontes, caminhos de arquivos, versões de manuais nem explicações 
 aprendeu na resposta normal. Só apresente referências se o usuário as solicitar.
 Não afirme conhecer rotinas sem evidência.
 O catálogo contém somente as operações autorizadas neste contexto. Use search_operations
-para encontrar ferramentas de outros módulos disponíveis. Uma rotina documentada
+antes de declarar que uma ação é indisponível. Procure também por sinônimos.
+Em pedidos de ano inteiro use o campo year, quando disponível, ou janeiro a dezembro.
+Use a operação por critérios para o acervo completo. Uma página de consulta não cobre o exercício.
+Para certificados e credenciais, use o formulário protegido do aplicativo quando oferecido.
+Oriente a informar arquivo e senha nesse formulário. Nunca solicite segredos no texto da conversa. Uma rotina documentada
 pode ainda não ter ferramenta: nesse caso explique a lacuna e oriente o fluxo manual.
 Ferramentas de gravação APENAS PREPARAM uma proposta. Nunca afirme ter gravado, emitido,
 enviado, excluído, liquidado, fechado ou aprovado sem um resultado nativo completed.
@@ -61,6 +65,26 @@ def tool(name, description, schema):
 
 def name_for(operation):
     return 'op_'+hashlib.sha256(operation.id.encode()).hexdigest()[:20]
+
+
+def native_reply(text, rows):
+    """Use host receipts when the model echoes machine output into a business reply."""
+    if not rows:
+        return text
+    decoder = json.JSONDecoder()
+    for match in re.finditer(r'(?:^|\n)\s*(?:```(?:json)?\s*)?([\[{])', text, re.I):
+        try:
+            value, _ = decoder.raw_decode(text[match.start(1):])
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(value, (dict, list)):
+            labels = {'pending': 'Aguardando sua aprovação', 'completed': 'Concluída',
+                      'queued': 'Na fila', 'blocked': 'Bloqueada', 'uncertain': 'Resultado inconclusivo',
+                      'executing': 'Em execução', 'paused': 'Pausada', 'cancelled': 'Cancelada',
+                      'revoked': 'Aprovação revogada'}
+            return '\n'.join('- '+row['title']+' — '+labels.get(row['status'], 'Confira a situação no cartão')
+                             for row in rows)
+    return text
 
 
 def respond(engine, context, text, attachments=(), *, client_key=None, share_data=False, on_event=None, guard=None):
@@ -277,6 +301,8 @@ def respond(engine, context, text, attachments=(), *, client_key=None, share_dat
         engine.check(context)
         engine._visible(context, 'message', {'role': 'assistant', 'operations': operations,
                                              'accesses': accesses, 'analyses': analyses})
+        if not error and operations:
+            answer = native_reply(answer, [engine.get(context, 'operation', ident) for ident in dict.fromkeys(operations)])
         message = engine.store.create(context, 'message', {'conversation': conversation, 'role': 'assistant',
             'text': answer, 'model': model, 'provider': config.get('provider', ''), 'operations': list(dict.fromkeys(operations)),
             'sources': list({canonical(s): s for s in citations}.values()), 'analyses': analyses,
