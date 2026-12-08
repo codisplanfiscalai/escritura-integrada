@@ -6,6 +6,7 @@ const props = defineProps({
   labels: { type: Object, default: () => ({}) },
   columns: Array,
   action: String,
+  productCell: Boolean,
 });
 defineEmits(['open']);
 const keys = computed(
@@ -21,13 +22,19 @@ const keys = computed(
     <table>
       <thead>
         <tr>
-          <th v-for="k in keys" :key="k">{{ labels[k] || k }}</th>
+          <th v-for="k in keys" :key="k">{{ productCell && k === 'name' ? 'Produto' : labels[k] || k }}</th>
           <th v-if="action">Detalhe</th>
         </tr>
       </thead>
       <tbody>
         <tr v-for="(r, i) in rows" :key="i">
-          <td v-for="k in keys" :key="k">{{ renderValue(k, r[k]) }}</td>
+          <td v-for="k in keys" :key="k" :class="{ money: k.endsWith('_cents') }">
+            <template v-if="productCell && k === 'name'"
+              ><strong>{{ r.name }}</strong
+              ><small class="cell-secondary">{{ r.code }}</small></template
+            >
+            <template v-else>{{ renderValue(k, r[k]) }}</template>
+          </td>
           <td v-if="action">
             <button class="text-button" @click="$emit('open', r)">{{ action }}</button>
           </td>

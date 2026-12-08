@@ -1,6 +1,8 @@
 <script setup>
 import { ref, computed, watch } from 'vue';
 import BaseModal from './BaseModal.vue';
+import DateInput from './DateInput.vue';
+import CompetenceInput from './CompetenceInput.vue';
 import Picker from './ProductAnalysisPicker.vue';
 import { api, scope, can, captureContext, contextMatches } from '../lib/workspace';
 import { controls, routine } from '../lib/product-analysis';
@@ -26,13 +28,7 @@ const kinds = computed(() =>
     ? [props.initialKind]
     : props.parameterOnly
       ? ['policy', 'operation', 'alias']
-      : [
-          'opening',
-          'count',
-          'adjust',
-          'coverage',
-          ...(can('fiscal.parameters', 'edit') ? ['alias', 'operation', 'policy'] : []),
-        ],
+      : ['opening', 'count', 'adjust', 'coverage'],
 );
 const operations = {
   purchase: 'Compra',
@@ -166,7 +162,7 @@ async function save() {
 </script>
 <template>
   <BaseModal
-    :title="parameterOnly ? 'Parâmetros de produtos e margens' : 'Controles da análise'"
+    :title="parameterOnly ? 'Premissas de precificação' : 'Controles de estoque'"
     wide
     @close="$emit('close')"
     ><form id="pa-control" @submit.prevent="save">
@@ -177,7 +173,7 @@ async function save() {
           </select></label
         >
         <template v-if="['opening', 'count', 'adjust', 'coverage', 'transfer'].includes(kind)"
-          ><label>Data de corte<input type="date" v-model="form.date" required /></label>
+          ><label>Data de corte<DateInput v-model="form.date" required /></label>
           <Picker
             v-model="store"
             kind="stores"
@@ -211,10 +207,10 @@ async function save() {
             required
         /></label>
         <label v-if="['policy', 'operation'].includes(kind)"
-          >Vigência a partir de<input type="month" v-model="form.from" required
+          >Vigência a partir de<CompetenceInput v-model="form.from" required
         /></label>
         <label v-if="kind === 'coverage'"
-          >Movimentações conferidas desde<input type="date" v-model="form.from" required
+          >Movimentações conferidas desde<DateInput v-model="form.from" required
         /></label>
         <template v-if="kind === 'operation'"
           ><label

@@ -94,6 +94,27 @@ class ProductAnalysisTests(unittest.TestCase):
         )
         return sku
 
+    def test_pricing_dashboard_separates_assortment_from_observed_sales(self):
+        idle = self.product("SEMMOVIMENTO")
+        empty = self.get().json()
+        self.assertEqual([], empty["rows"])
+        self.assertEqual([], empty["top_sales"])
+        self.assertIsNone(empty["summary"]["sales_cents"])
+        self.assertIsNone(empty["summary"]["margin_cents"])
+        self.assertTrue(self.get(model="inventory").json()["rows"])
+        self.assertFalse(self.get(model="sales").json()["rows"])
+        sku = self.shoe()
+        partners = self.get("/options", kind="suppliers", products=[str(sku)]).json()["rows"]
+        self.assertEqual(["Alfa", "Beta", "Gama"], [p["name"] for p in partners])
+        self.assertEqual(0, self.get("/options", kind="suppliers", products=[str(idle)]).json()["count"])
+        supplied = self.get("/options", kind="products", suppliers=["Beta"]).json()["rows"]
+        self.assertEqual([str(sku)], [p["id"] for p in supplied])
+        dashboard = self.get(size=1).json()
+        self.assertEqual(1, dashboard["count"])
+        self.assertEqual(str(sku), dashboard["top_sales"][0]["sku"])
+        self.assertEqual(14000, dashboard["top_sales"][0]["sales_cents"])
+        self.assertIsNone(dashboard["summary"]["margin_cents"])
+
     def test_three_suppliers_one_sale_weighted_stock_and_export(self):
         sku = self.shoe()
         r = self.get(model="purchases", products=[str(sku)]).json()
@@ -111,10 +132,17 @@ class ProductAnalysisTests(unittest.TestCase):
             (16, 24000, 6000, 6600),
             (p["balance"], p["inventory_cents"], p["cost_cents"], p["margin_cents"]),
         )
+        self.assertEqual(700, p["expense_cents"])
+        self.assertAlmostEqual(100 * 66 / 140, p["margin_pct"], places=5)
         self.assertAlmostEqual((10 + 15 + 20 + 27 * 16) / 30, p["average_stock"], places=5)
         self.assertAlmostEqual(4 / p["average_stock"], p["turnover"], places=5)
         abc = self.get(model="abcd").json()["rows"]
         self.assertEqual(("A", 100), (abc[0]["class"], abc[0]["share"]))
+        margin = self.get(model="margin_curve").json()["rows"][0]
+        self.assertEqual(6600, margin["margin_cents"])
+        self.assertNotIn("turnover", margin)
+        curve_pdf = PdfReader(io.BytesIO(self.get("/reports/margin_curve/pdf").content))
+        self.assertIn("Curva ABCD de margem", curve_pdf.pages[0].extract_text())
         annual = self.get(model="summary", start="2026-01", end="2026-12").json()
         self.assertEqual(12, annual["count"])
         self.assertIsNone(annual["rows"][0]["gross_cents"])

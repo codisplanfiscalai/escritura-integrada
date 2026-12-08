@@ -1,17 +1,10 @@
 import { date, money, number } from './format';
 export const routine = 'fiscal.product_analysis';
-export const titles = {
-  dashboard: 'Painel',
-  purchases: 'Compras e vendas',
-  abcd: 'Curva ABCD e giro',
-  inventory: 'Inventário',
-  projection: 'Projeções',
-  reports: 'Relatórios',
-};
 export const models = {
   summary: 'Resumo executivo',
   purchases: 'Compras por fornecedor',
   sales: 'Vendas por produto',
+  margin_curve: 'Curva ABCD de margem',
   abcd: 'Curva ABCD e giro',
   inventory: 'Inventário valorizado',
   movements: 'Movimentações',
@@ -42,8 +35,8 @@ export function renderValue(k, v) {
   if (k.endsWith('_cents')) return money(v);
   if (k === 'date' || k.endsWith('_date')) return date(v);
   if (k === 'period') return v.split('-').reverse().join('/');
+  if (k === 'margin_pct') return Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 2 }) + '%';
   if (k === 'turnover') return number(v) + '×';
   if (k === 'share' || k === 'accumulated') return number(v) + '%';
   return typeof v === 'number' ? number(v) : v;
 }
-export const sections = Object.entries(titles).map(([id, label]) => ({ id, label }));

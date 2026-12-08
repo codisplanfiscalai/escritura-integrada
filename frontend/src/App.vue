@@ -94,7 +94,16 @@ const menus=[
 {id:'federal-services',label:'Guias e certidões',icon:'filecheck',component:FederalView,module:'fiscal',group:'federal',routine:'fiscal.assessments'},
 {id:'assisted',label:'Apuração assistida',icon:'reports',component:AssistedView,module:'fiscal',routine:'fiscal.assessments'},
 {id:'assessments',label:'Apurações e ajustes',icon:'reports',component:AssessmentsView,module:'fiscal',routine:'fiscal.assessments'},
-{id:'product-analysis',label:'Produtos e margens',icon:'reports',component:ProductAnalysisView,module:'fiscal',routine:'fiscal.product_analysis'},
+{id:'product-analysis',label:'Painel de precificação',icon:'dashboard',component:ProductAnalysisView,module:'fiscal',group:'pricing',routine:'fiscal.product_analysis',props:{section:'dashboard'}},
+{id:'pricing-purchases',label:'Compras e vendas',icon:'basket',component:ProductAnalysisView,module:'fiscal',group:'pricing',routine:'fiscal.product_analysis',props:{section:'purchases'}},
+{id:'pricing-margins',label:'Margens por produto',icon:'percent',component:ProductAnalysisView,module:'fiscal',group:'pricing',routine:'fiscal.product_analysis',props:{section:'margins'}},
+{id:'pricing-projection',label:'Formação de preço',icon:'calculator',component:ProductAnalysisView,module:'fiscal',group:'pricing',routine:'fiscal.product_analysis',props:{section:'projection'}},
+{id:'pricing-curve',label:'Curva ABCD de margem',icon:'reports',component:ProductAnalysisView,module:'fiscal',group:'pricing',routine:'fiscal.product_analysis',props:{section:'margin-curve'}},
+{id:'pricing-reports',label:'Relatórios de precificação',icon:'print',component:ProductAnalysisView,module:'fiscal',group:'pricing',routine:'fiscal.product_analysis',props:{section:'reports'}},
+{id:'stock-inventory',label:'Inventário',icon:'boxes',component:ProductAnalysisView,module:'fiscal',group:'stock',routine:'fiscal.product_analysis',props:{section:'inventory'}},
+{id:'stock-movements',label:'Movimentações',icon:'reconcile',component:ProductAnalysisView,module:'fiscal',group:'stock',routine:'fiscal.product_analysis',props:{section:'movements'}},
+{id:'stock-curve',label:'Curva ABCD e giro',icon:'reports',component:ProductAnalysisView,module:'fiscal',group:'stock',routine:'fiscal.product_analysis',props:{section:'abcd'}},
+{id:'stock-reports',label:'Relatórios de estoque',icon:'print',component:ProductAnalysisView,module:'fiscal',group:'stock',routine:'fiscal.product_analysis',props:{section:'stock-reports'}},
 {id:'fiscal-reports',label:'Livros e relatórios fiscais',icon:'reports',component:ReportsView,module:'fiscal',routine:'fiscal.reports',props:{area:'fiscal'}},
 {id:'periods',label:'Competências fiscais',icon:'periods',component:PeriodsView,module:'fiscal',routine:'fiscal.periods',props:{module:'fiscal'}},
 {id:'accounting-sped',label:'SPED',icon:'book',component:SpedWorkspaceView,module:'accounting',routine:'accounting.journals',props:{area:'accounting'}},
@@ -139,7 +148,7 @@ const menus=[
 const permittedMenus=computed(()=>menus
   .filter(m=>(!m.admin||state.session?.user?.role==='admin')&&(!m.routine||can(m.routine))&&(!m.tool||state.session?.tools?.includes(m.tool)))
   .map(m=>m.tool==='postgres'&&state.session?.vendor_tools?.postgres?{...m,label:'pgAdmin 4',newTab:state.session.vendor_tools.postgres}:m));
-const navGroups=computed(()=>Object.entries({registrations:'Cadastros',...moduleNames,federal:'Federal',integrations:'Integrações',tools:'Ferramentas'}).map(([id,name])=>({id,name,items:permittedMenus.value.filter(m=>(m.group||m.module)===id)})).filter(g=>g.items.length));
+const navGroups=computed(()=>Object.entries({registrations:'Cadastros',fiscal:moduleNames.fiscal,pricing:'Precificação',stock:'Estoque',...moduleNames,federal:'Federal',integrations:'Integrações',tools:'Ferramentas'}).map(([id,name])=>({id,name,items:permittedMenus.value.filter(m=>(m.group||m.module)===id)})).filter(g=>g.items.length));
 
 const workspaceKey=ref(0);let navigationId=0;
 const certificateAlerts = ref(0);
@@ -186,7 +195,7 @@ watch(() => state.certificateRefresh, () => { if (certificateAdministrator.value
 onUnmounted(() => { clearInterval(certificateTimer); certificateWatch++; });
 const openTabs=ref([OVERVIEW_TAB_ID]),mobileMenu=ref(false),search=ref(''),searchOpen=ref(false),confirmInput=ref('');
 const groupIcons = {registrations:'building', fiscal:'receipt', accounting:'journal', financial:'finance',
-  federal:'filecheck', social:'user', auditor:'checks', system:'gear', integrations:'link', tools:'layers'};
+  pricing:'tag', stock:'boxes', federal:'filecheck', social:'user', auditor:'checks', system:'gear', integrations:'link', tools:'layers'};
 const compactNav = ref(false), desktopNav = ref(false), railGroup = ref(''), railTop = ref(0);
 const isRail = computed(() => desktopNav.value && compactNav.value);
 const sidebar = ref(null);
@@ -236,7 +245,7 @@ onUnmounted(() => {
 });
 const visibleTabs=computed(()=>openTabs.value.map(id=>menus.find(m=>m.id===id)).filter(Boolean));
 const current=computed(()=>permittedMenus.value.find(x=>x.id===state.tab)||menus[0]);
-const viewsWithMenuTitle = new Set([MastersView, SettingsView, ReportsView, ModuleImportView]);
+const viewsWithMenuTitle = new Set([MastersView, SettingsView, ReportsView, ModuleImportView, ProductAnalysisView]);
 const currentProps = computed(() => {
   const {component, label, props} = current.value;
   return viewsWithMenuTitle.has(component) ? {...props, pageTitle: label} : props;
@@ -336,7 +345,7 @@ function confirmAction(){if(state.confirm.required&&!confirmInput.value.trim())r
       :open="isRail ? railGroup===group.id : group.id===(current.group||current.module)||(!current.group&&group.id===state.module)">
       <summary :data-group="group.id" :title="group.name" :aria-label="group.name"
         :class="{'rail-current':group.id===(current.group||current.module)}" @click="selectGroup($event,group.id)">
-        <Icon v-if="isRail" :name="groupIcons[group.id]"/><span v-else>{{group.name}}</span>
+        <Icon v-if="isRail || ['pricing','stock'].includes(group.id)" :name="groupIcons[group.id]" :size="isRail ? 18 : 15"/><span v-if="!isRail">{{group.name}}</span>
       </summary>
       <div class="nav-items" :style="isRail ? {top:railTop+'px','--rail-top':railTop+'px'} : undefined">
         <strong v-if="isRail" class="rail-heading">{{group.name}}</strong>
@@ -369,7 +378,7 @@ function confirmAction(){if(state.confirm.required&&!confirmInput.value.trim())r
 <AssistantLauncher :key="state.session.user.id" :user="state.session.user.id" :disabled="assistantLocked" :expanded="assistantOpen" @toggle="assistantOpen=!assistantOpen"/>
 <AccountMfa v-if="accountMfaOpen" @close="accountMfaOpen=false"/><div class="workspace"><header class="topbar"><button class="icon-button mobile-only" @click="mobileMenu=true" aria-label="Abrir navegação"><Icon name="menu"/></button><WorkspaceContext ref="workspaceContext"/><button class="global-search" @click="search='';searchOpen=true" aria-label="Buscar módulo ou empresa"><Icon name="search"/><span>Buscar no escritório</span><kbd>⌕</kbd></button><div class="user-menu"><span class="user-avatar">{{(state.session.user?.username||state.session.user?.name||'C').slice(0,1).toUpperCase()}}</span><span>{{state.session.user?.username||state.session.user?.name||'Operador'}}</span><button v-if="!state.session.demo" class="icon-button" @click="accountMfaOpen=true" aria-label="Verificação em duas etapas" title="Verificação em duas etapas"><Icon name="shield" :size="17"/></button><button class="icon-button" @click="signOut" aria-label="Sair da aplicação" title="Sair"><Icon name="logout" :size="17"/></button></div></header>
 <div v-if="state.session.demo" class="demo-banner"><Icon name="info" :size="14"/><span>Ambiente de demonstração · dados fictícios</span><span>Faça os testes sem usar documentos reais.</span></div>
-<WorkspaceTabs :tabs="visibleTabs" :active-id="state.tab" :locked="!!state.editor||!!state.confirm||state.contextBusy" @navigate="navigate" @close="closeTab" @close-others="closeOtherTabs"><div v-if="state.companyId" class="context-locks"><span>{{moduleNames[state.module]}} · {{state.period.slice(0,4)}}</span><span>{{state.contextPreferences.month?`Competência sugerida: ${state.contextPreferences.month}/${state.period.slice(0,4)}`:'Competência livre'}}{{state.contextPreferences.year?' · Ano fixado':''}}</span></div></WorkspaceTabs>
+<WorkspaceTabs :tabs="visibleTabs" :active-id="state.tab" :locked="!!state.editor||!!state.confirm||state.contextBusy" @navigate="navigate" @close="closeTab" @close-others="closeOtherTabs"><div v-if="state.companyId" class="context-locks"><span>{{current.group==='pricing'?'Precificação':current.group==='stock'?'Estoque':moduleNames[state.module]}} · {{state.period.slice(0,4)}}</span><span>{{state.contextPreferences.month?`Competência sugerida: ${state.contextPreferences.month}/${state.period.slice(0,4)}`:'Competência livre'}}{{state.contextPreferences.year?' · Ano fixado':''}}</span></div></WorkspaceTabs>
 <main id="workspace-panel" class="main-content" role="tabpanel" :aria-labelledby="`workspace-tab-${state.tab}`" tabindex="0"><EmptyState v-if="!state.companyId&&!current.tool&&!['companies','installation-identity','users','groups','docker-updates','backups','accounting-offices','downloads','certificates','nfstock'].includes(state.tab)" title="Escolha a empresa de trabalho" :text="['dfe','nfse-national'].includes(state.tab) ? 'Use F8 para selecionar uma empresa autorizada e conferir o exercício.' : 'Ative uma empresa para acessar seus documentos, lançamentos e relatórios.'" icon="building"><button class="button primary" @click="navigate('companies')">Abrir empresas<Icon name="arrow"/></button></EmptyState><KeepAlive v-else :key="workspaceKey"><component :is="current.component" :key="state.tab" v-bind="currentProps || {}"/></KeepAlive></main></div></div>
 <BaseModal v-if="state.confirm" :title="state.confirm.title" narrow @close="answer(false)"><p class="confirm-message">{{state.confirm.message}}</p><label v-if="state.confirm.inputLabel">{{state.confirm.inputLabel}}<textarea v-model="confirmInput" rows="3" :required="state.confirm.required" autofocus/></label><template #footer><button class="button" @click="answer(false)">Voltar</button><button class="button" :class="state.confirm.danger?'danger':'primary'" :disabled="state.confirm.required&&!confirmInput.trim()" @click="confirmAction">{{state.confirm.confirmLabel}}</button></template></BaseModal>
 <BaseModal v-if="searchOpen" title="Buscar no escritório" narrow @close="searchOpen=false"><div class="search-field"><Icon name="search"/><input v-model="search" placeholder="Módulo, empresa ou CNPJ" autofocus/></div><div class="search-results"><small>MÓDULOS</small><template v-for="m in filteredMenu" :key="m.id"><a v-if="m.newTab" class="console-link" :href="m.newTab" target="_blank" rel="noopener" :aria-label="m.label + ' (abre em nova guia)'" @click="searchOpen=false"><Icon :name="m.icon"/><span>{{m.label}}</span><Icon name="external" :size="15"/></a><button v-else @click="navigate(m.id)"><Icon :name="m.icon"/><span>{{m.label}}</span><Icon name="arrow" :size="15"/></button></template><small v-if="filteredCompanies.length">EMPRESAS</small><button v-for="c in filteredCompanies.slice(0,6)" :key="c.id" @click="chooseSearchCompany(c)"><Icon name="building"/><span>{{c.code}} · {{c.trade_name||c.name}}</span><span v-if="c.id===state.companyId" class="badge success">Ativa</span></button></div></BaseModal>

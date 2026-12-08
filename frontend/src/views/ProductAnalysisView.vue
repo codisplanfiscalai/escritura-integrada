@@ -1,7 +1,18 @@
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed, ref, watch, onDeactivated } from 'vue';
 import BaseModal from '../components/BaseModal.vue';
-import SectionTabs from '../components/SectionTabs.vue';
+import Icon from '../components/Icon.vue';
+import DateInput from '../components/DateInput.vue';
+import CompetenceInput from '../components/CompetenceInput.vue';
+import PricingDashboard from '../components/PricingDashboard.vue';
+import {
+  selection,
+  scenario as selectedScenario,
+  movementSide,
+  apiFilters,
+  contextKey,
+  periodLabel,
+} from '../lib/product-analysis-context';
 import ReportPdfPreview from '../components/ReportPdfPreview.vue';
 import TableView from '../components/ProductAnalysisTable.vue';
 import Picker from '../components/ProductAnalysisPicker.vue';
@@ -10,7 +21,7 @@ import ExportQueue from '../components/ProductAnalysisExports.vue';
 import Projection from '../components/ProductAnalysisProjection.vue';
 import {
   state,
-  company,
+  navigate,
   api,
   scope,
   useResource,
@@ -20,91 +31,174 @@ import {
   saveDownload,
   notify,
 } from '../lib/workspace';
-import { query, sections, models, renderValue, routine } from '../lib/product-analysis';
+import { query, models, renderValue, routine } from '../lib/product-analysis';
 import { dateTime } from '../lib/format';
 
-const tab = ref('dashboard'),
-  report = ref('summary'),
-  selectedScenario = ref(''),
-  rule = ref(''),
+const props = defineProps({
+  section: { type: String, default: 'dashboard' },
+  pageTitle: { type: String, default: 'Painel de precificação' },
+});
+const tab = computed(() => props.section);
+const isStock = computed(() => ['stock-reports', 'movements', 'inventory', 'abcd'].includes(tab.value));
+const isReport = computed(() => ['stock-reports', 'reports'].includes(tab.value));
+const report = ref(tab.value === 'stock-reports' ? 'inventory' : 'summary');
+const reportModels = computed(() =>
+  Object.fromEntries(
+    (isStock.value
+      ? ['inventory', 'abcd', 'movements']
+      : ['summary', 'purchases', 'sales', 'margin_curve', 'projection']
+    ).map((key) => [key, models[key]]),
+  ),
+);
+const model = computed(() =>
+  isReport.value
+    ? report.value
+    : { margins: 'sales', 'margin-curve': 'margin_curve' }[tab.value] || tab.value,
+);
+const rule = ref(''),
   item = ref(null),
   detail = ref(null),
   pdf = ref(''),
   downloadError = ref('');
+const expandedColumns = ref(false);
+const tableColumns = computed(() => {
+  if (tab.value === 'margins')
+    return [
+      'name',
+      'sales_cents',
+      'net_revenue_cents',
+      'cost_cents',
+      'expense_cents',
+      'margin_cents',
+      'margin_pct',
+    ];
+  if (tab.value === 'movements')
+    return ['date', 'document', 'name', 'participant', 'event', 'quantity', 'unit', 'amount_cents'];
+  if (tab.value === 'inventory')
+    return ['name', 'store', 'unit', 'balance', 'average_cents', 'inventory_cents', 'physical', 'difference'];
+  if (tab.value === 'abcd')
+    return ['name', 'unit', 'class', 'criterion_value', 'share', 'accumulated', 'average_stock', 'turnover'];
+  if (tab.value === 'dashboard') return ['name', 'purchased', 'sold', 'unit', 'sales_cents', 'margin_cents'];
+  if (model.value === 'margin_curve') return ['name', 'class', 'margin_cents', 'share', 'accumulated'];
+  if (tab.value === 'purchases' && !expandedColumns.value) {
+    const groups = options.value.order === 'supplier' ? ['supplier', 'name'] : ['name', 'supplier'];
+    return [...groups, 'quantity', 'unit', 'purchase_cents', 'average_cents', 'last_cents', 'last_date'];
+  }
+  return undefined;
+});
 const page = ref(1),
   relatedPage = ref(1),
   size = 50;
-const initial = () => ({
-  start: state.period,
-  end: state.period,
-  cut: '',
-  order: 'product',
-  criterion: 'sales',
-  limits: '70,90,97',
-  class: '',
-  side: '',
-});
-const draft = ref(initial()),
+const showFilters = ref(false),
+  filterError = ref('');
+function initialOptions() {
+  return {
+    cut: '',
+    order: 'product',
+    criterion: tab.value === 'margin-curve' ? 'margin' : 'sales',
+    limits: '70,90,97',
+    class: '',
+  };
+}
+const options = ref(initialOptions()),
+  draft = ref({}),
   products = ref([]),
   suppliers = ref([]),
-  stores = ref([]),
-  filters = ref({ ...initial(), products: [], suppliers: [] });
-const selection = computed(() => ({
-  ...draft.value,
+  stores = ref([]);
+const filters = computed(() => ({
+  ...apiFilters(selection.value),
+  ...(model.value === 'inventory' || model.value === 'abcd' ? { cut: options.value.cut } : {}),
+  ...(['abcd', 'margin_curve'].includes(model.value)
+    ? {
+        criterion: model.value === 'margin_curve' ? 'margin' : options.value.criterion,
+        limits: options.value.limits,
+        class: options.value.class,
+      }
+    : {}),
+  ...(model.value === 'purchases' ? { order: options.value.order } : {}),
+  ...(model.value === 'movements' ? { side: movementSide.value } : {}),
+}));
+const pickerFilters = computed(() => ({
+  start: draft.value.start,
+  end: draft.value.end,
+  store: stores.value[0]?.id || '',
   products: products.value.map((x) => x.id),
   suppliers: suppliers.value.map((x) => x.id),
-  store: stores.value[0]?.id || '',
 }));
-const filterError = ref('');
+function openFilters() {
+  const current = selection.value;
+  draft.value = { start: current.start, end: current.end, ...options.value, side: movementSide.value };
+  products.value = [...current.products];
+  suppliers.value = [...current.suppliers];
+  stores.value = [...current.stores];
+  filterError.value = '';
+  showFilters.value = true;
+}
 function apply() {
-  if (!draft.value.start || !draft.value.end || draft.value.start > draft.value.end) {
+  const { start, end, side, ...specific } = draft.value;
+  if (!start || !end || start > end) {
     filterError.value = 'Confira a competência inicial e a final.';
     return;
   }
-  filterError.value = '';
-  filters.value = { ...selection.value };
-  pdf.value = '';
-  page.value = 1;
-  relatedPage.value = 1;
+  if (['abcd', 'margin_curve'].includes(model.value) && !validLimits(specific.limits)) {
+    filterError.value = 'Informe três limites crescentes entre 0 e 100, separados por vírgula.';
+    return;
+  }
+  selection.value = {
+    start,
+    end,
+    products: products.value,
+    suppliers: suppliers.value,
+    stores: stores.value,
+  };
+  options.value = specific;
+  if (model.value === 'movements') movementSide.value = side;
+  showFilters.value = false;
+}
+function validLimits(value) {
+  const n = value.split(',').map(Number);
+  return n.length === 3 && 0 < n[0] && n[0] < n[1] && n[1] < n[2] && n[2] < 100;
 }
 function annual() {
-  const y = (draft.value.start || state.period).slice(0, 4);
-  draft.value.start = y + '-01';
-  draft.value.end = y + '-12';
+  const year = (draft.value.start || state.period).slice(0, 4);
+  draft.value.start = year + '-01';
+  draft.value.end = year + '-12';
   draft.value.cut = '';
-  apply();
+}
+function closeDialogs() {
+  rule.value = '';
+  item.value = null;
+  detail.value = null;
+  pdf.value = '';
+  showFilters.value = false;
 }
 watch(
-  () => [state.companyId, state.period],
+  contextKey,
   () => {
-    draft.value = initial();
-    products.value = [];
-    suppliers.value = [];
-    stores.value = [];
-    selectedScenario.value = '';
-    rule.value = '';
-    detail.value = null;
-    item.value = null;
-    downloadError.value = '';
-    apply();
+    closeDialogs();
+    options.value = initialOptions();
+    report.value = tab.value === 'stock-reports' ? 'inventory' : 'summary';
   },
+  { flush: 'sync' },
 );
-watch([tab, report, selectedScenario], () => {
+onDeactivated(closeDialogs);
+watch([filters, report, selectedScenario], () => {
   page.value = 1;
   relatedPage.value = 1;
   pdf.value = '';
   downloadError.value = '';
 });
-const model = computed(() => (tab.value === 'reports' ? report.value : tab.value));
 const path = (tail = '') => scope('/product-analysis' + tail);
 const { data, loading, error, reload } = useResource(
   async () => {
     if (!state.companyId) return {};
-    if (tab.value === 'projection' || model.value === 'projection') {
-      const saved = await api(path('/scenarios'));
-      const snapshot = selectedScenario.value
-        ? await api(path('/scenarios/' + selectedScenario.value))
-        : null;
+    if (model.value === 'projection') {
+      const cid = state.companyId,
+        id = selectedScenario.value;
+      const [saved, snapshot] = await Promise.all([
+        api(scope('/product-analysis/scenarios', cid)),
+        id ? api(scope('/product-analysis/scenarios/' + id, cid)) : null,
+      ]);
       return {
         saved,
         snapshot,
@@ -146,31 +240,43 @@ async function download(format) {
     pdf.value = '/api' + url;
     return;
   }
-  const ctx = captureContext();
+  const ctx = captureContext(),
+    requested = reportQuery.value.toString();
   try {
     const blob = await api(url, { responseType: 'blob' });
-    if (contextMatches(ctx)) saveDownload(blob, filename);
+    if (contextMatches(ctx) && requested === reportQuery.value.toString()) saveDownload(blob, filename);
   } catch (e) {
     if (contextMatches(ctx)) downloadError.value = e.message;
   }
 }
 function savedScenario(id) {
   selectedScenario.value = id;
-  report.value = 'projection';
-  tab.value = 'reports';
+  navigate('pricing-reports');
   notify('Cenário salvo.');
 }
-function drill(row) {
-  products.value = [{ id: row.sku, name: row.name }];
-  if (row._supplier) {
-    suppliers.value = [{ id: row._supplier, name: row.supplier }];
-    draft.value.side = 'entry';
-  } else {
-    draft.value.side = '';
-  }
-  apply();
-  report.value = 'movements';
-  tab.value = 'reports';
+watch(
+  selectedScenario,
+  (id) => {
+    if (id && tab.value === 'reports') report.value = 'projection';
+  },
+  { immediate: true },
+);
+function drill(row, side = '') {
+  selection.value = {
+    ...selection.value,
+    products: [{ id: row.sku, name: row.name }],
+    suppliers: row._supplier ? [{ id: row._supplier, name: row.supplier }] : selection.value.suppliers,
+  };
+  movementSide.value = row._supplier ? 'entry' : side;
+  navigate('stock-movements');
+}
+function inspectProduct(row) {
+  selection.value = { ...selection.value, products: [{ id: row.sku, name: row.name }] };
+  navigate('pricing-margins');
+}
+function simulate(row) {
+  selection.value = { ...selection.value, products: [{ id: row.sku, name: row.name }] };
+  navigate('pricing-projection');
 }
 function edit(k, e = null) {
   rule.value = k;
@@ -208,72 +314,114 @@ async function readAssisted() {
 }
 </script>
 <template>
-  <section class="page pa">
-    <header class="page-heading">
+  <section class="view pa">
+    <header class="view-heading">
       <div>
-        <h1>Produtos e margens</h1>
-        <p>{{ company?.trade_name || company?.name }}</p>
-      </div>
-      <button v-if="can(routine, 'edit')" class="button" @click="edit('opening')">
-        Controles da análise
-      </button>
-    </header>
-    <form class="panel filters" @submit.prevent="apply">
-      <div class="form-grid">
-        <label>Competência inicial<input type="month" v-model="draft.start" required /></label
-        ><label>Competência final<input type="month" v-model="draft.end" required /></label>
-        <label
-          >Inventário em<input
-            type="date"
-            v-model="draft.cut"
-            title="Em branco utiliza o último dia do período"
-        /></label>
-        <Picker kind="stores" v-model="stores" label="Estabelecimento" :filters="draft" single /><Picker
-          kind="products"
-          v-model="products"
-          label="Produtos"
-          :filters="selection"
-        /><Picker kind="suppliers" v-model="suppliers" label="Fornecedores" :filters="selection" />
-        <label
-          >Agrupar compras por<select v-model="draft.order">
-            <option value="product">Produto → fornecedor</option>
-            <option value="supplier">Fornecedor → produto</option>
-          </select></label
-        >
-        <label v-if="model === 'movements'"
-          >Movimentos<select v-model="draft.side">
-            <option value="">Todos</option>
-            <option value="entry">Compras e devoluções de compra</option>
-            <option value="sale">Vendas e devoluções de venda</option>
-          </select></label
-        ><template v-if="model === 'abcd'"
-          ><label
-            >Critério da curva<select v-model="draft.criterion">
-              <option value="sales">Faturamento após devoluções</option>
-              <option value="margin">Margem de contribuição</option>
-              <option value="quantity">Quantidade vendida</option>
-            </select></label
-          ><label>Limites acumulados A, B e C (%)<input v-model="draft.limits" required /></label
-          ><label
-            >Classe<select v-model="draft.class">
-              <option value="">Todas</option>
-              <option v-for="c in ['A', 'B', 'C', 'D']" :key="c">{{ c }}</option>
-            </select></label
-          ></template
-        >
+        <div class="eyebrow">{{ isStock ? 'Estoque' : 'Precificação' }}</div>
+        <h1>{{ pageTitle }}</h1>
       </div>
       <div class="actions">
-        <button type="button" class="button" @click="annual">Ano inteiro</button
-        ><button class="button primary">Aplicar filtros</button>
+        <button v-if="tab === 'inventory' && can(routine, 'edit')" class="button" @click="edit('opening')">
+          <Icon name="boxes" />Controles de estoque
+        </button>
+        <button
+          v-if="tab === 'projection' && can(routine, 'edit') && can('fiscal.parameters', 'edit')"
+          class="button"
+          @click="edit('policy')"
+        >
+          <Icon name="settings" />Premissas
+        </button>
+        <button class="button" @click="openFilters"><Icon name="filter" />Filtros</button>
       </div>
-      <p v-if="filterError" class="message error">{{ filterError }}</p>
-    </form>
-    <SectionTabs v-model="tab" id="products" label="Análise de produtos" :tabs="sections" />
-    <section role="tabpanel" :id="'products-panel-' + tab" :aria-labelledby="'products-tab-' + tab">
-      <div v-if="tab === 'reports'" class="panel toolbar">
+    </header>
+    <div class="selection-strip" aria-label="Filtros aplicados">
+      <span class="badge neutral"
+        ><Icon name="calendar" :size="14" />{{ periodLabel(filters.start)
+        }}<template v-if="filters.start !== filters.end"> a {{ periodLabel(filters.end) }}</template></span
+      >
+      <span class="badge neutral">{{ selection.stores[0]?.name || 'Todos os estabelecimentos' }}</span>
+      <span
+        v-for="item in [...selection.products, ...selection.suppliers]"
+        :key="item"
+        class="badge neutral"
+        >{{ item.name }}</span
+      >
+      <span v-if="filters.cut" class="badge neutral">Corte em {{ renderValue('date', filters.cut) }}</span>
+      <span v-if="['abcd', 'margin_curve'].includes(model)" class="badge neutral"
+        >{{
+          { sales: 'Faturamento', margin: 'Margem de contribuição', quantity: 'Quantidade vendida' }[
+            filters.criterion
+          ]
+        }}
+        · {{ filters.class || 'Todas as classes' }}</span
+      >
+      <span v-if="model === 'movements' && filters.side" class="badge neutral">{{
+        filters.side === 'entry' ? 'Compras e devoluções' : 'Vendas e devoluções'
+      }}</span>
+    </div>
+    <BaseModal v-if="showFilters" :title="'Filtros · ' + pageTitle" wide @close="showFilters = false">
+      <form :id="'filters-' + section" @submit.prevent="apply">
+        <div class="range-fields">
+          <label>Competência inicial<CompetenceInput v-model="draft.start" required /></label>
+          <label>Competência final<CompetenceInput v-model="draft.end" required /></label>
+          <button class="button" type="button" @click="annual"><Icon name="calendar" />Ano inteiro</button>
+        </div>
+        <div class="form-grid selection-fields">
+          <label v-if="['inventory', 'abcd'].includes(model)"
+            >Data de corte<DateInput v-model="draft.cut"
+          /></label>
+          <Picker
+            class="store-picker"
+            kind="stores"
+            v-model="stores"
+            label="Estabelecimento"
+            :filters="pickerFilters"
+            single
+          />
+          <Picker kind="products" v-model="products" label="Produtos" :filters="pickerFilters" />
+          <Picker kind="suppliers" v-model="suppliers" label="Fornecedores" :filters="pickerFilters" />
+          <label v-if="model === 'purchases'"
+            >Agrupar compras por<select v-model="draft.order">
+              <option value="product">Produto → fornecedor</option>
+              <option value="supplier">Fornecedor → produto</option>
+            </select></label
+          >
+          <label v-if="model === 'movements'"
+            >Movimentos<select v-model="draft.side">
+              <option value="">Todos</option>
+              <option value="entry">Compras e devoluções de compra</option>
+              <option value="sale">Vendas e devoluções de venda</option>
+            </select></label
+          ><template v-if="['abcd', 'margin_curve'].includes(model)"
+            ><label v-if="model === 'abcd'"
+              >Critério da curva<select v-model="draft.criterion">
+                <option value="sales">Faturamento após devoluções</option>
+                <option value="margin">Margem de contribuição</option>
+                <option value="quantity">Quantidade vendida</option>
+              </select></label
+            ><label>Limites acumulados A, B e C (%)<input v-model="draft.limits" required /></label
+            ><label
+              >Classe<select v-model="draft.class">
+                <option value="">Todas</option>
+                <option v-for="c in ['A', 'B', 'C', 'D']" :key="c">{{ c }}</option>
+              </select></label
+            ></template
+          >
+        </div>
+        <p v-if="filterError" class="message error" role="alert">{{ filterError }}</p>
+      </form>
+      <template #footer
+        ><button class="button" @click="showFilters = false">Cancelar</button
+        ><button class="button primary" :form="'filters-' + section" type="submit">
+          Aplicar filtros
+        </button></template
+      >
+    </BaseModal>
+    <section>
+      <div v-if="isReport" class="panel toolbar">
         <label
           >Modelo de relatório<select v-model="report">
-            <option v-for="(label, k) in models" :key="k" :value="k">{{ label }}</option>
+            <option v-for="(label, k) in reportModels" :key="k" :value="k">{{ label }}</option>
           </select></label
         >
         <label
@@ -298,7 +446,7 @@ async function readAssisted() {
           Exportar Excel
         </button>
       </div>
-      <ExportQueue v-if="tab === 'reports'" ref="queue" @preview="pdf = $event" />
+      <ExportQueue v-if="isReport" :models-in-area="reportModels" ref="queue" @preview="pdf = $event" />
       <p v-if="downloadError" class="message error">{{ downloadError }}</p>
       <ReportPdfPreview v-if="pdf" :url="pdf" :title="models[report]" @close="pdf = ''" />
       <p v-if="loading" role="status">Consultando a escrituração…</p>
@@ -308,6 +456,7 @@ async function readAssisted() {
       <Projection
         v-if="tab === 'projection'"
         :filters="filters"
+        :selection="selection"
         :labels="data.columns"
         @saved="savedScenario"
       />
@@ -326,12 +475,7 @@ async function readAssisted() {
         /></template>
       </div>
       <template v-else-if="data.rows && !error">
-        <div v-if="tab === 'dashboard'" class="metrics">
-          <article v-for="(v, k) in data.summary" :key="k" class="panel">
-            <small>{{ data.columns[k] }}</small
-            ><strong>{{ renderValue(k, v) }}</strong>
-          </article>
-        </div>
+        <PricingDashboard v-if="tab === 'dashboard'" :data="data" @product="inspectProduct" />
         <details v-if="data.pending_count" class="panel filters">
           <summary>{{ data.pending_count }} pendência(s) na escrituração do recorte</summary>
           <TableView :rows="data.pending" :labels="data.columns" :columns="['date', 'document', 'reason']" />
@@ -340,12 +484,40 @@ async function readAssisted() {
           </p>
         </details>
         <article class="panel grid">
-          <header>
-            <h3>{{ tab === 'dashboard' ? 'Análise por produto' : models[model] }}</h3>
-            <small>{{ data.scope }}</small>
+          <header class="panel-heading">
+            <div>
+              <h2>
+                {{
+                  tab === 'dashboard'
+                    ? 'Produtos no período'
+                    : tab === 'margins'
+                      ? 'Margem de contribuição por produto'
+                      : tab === 'margin-curve'
+                        ? 'Classificação por contribuição'
+                        : models[model]
+                }}
+              </h2>
+              <p>
+                {{
+                  tab === 'dashboard'
+                    ? 'Compras, vendas e margem dos produtos movimentados.'
+                    : 'Traços indicam informação insuficiente na escrituração.'
+                }}
+              </p>
+            </div>
+            <button
+              v-if="tab === 'purchases'"
+              class="text-button"
+              :aria-pressed="expandedColumns"
+              @click="expandedColumns = !expandedColumns"
+            >
+              {{ expandedColumns ? 'Resumir colunas' : 'Detalhar valores' }}
+            </button>
           </header>
           <TableView
             :rows="data.rows"
+            :columns="tableColumns"
+            :product-cell="!!tableColumns"
             :labels="data.columns"
             :action="
               model === 'movements'
@@ -354,9 +526,17 @@ async function readAssisted() {
                   ? 'Movimentações'
                   : tab === 'purchases'
                     ? 'Ver entradas'
-                    : ''
+                    : tab === 'margins'
+                      ? 'Simular preço'
+                      : ''
             "
-            @open="model === 'movements' ? openDetail($event) : drill($event)"
+            @open="
+              model === 'movements'
+                ? openDetail($event)
+                : tab === 'margins'
+                  ? simulate($event)
+                  : drill($event)
+            "
           />
           <footer class="actions">
             <span>{{ data.count }} registro(s) · Página {{ page }}</span
@@ -367,22 +547,23 @@ async function readAssisted() {
           </footer>
         </article>
         <article v-if="data.related && tab === 'purchases'" class="panel grid">
-          <header>
-            <h3>Vendas dos mesmos produtos no período</h3>
-            <small
-              >Cada venda entra uma vez por produto. A atribuição a um fornecedor exige rastreabilidade de
-              origem.</small
-            >
+          <header class="panel-heading">
+            <div>
+              <h2>Vendas dos mesmos produtos no período</h2>
+              <p>Vendas consolidadas por produto, incluindo as devoluções do período.</p>
+            </div>
           </header>
           <TableView
             :rows="data.related.rows"
+            :columns="
+              expandedColumns
+                ? undefined
+                : ['name', 'sold', 'unit', 'price_cents', 'sales_cents', 'cost_cents', 'margin_cents']
+            "
+            :product-cell="!expandedColumns"
             :labels="data.columns"
             action="Ver vendas"
-            @open="
-              drill($event);
-              draft.side = 'sale';
-              apply();
-            "
+            @open="drill($event, 'sale')"
           />
           <footer class="actions">
             <span>{{ data.related.count }} produto(s) · Página {{ relatedPage }}</span
@@ -396,10 +577,6 @@ async function readAssisted() {
               Próxima
             </button>
           </footer>
-        </article>
-        <article v-if="data.monthly" class="panel grid">
-          <header><h3>Evolução por competência</h3></header>
-          <TableView :rows="data.monthly" :labels="data.columns" />
         </article>
       </template>
     </section>
@@ -417,6 +594,12 @@ async function readAssisted() {
             'quantity',
             'unit',
             'amount_cents',
+            'store',
+            'participant',
+            'credit_cents',
+            'tax_cents',
+            'expense_cents',
+            'transfer',
             'source',
             'calculation',
           ]"
@@ -486,6 +669,7 @@ async function readAssisted() {
     <Controls
       v-if="rule"
       :initial-kind="rule"
+      :parameter-only="rule === 'policy'"
       :filters="filters"
       :item="item"
       @close="rule = ''"
@@ -494,7 +678,38 @@ async function readAssisted() {
   </section>
 </template>
 <style scoped>
-.pa .page-heading,
+.selection-strip,
+.range-fields {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.store-picker {
+  grid-column: 1/-1;
+}
+.selection-fields {
+  align-items: start;
+}
+.range-fields {
+  align-items: flex-end;
+}
+.range-fields label {
+  flex: 1;
+  min-width: 135px;
+}
+.range-fields button {
+  flex: none;
+}
+.pa {
+  min-width: 0;
+}
+.grid {
+  min-width: 0;
+  overflow: hidden;
+}
+
 .toolbar,
 .grid header,
 .grid footer {
@@ -512,20 +727,6 @@ async function readAssisted() {
 }
 .filters > .actions {
   margin-top: 1rem;
-}
-.metrics {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
-  gap: 0.75rem;
-  margin-bottom: 1rem;
-}
-.metrics article {
-  padding: 1rem;
-}
-.metrics strong {
-  display: block;
-  font-size: 1.35rem;
-  margin-top: 0.5rem;
 }
 .grid,
 .toolbar,
