@@ -35,7 +35,7 @@ class BatchTests(unittest.TestCase):
         self.path=self.scope("/fiscal-sources/svrs-batches")
         self.base="/integrations/v1/monitor"
         self.cred,self.h=self.station()
-        # Only this test grants a synthetic engine. Production has zero verified transports.
+        # The HTTP fixture remains independent of per-station browser validation.
         patcher=patch.object(policy,"VERIFIED_ENGINES",frozenset({"http"}));patcher.start();self.addCleanup(patcher.stop)
 
     def station(self):
@@ -82,6 +82,109 @@ class BatchTests(unittest.TestCase):
 
     def send(self,raw,h):
         return self.client.post(self.base+"/files?filename=synthetic.xml",headers=h,content=raw)
+
+    def browser_station(self, fingerprint="b"*64):
+        info = {"protocol_version":1, "monitor_version":"1.4.0", "platform":"windows", "worker_instance_id":self.worker,
+                "capabilities":["nfce_ba_svrs_v1","svrs_browser_v1"], "health":{"certificate":"ready",
+                "certificate_sha256":fingerprint, "interactive_session":True, "webview2_runtime":"ready",
+                "pending_bytes":0, "free_disk_bytes":1000000000}}
+        res = self.client.post(self.base+"/capabilities", headers=self.h, json=info)
+        self.assertEqual(200,res.status_code,res.text)
+        return res.json()["nfce_ba_svrs"]
+
+    def probe(self):
+        res=self.client.post(self.base+"/nfce-validation/claim", headers=self.h, json={"worker_instance_id":self.worker})
+        self.assertEqual(200,res.status_code,res.text)
+        return res.json()["probe"]
+
+    def proof_file(self, probe, raw, token=None):
+        return self.client.post(self.base+"/nfce-validation/original", content=raw,
+            headers={**self.h, "X-Escriture-Worker":self.worker, "X-Escriture-Validation":token or probe["token"]})
+
+    def test_browser_first_batch_checks_two_files_then_archives_without_posting(self):
+        import time
+        clock=int(time.time())
+        key=self.key(71)
+        self.assertIsNone(self.browser_station()["engine"])
+        self.assertIsNone(self.probe())
+        self.add_keys([key]); self.batch([key])
+        self.assertEqual(409,self.claim().status_code)
+        sample=self.probe()
+        self.assertIsNone(self.probe())
+        self.assertEqual(key,sample["key"])
+        raw=self.xml(key)
+        self.assertEqual(409,self.proof_file(sample,raw,"incorrect").status_code)
+        self.assertFalse(self.proof_file(sample,raw).json()["verified"])
+        self.assertEqual(409,self.proof_file(sample,raw).status_code)
+        self.assertIsNone(self.probe())
+        with patch("app.nfce_browser_validation.time.time",return_value=clock+15):
+            second=self.probe()
+            self.assertNotEqual(sample["token"],second["token"])
+            self.assertTrue(self.proof_file(second,raw).json()["verified"])
+        with self.db.read() as c:
+            self.assertIsNone(c.execute("SELECT protocol FROM intake_batches WHERE company_id=?",(self.cid,)).fetchone())
+        self.assertEqual("browser",self.browser_station()["engine"])
+        grant,headers=self.reserve()
+        self.assertEqual("browser",grant["policy"]["engine"])
+        self.assertEqual(202,self.send(raw,headers).status_code)
+        while intake.process(self.db): pass
+        monitor.recover(self.db)
+        with self.db.read() as c:
+            row=c.execute("SELECT state,sha FROM nfce_download_tasks WHERE id=?",(grant["task"]["id"],)).fetchone()
+            self.assertEqual(("available", digest(raw)), (row["state"],row["sha"]))
+            self.assertEqual("nfce_ba_svrs",c.execute("SELECT channel FROM intake_batches WHERE company_id=?",(self.cid,)).fetchone()[0])
+        self.assertIsNone(self.browser_station("c"*64)["engine"])
+
+    def test_browser_validation_blocks_wrong_original_and_honors_pause(self):
+        key=self.key(72)
+        self.browser_station(); self.add_keys([key]); b=self.batch([key]).json()["batch"]
+        p=self.probe()
+        bad=self.proof_file(p,self.xml(self.key(73))).json()
+        self.assertFalse(bad["verified"])
+        self.assertEqual("nfce_invalid_original",bad["error"])
+        self.assertIsNone(self.probe()); self.assertEqual(409,self.claim().status_code)
+        with self.db.read() as c:
+            self.assertTrue(policy.installation(c,self.cid,self.est,self.cred)["validation_blocked"])
+        import time
+        with patch("app.nfce_browser_validation.time.time",return_value=int(time.time())+20):
+            b=self.mutation(self.path+"/"+b["id"]+"/actions",dict(action="resume",version=b["version"])).json()
+            p=self.probe()
+            self.mutation(self.path+"/"+b["id"]+"/actions",dict(action="pause",version=b["version"]))
+            self.assertEqual(409,self.proof_file(p,self.xml(key)).status_code)
+
+    def test_browser_uses_archived_independent_reference_and_rejects_altered_bytes(self):
+        target,known=self.key(74),self.key(75)
+        self.browser_station()
+        self.assertEqual(202,self.send(self.xml(known),self.h).status_code)
+        while intake.process(self.db): pass
+        self.add_keys([target]); self.batch([target])
+        proof=self.probe()
+        self.assertEqual(known,proof["key"])
+        self.assertEqual("nfce_invalid_original",self.proof_file(proof,self.xml(known)+b" ").json()["error"])
+        self.assertIsNone(self.browser_station()["engine"])
+
+    def test_new_batch_recovers_after_cancel_and_respects_retry_after(self):
+        import time
+        clock=int(time.time())
+        first,second=self.key(76),self.key(77)
+        self.browser_station()
+        self.add_keys([first,second])
+        old=self.batch([first]).json()["batch"]
+        sample=self.probe()
+        report={"worker_instance_id":self.worker,"token":sample["token"],
+                "code":"nfce_portal_rate_limited","retry_after_seconds":180}
+        backoff=self.client.post(self.base+"/nfce-validation/report",headers=self.h,json=report)
+        self.assertEqual(200,backoff.status_code,backoff.text)
+        self.assertGreaterEqual(backoff.json()["next_at"],clock+180)
+        with patch("app.nfce_browser_validation.time.time",return_value=clock+30):
+            self.assertIsNone(self.probe())
+        with patch("app.nfce_browser_validation.time.time",return_value=clock+181):
+            sample=self.probe()
+            self.proof_file(sample,self.xml(second))
+            self.mutation(self.path+"/"+old["id"]+"/actions",dict(action="cancel",version=old["version"]))
+            self.batch([second],nonce="new")
+        with patch("app.nfce_browser_validation.time.time",return_value=clock+210):
+            self.assertEqual(second,self.probe()["key"])
 
     def test_shared_snapshot_cas_concurrent_claim_pause_cancel(self):
         keys=[self.key(n) for n in range(13)]; self.add_keys(keys)

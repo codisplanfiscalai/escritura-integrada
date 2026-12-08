@@ -10,15 +10,43 @@ public sealed record NfceDelivery(NfceReservation Task, string? Hash, string? Pr
 
 public static class NfceOriginal
 {
-    public static void Validate(byte[] raw, string key, string establishment, string period)
+    public static (string Key, string Period) Reference(byte[] raw, string establishment)
     {
-        if (raw.Length is 0 or > Content.Limit || !Regex.IsMatch(key, @"\A29[0-9]{4}[0-9A-Z]{12}[0-9]{2}65[0-9]{22}\z") ||
+        if (raw.Length is 0 or > Content.Limit) throw new InvalidDataException("Tamanho de XML inválido.");
+        using var stream = new MemoryStream(raw);
+        using var reader = XmlReader.Create(stream, new XmlReaderSettings {
+            DtdProcessing=DtdProcessing.Prohibit, XmlResolver=null, MaxCharactersInDocument=Content.Limit });
+        string key="", period="";
+        while (reader.Read())
+        {
+            if (reader.NodeType!=XmlNodeType.Element || reader.NamespaceURI!="http://www.portalfiscal.inf.br/nfe") continue;
+            if (reader.LocalName=="infNFe" && reader.GetAttribute("Id") is string id && id.StartsWith("NFe",StringComparison.Ordinal))
+                key=id[3..];
+            if (reader.LocalName=="dhEmi")
+            {
+                string stamp=reader.ReadElementContentAsString();
+                if (stamp.Length>=7) period=stamp[..7];
+                break;
+            }
+        }
+        Validate(raw,key,establishment,period);
+        return (key,period);
+    }
+
+    public static void ValidateKey(string key, string establishment, string period)
+    {
+        if (!Regex.IsMatch(key, @"\A29[0-9]{4}[0-9A-Z]{12}[0-9]{2}65[0-9]{22}\z") ||
             key.Substring(6,14)!=establishment || period.Length!=7 || period.Substring(2,2)+period[5..]!=key.Substring(2,4))
             throw new InvalidDataException("Chave fora do estabelecimento ou da competência.");
         int sum=0;
         for (int i=0;i<43;i++) sum+=(key[42-i]-'0')*(2+i%8);
         int remainder=sum%11;
         if (key[43]-'0'!=(remainder>1?11-remainder:0)) throw new InvalidDataException("Dígito verificador inválido.");
+    }
+    public static void Validate(byte[] raw, string key, string establishment, string period)
+    {
+        ValidateKey(key,establishment,period);
+        if (raw.Length is 0 or > Content.Limit) throw new InvalidDataException("Tamanho de XML inválido.");
         var settings=new XmlReaderSettings { DtdProcessing=DtdProcessing.Prohibit, XmlResolver=null, MaxCharactersInDocument=Content.Limit };
         using var input=new MemoryStream(raw);
         using (var check=XmlReader.Create(input,settings))

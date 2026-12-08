@@ -58,6 +58,7 @@ public sealed partial class Gateway : IDisposable
     public string CompanyName { get; private set; } = "";
     public string StateCode { get; private set; } = "";
     public MonitorPolicy? Policy { get; private set; }
+    public bool BrowserValidation { get; private set; }
     public string[]? RegisteredFolders { get; private set; }
     public static Uri ParseOrigin(string address)
     {
@@ -92,6 +93,7 @@ public sealed partial class Gateway : IDisposable
     public async Task<Binding> Identify(CancellationToken ct)
     {
         var row = await Request(new(HttpMethod.Get, "binding"), ct);
+        BrowserValidation = row.TryGetProperty("nfce_browser_validation_version",out var version) && version.TryGetInt32(out int v) && v==1;
         CompanyName = row.GetProperty("company_name").GetString() ?? "";
         StateCode = row.GetProperty("uf").GetString() ?? "";
         Policy = row.GetProperty("monitor_settings").Deserialize<MonitorPolicy>(JsonSerializerOptions.Web);

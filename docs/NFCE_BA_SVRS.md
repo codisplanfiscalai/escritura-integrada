@@ -1,8 +1,6 @@
 # Coleta de XML original de NFC-e da Bahia
 
-**Infraestrutura implementada; transporte SVRS real ainda não validado neste ambiente.**
-
-Entrega de 8 de dezembro de 2026 para revisão na branch `feat/nfce-ba-svrs-batch-download`. O commit de `develop` no início da implementação coincidia com o analisado no pacote 1.0.0, `5bb3993e6af111fb332513072d0aaa73453ec780`. Versões da base: Escritura `0.9.5-dev.27` e Monitor Desktop `1.3.0`.
+O Monitor Windows 1.4.0 inclui o coletor WebView2 para a página oficial de download. O aceite com o certificado do escritório permanece pendente. A base desta correção foi `e5d97c9` em `develop`, após a integração da fila e da correção de build macOS.
 
 ## Operação no escritório
 
@@ -42,13 +40,19 @@ As contagens das suítes se sobrepõem. As capturas abaixo mostram o ambiente de
 
 ## Validação da SVRS na estação
 
-O operador informou que já realizou o download manual no computador autorizado. Esta entrega conserva essa informação como relato de campo. Ainda faltam a captura sanitizada do fluxo autenticado, a reprodução pelo Monitor com o A1 selecionado e a igualdade do SHA-256 entre a referência manual, o arquivo local e o arquivo devolvido pelo Escritura. O ponto de entrada documentado do portal fica acessível na tela NFC-e BA / SVRS e na guia Atividade do Monitor Windows. O comando abre o navegador da sessão para intervenção manual. A abertura do portal não altera o estado da tarefa.
+O comando **Obter pelo Monitor** envia as chaves ao Monitor na bandeja da conta Windows autorizada. O servidor e o Monitor devem conter o protocolo de validação v1. A estação precisa do A1 selecionado e do Microsoft Edge WebView2 Runtime. Os serviços por NSU, Ciência e captura de pastas continuam no serviço Windows.
 
-A lista de transportes liberados no backend está vazia, e o executável do Monitor não inclui um cliente de aquisição para o portal. A evolução deve ligar o motor HTTP ou de navegador conforme a requisição, as respostas e o mecanismo de download efetivamente observados. A1 e credenciais de sessão permanecem na estação. Para o aceite de campo, registre data, versão, identidade de execução, estado e hashes em relatório sanitizado.
+O Monitor navega ao [Download XML da SVRS](https://dfe-portal.svrs.rs.gov.br/NFCESSL/DownloadXMLDFe) em um perfil privado. Seleciona o certificado que corresponde ao certificado público do perfil e verifica os controles da página no momento da consulta. Usa o formulário, os cookies e os tokens entregues pelo próprio site. Uma mudança de controles ou de origem interrompe a consulta. Um desafio visível abre a janela para o operador. O Monitor recebe o arquivo concluído ou a resposta XML, valida o conteúdo e mantém os bytes originais.
+
+Antes de reservar o lote, o servidor escolhe uma chave da mesma empresa e estabelecimento. Se há um XML válido no acervo da competência, compara seu SHA-256 com o recebido da SVRS. Na ausência de referência, exige duas leituras iguais da primeira chave pendente em sessões novas, respeitando o intervalo configurado. Essa segunda modalidade comprova repetibilidade. A comparação com o arquivo manual do escritório pode ser feita na guia **Atividade → Conferir XML de referência na SVRS**. O Monitor lê a chave do arquivo, refaz a consulta com o A1 e apresenta a comparação dos bytes. A conferência local também funciona antes da atualização do servidor.
+
+A validação é ligada à instalação, ao certificado e à versão do fluxo. A troca de certificado exige nova comprovação. O backend confere empresa, estabelecimento, competência, autorização vigente e estrutura do original em cada prova. A amostra de validação não cria lançamento fiscal. Os arquivos do lote passam pelo canal documental `nfce_ba_svrs` e só ficam disponíveis após confirmação no acervo. O último comprovante local fica em `%LOCALAPPDATA%/Escriture/SVRS/<perfil>/ultima-coleta.json`, com a etapa alcançada, seleção do certificado, códigos de resposta e interrupção. No sucesso também registra tipo de entrega, tamanho e SHA-256 do XML. URLs com parâmetros, valores do formulário e cookies ficam fora do registro.
+
+O teste Windows em `monitor/BrowserTests` usa um portal HTTPS de loopback, certificado de teste, cookie, campo antifalsificação e download de XML em WebView2. O acesso externo feito nesta revisão retornou HTTP 503 antes do formulário. A captura com o A1 e a comparação do XML real do escritório continuam pendentes até a execução na estação.
 
 ## Matriz de aceite
 
-A tabela identifica a prova disponível por caso do pacote. “Parcial” significa que apenas os subcenários indicados têm evidência. “Estação” exige o Windows autorizado ou um retorno real do portal. A validação criptográfica opcional tem identificação própria.
+A tabela registra a matriz levantada na implementação inicial da fila. A evolução do transporte está descrita na seção anterior. “Parcial” significa que apenas os subcenários indicados têm evidência. “Estação” exige o Windows autorizado ou um retorno real do portal. A validação criptográfica opcional tem identificação própria.
 
 | ID | Caso | Estado | Evidência ou pendência |
 |---|---|---|---|

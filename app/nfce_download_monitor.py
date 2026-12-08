@@ -10,6 +10,8 @@ import time
 
 from fastapi import Body, Request
 
+from . import nfce_browser_validation as verification
+from .assisted_api import bounded
 from . import intake, nfce_download_policy as policy
 from .core import DomainError, digest, now, pack
 from .nfce_downloads import ACTIVE_LEASE, CHANNEL, MAX_BYTES, archive, demand, finish, stamp, strict_xml, task_summary
@@ -261,7 +263,37 @@ def register(app,db,access,bearer):
             conn.execute("""INSERT INTO monitor_runtime(credential,report,seen) VALUES(?,?,?) ON CONFLICT(credential) DO UPDATE
                 SET report=excluded.report,seen=excluded.seen""",(ident,pack(body),int(time.time())))
             v=policy.installation(conn,cid,est,ident)
-            return dict(installation_id=ident,server_time=now(),nfce_ba_svrs={k:v[k] for k in ("enabled","compatible","reason","policy_version")})
+            status = {k:v[k] for k in ("enabled","compatible","reason","policy_version","browser_ready","engine")}
+            if "svrs_browser_v1" in body["capabilities"]:
+                status["has_demand"] = bool(v["enabled"] and verification.pending_task(conn,(cid,ident,est,None)))
+            return dict(installation_id=ident,server_time=now(),nfce_ba_svrs=status)
+
+    @app.post(BASE+"/nfce-validation/claim")
+    def validation_claim(request:Request, body:dict=Body(...)):
+        worker = body.get("worker_instance_id")
+        if not isinstance(worker, str) or not re.fullmatch("[a-f0-9]{32}", worker):
+            fail("nfce_invalid_request", 422)
+        with db.transaction() as conn:
+            return verification.claim(conn, access(conn,bearer(request),True), worker)
+
+    @app.post(BASE+"/nfce-validation/original")
+    async def validation_original(request:Request):
+        worker = request.headers.get("X-Escriture-Worker", "")
+        token = request.headers.get("X-Escriture-Validation", "")
+        with db.transaction() as conn:
+            verification.check(conn, access(conn,bearer(request),True), worker, token)
+        raw = await bounded(request)
+        with db.transaction() as conn:
+            return verification.complete(conn, access(conn,bearer(request),True), worker, token, raw=raw)
+
+    @app.post(BASE+"/nfce-validation/report")
+    def validation_report(request:Request, body:dict=Body(...)):
+        worker, token, code = [body.get(k) for k in ("worker_instance_id", "token", "code")]
+        delay = body.get("retry_after_seconds", 0)
+        if not all(isinstance(x,str) for x in (worker, token, code)) or type(delay) is not int or not 0 <= delay <= 253402300799:
+            fail("nfce_invalid_request", 422)
+        with db.transaction() as conn:
+            return verification.complete(conn, access(conn,bearer(request),True), worker, token, error=code, retry_after=delay)
 
     @app.post(BASE+"/nfce-tasks/claim")
     def reserve(request:Request, body:dict=Body(...)):

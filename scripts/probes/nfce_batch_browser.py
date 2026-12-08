@@ -40,7 +40,7 @@ def exercise(browser, url):
         "platform":"windows","worker_instance_id":"a"*32,"capabilities":["nfce_ba_svrs_v1"],
         "health":{"certificate":"ready","interactive_session":True,"webview2_runtime":"not_required",
                   "pending_bytes":0,"free_disk_bytes":1000000000}},binding)
-    assert "pendente de validação" in cap["nfce_ba_svrs"]["reason"]
+    assert "Aguardando o Monitor Windows" in cap["nfce_ba_svrs"]["reason"]
     keys=[]
     for i in range(13):
         prefix="29"+period[2:4]+period[5:7]+est+"65001"+str(i).zfill(18)
@@ -59,7 +59,7 @@ def exercise(browser, url):
     expect(modal.get_by_role("button",name="Iniciar coleta")).to_be_enabled()
     modal.get_by_role("button",name="Iniciar coleta").click()
     expect(area.get_by_text("Total 13 · Pendentes 13",exact=False)).to_be_visible()
-    expect(area.get_by_text("Transporte SVRS pendente de validação com A1.",exact=True)).to_be_visible()
+    expect(area.get_by_text("Aguardando o Monitor Windows com o coletor SVRS aberto na bandeja.",exact=True)).to_be_visible()
     area.get_by_role("button",name="Pausar").click()
     expect(area.get_by_text("Pausado",exact=False)).to_be_visible()
     area.get_by_role("button",name="Retomar",exact=True).click()

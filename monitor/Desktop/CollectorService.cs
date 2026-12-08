@@ -57,7 +57,7 @@ public sealed class CollectorService : ServiceBase
                         if(!runners.TryGetValue(profile.Key,out var collector)) runners[profile.Key]=collector=new(Settings.Home,Settings.Certificate);
                         try
                         {
-                            var info=await collector.Tick(new(profile.Profile,profile.QueueFile,profile.Token),ct);
+                            var info=await collector.Tick(new(profile.Profile,profile.QueueFile,profile.Token),ct,deliveryOnly:true);
                             if(info!=null && previous.GetValueOrDefault(profile.Key)!=info) Log("NFC-e BA • "+info);
                             previous[profile.Key]=info;
                         }

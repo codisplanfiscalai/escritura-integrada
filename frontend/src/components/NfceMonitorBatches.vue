@@ -113,7 +113,7 @@ function paginate(cursor){page.value=cursor||'';failed.value=[];operation(ok=>de
   <p>Total {{batch.counts.total}} · Pendentes {{batch.counts.pending}} · Recebidos {{batch.counts.available}} · Já arquivados {{batch.counts.already_available}} · Falhas {{batch.counts.failed}} · Cancelados {{batch.counts.canceled}}</p>
   <div class="actions" v-if="canImport && batch.control!=='canceled'">
    <button v-if="batch.counts.pending" class="button" :disabled="busy" @click="change(batch.control==='paused'?'resume':'pause')">{{batch.control==='paused'?'Retomar':'Pausar'}}</button>
-   <button v-if="items.some(i=>['blocked','awaiting_interaction'].includes(i.task.state)) && batch.control==='active'" class="button" :disabled="busy" @click="change('resume')">Retomar pendências</button>
+   <button v-if="(items.some(i=>['blocked','awaiting_interaction'].includes(i.task.state)) || monitors.some(m=>m.id===batch.requested_installation_id && m.validation_blocked)) && batch.control==='active'" class="button" :disabled="busy" @click="change('resume')">Retomar pendências</button>
    <button v-if="batch.counts.failed" class="button" :disabled="busy" @click="change('retry_failed',failed.length?{task_ids:failed}:{})">{{failed.length?'Repetir falhas selecionadas':'Repetir todas as falhas'}}</button>
    <button v-if="batch.counts.pending" class="button" :disabled="busy" @click="destination='';dialog='reassign'">Trocar instalação</button>
    <button v-if="batch.counts.pending" class="button" :disabled="busy" @click="dialog='cancel'">Cancelar coleta</button>
