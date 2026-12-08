@@ -362,7 +362,7 @@ jobs:
     name: macOS ${{ matrix.arch }} · instalação e interface nativas
     needs: [prepare, frontend]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 50
+    timeout-minutes: ${{ matrix.arch == 'arm64' && 75 || 50 }}
     strategy:
       fail-fast: false
       matrix:
@@ -410,6 +410,11 @@ jobs:
           retention-days: 14
           compression-level: 0
           overwrite: true
+      - name: Instalar e testar o Monitor no mesmo macOS ARM64
+        if: matrix.arch == 'arm64'
+        uses: ./.github/actions/package-monitor-client
+        with:
+          target: macOS-arm64
 
   monitor-installer:
     name: Distribuição do Escriture Monitor
@@ -419,6 +424,7 @@ jobs:
     with:
       source_sha: ${{ needs.prepare.outputs.source_sha }}
       core_validated: ${{ needs.pr-evidence.outputs.run_id != '' }}
+      arm64_in_release: ${{ needs.prepare.outputs.delivery_mode == 'full' }}
 
   docker:
     name: Construção e smoke Docker sem publicação

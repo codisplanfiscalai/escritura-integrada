@@ -8,11 +8,17 @@ on:
       core_validated:
         type: boolean
         default: false
+      arm64_in_release:
+        description: O job macOS ARM64 da release completa já executa a distribuição do Monitor
+        type: boolean
+        default: false
   workflow_dispatch:
   pull_request:
     paths:
       - 'monitor/**'
+      - '.github/actions/package-monitor-client/**'
       - '.github/workflows/monitor-desktop.yml'
+      - '.github/workflows/release.yml'
 permissions:
   contents: read
 jobs:
@@ -77,52 +83,20 @@ jobs:
 
   cliente:
     name: ${{ matrix.label }} · instalação e coleta
-    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {runner: ubuntu-24.04, platform: linux-amd64, rid: linux-x64, label: Linux-amd64, suffix: deb}
-          - {runner: macos-15, platform: macos-arm64, rid: osx-arm64, label: macOS-arm64, suffix: pkg}
-          - {runner: macos-15-intel, platform: macos-x64, rid: osx-x64, label: macOS-x64, suffix: pkg}
-    runs-on: ${{ matrix.runner }}
+        label: >-
+          ${{ fromJSON(github.event_name == 'pull_request' && '["macOS-arm64"]'
+          || inputs.arm64_in_release && '["Linux-amd64","macOS-x64"]'
+          || '["Linux-amd64","macOS-x64","macOS-arm64"]') }}
+    runs-on: ${{ fromJSON('{"Linux-amd64":"ubuntu-24.04","macOS-arm64":"macos-15","macOS-x64":"macos-15-intel"}')[matrix.label] }}
     timeout-minutes: 25
-    env:
-      PACKAGE: build/Escriture-Monitor-${{ matrix.label }}.${{ matrix.suffix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.source_sha || github.sha }}
           persist-credentials: false
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+      - uses: ./.github/actions/package-monitor-client
         with:
-          dotnet-version: '10.0.x'
-      - run: dotnet publish monitor/Client -c Release -r "${{ matrix.rid }}" --self-contained true -o build/monitor
-      - name: Empacotar e executar o cliente instalado
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 monitor/Installer/portable.py "${{ matrix.platform }}" build/monitor "$PACKAGE"
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            sudo dpkg -i "$PACKAGE"
-          else
-            sudo installer -pkg "$PACKAGE" -target /
-          fi
-          escriture-monitor ajuda
-          escriture-monitor listar
-          escriture-monitor ciclo
-          sudo "$(command -v escriture-monitor-servico)" instalar "$(id -un)"
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            systemctl is-active escriture-monitor.service
-          else
-            sudo launchctl print system/br.com.escriture.monitor
-          fi
-          sudo "$(command -v escriture-monitor-servico)" remover
-          python3 -c 'import hashlib, os; print(hashlib.sha256(open(os.environ["PACKAGE"],"rb").read()).hexdigest())' > build/SHA256.txt
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: Escriture-Monitor-${{ matrix.label }}
-          path: |
-            ${{ env.PACKAGE }}
-            build/SHA256.txt
-          if-no-files-found: error
+          target: ${{ matrix.label }}
