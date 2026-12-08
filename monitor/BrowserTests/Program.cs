@@ -80,7 +80,7 @@ internal static class Program
             })));
             await using var site=builder.Build();
             var raw=Encoding.UTF8.GetBytes($"<?xml version=\"1.0\"?><nfeProc xmlns=\"http://www.portalfiscal.inf.br/nfe\" versao=\"4.00\"><NFe><infNFe Id=\"NFe{key}\" versao=\"4.00\"><ide><mod>65</mod><tpAmb>1</tpAmb><dhEmi>2026-01-03T15:00:00-03:00</dhEmi></ide><emit><CNPJ>{Unit}</CNPJ></emit></infNFe></NFe><protNFe><infProt><tpAmb>1</tpAmb><chNFe>{key}</chNFe><cStat>100</cStat><nProt>123</nProt></infProt></protNFe></nfeProc>");
-            string csrf=Guid.NewGuid().ToString("N"); int received=0;
+            string csrf=Guid.NewGuid().ToString("N"); int received=0; string mode="attachment";
             site.MapGet("/start",(HttpContext c)=>{
                 c.Response.Cookies.Append("session",csrf,new CookieOptions { Secure=true, HttpOnly=true });
                 return Results.Content($"<form method='post' action='/consulta-local'><input id='ChaveAcessoDfe' name='k'><input type='hidden' name='nonce' value='{csrf}'><button type='submit' class='btn-primary'>Consultar</button></form>","text/html");
@@ -90,10 +90,21 @@ internal static class Program
                 if (f["k"]!=key || f["nonce"]!=csrf || c.Request.Cookies["session"]!=csrf) return Results.BadRequest();
                 return Results.Content("<a id='btnExportar' href='/documento-local'>Baixar XML</a>","text/html");
             });
-            site.MapGet("/documento-local",(HttpContext c)=>{
-                if (c.Connection.ClientCertificate?.Thumbprint!=client.Thumbprint || c.Request.Cookies["session"]!=csrf) return Results.StatusCode(StatusCodes.Status403Forbidden);
+            site.MapGet("/documento-local",async (HttpContext c)=>{
+                if (c.Connection.ClientCertificate?.Thumbprint!=client.Thumbprint || c.Request.Cookies["session"]!=csrf)
+                { c.Response.StatusCode=403; return; }
                 Interlocked.Increment(ref received);
-                return Results.File(raw,"application/xml","nota.xml");
+                c.Response.ContentType="application/xml";
+                if (mode!="inline") c.Response.Headers.ContentDisposition="attachment; filename=nota.xml";
+                c.Response.ContentLength=raw.Length;
+                if (mode=="interrupted")
+                {
+                    await c.Response.Body.WriteAsync(raw.AsMemory(0,raw.Length/2));
+                    await c.Response.Body.FlushAsync();
+                    c.Abort();
+                    return;
+                }
+                await c.Response.Body.WriteAsync(raw);
             });
             await site.StartAsync();
             using var clientHandler = new System.Net.Http.HttpClientHandler();
@@ -102,18 +113,34 @@ internal static class Program
             using var handshake = await clientHttp.GetAsync(site.Urls.Single()+"/start");
             handshake.EnsureSuccessStatusCode();
             Console.WriteLine("HTTPS local e certificado de cliente aceitos pelo servidor de teste.");
-            var session=new NfceBrowserSession(ui,id,new Uri(site.Urls.Single()+"/start"));
-            using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(3));
-            byte[] bytes;
-            try { bytes=await session.Obtain(new("",key,"2026-01",0,"",""),client,timeout.Token); }
-            finally
+            async Task<byte[]> Fetch(X509Certificate2 selected)
             {
-                var dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Escriture","SVRS",id);
-                var receipt=Path.Combine(dir,"ultima-coleta.json");
-                if (File.Exists(receipt)) Console.WriteLine(File.ReadAllText(receipt));
+                var session=new NfceBrowserSession(ui,id,new Uri(site.Urls.Single()+"/start"));
+                using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(3));
+                try { return await session.Obtain(new("",key,"2026-01",0,"",""),selected,timeout.Token); }
+                finally
+                {
+                    var dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Escriture","SVRS",id);
+                    var receipt=Path.Combine(dir,"ultima-coleta.json");
+                    if (File.Exists(receipt)) Console.WriteLine(mode+" "+File.ReadAllText(receipt));
+                }
             }
-            if (received!=1 || !bytes.AsSpan().SequenceEqual(raw)) throw new InvalidDataException("XML ou quantidade de downloads divergente.");
-            Console.WriteLine("WebView2 Windows: mTLS com certificado exato, formulário com cookie/CSRF, download completo e SHA-256 "+Content.Hash(bytes));
+            foreach (var delivery in new[]{"attachment","inline"})
+            {
+                mode=delivery;
+                int before=received;
+                var bytes=await Fetch(client);
+                if (received!=before+1 || !bytes.AsSpan().SequenceEqual(raw)) throw new InvalidDataException("Original divergente: "+mode);
+            }
+            mode="wrong_certificate";
+            try { await Fetch(server); throw new InvalidDataException("Certificado diferente foi aceito."); }
+            catch (NfcePortalFailure e) when (e.Code=="nfce_certificate_unavailable") { }
+            if (received!=2) throw new InvalidDataException("O servidor entregou bytes ao certificado divergente.");
+            mode="interrupted";
+            try { await Fetch(client); throw new InvalidDataException("Download interrompido foi aceito."); }
+            catch (NfcePortalFailure e) when (e.Code is "nfce_portal_unavailable" or "nfce_invalid_original") { }
+            if (received<3) throw new InvalidDataException("O teste não chegou à transferência interrompida.");
+            Console.WriteLine("WebView2 Windows: mTLS, formulário com cookie/CSRF, anexo e XML inline íntegros. Certificado divergente e download interrompido recusados. SHA-256 "+Content.Hash(raw));
         }
         finally { personal.Remove(client); roots.Remove(root); }
     }

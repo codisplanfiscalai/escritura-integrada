@@ -176,8 +176,11 @@ public sealed class NfceBrowserSession : INfcePortal
                 loaded = e.IsSuccess && Official(web.Source);
                 Observe("navigation", $"{e.HttpStatusCode} {e.WebErrorStatus}");
                 Status(e.HttpStatusCode);
-                if (!e.IsSuccess && !downloading && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
-                    Fail("nfce_portal_unavailable");
+                // Edge aborts the document navigation before DownloadStarting takes ownership of an attachment.
+                // Only the completed file or a validated inline response can satisfy the request.
+                bool handedOff = started && e.WebErrorStatus is CoreWebView2WebErrorStatus.ConnectionAborted
+                    or CoreWebView2WebErrorStatus.OperationCanceled;
+                if (!e.IsSuccess && !downloading && !handedOff) Fail("nfce_portal_unavailable");
             };
             web.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
             web.WebResourceRequested += (_, e) =>
