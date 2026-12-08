@@ -163,6 +163,29 @@ class BatchTests(unittest.TestCase):
         self.assertEqual("nfce_invalid_original",self.proof_file(proof,self.xml(known)+b" ").json()["error"])
         self.assertIsNone(self.browser_station()["engine"])
 
+    def test_new_batch_recovers_after_cancel_and_respects_retry_after(self):
+        import time
+        clock=int(time.time())
+        first,second=self.key(76),self.key(77)
+        self.browser_station()
+        self.add_keys([first,second])
+        old=self.batch([first]).json()["batch"]
+        sample=self.probe()
+        report={"worker_instance_id":self.worker,"token":sample["token"],
+                "code":"nfce_portal_rate_limited","retry_after_seconds":180}
+        backoff=self.client.post(self.base+"/nfce-validation/report",headers=self.h,json=report)
+        self.assertEqual(200,backoff.status_code,backoff.text)
+        self.assertGreaterEqual(backoff.json()["next_at"],clock+180)
+        with patch("app.nfce_browser_validation.time.time",return_value=clock+30):
+            self.assertIsNone(self.probe())
+        with patch("app.nfce_browser_validation.time.time",return_value=clock+181):
+            sample=self.probe()
+            self.proof_file(sample,self.xml(second))
+            self.mutation(self.path+"/"+old["id"]+"/actions",dict(action="cancel",version=old["version"]))
+            self.batch([second],nonce="new")
+        with patch("app.nfce_browser_validation.time.time",return_value=clock+210):
+            self.assertEqual(second,self.probe()["key"])
+
     def test_shared_snapshot_cas_concurrent_claim_pause_cancel(self):
         keys=[self.key(n) for n in range(13)]; self.add_keys(keys)
         a=self.batch().json()["batch"]

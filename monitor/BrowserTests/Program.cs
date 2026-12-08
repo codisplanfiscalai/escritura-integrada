@@ -71,6 +71,8 @@ internal static class Program
             personal.Add(client);
             var builder=WebApplication.CreateBuilder();
             builder.Logging.ClearProviders();
+            builder.Logging.AddSimpleConsole();
+            builder.Logging.SetMinimumLevel(LogLevel.Warning);
             builder.WebHost.ConfigureKestrel(k=>k.Listen(IPAddress.Loopback,0,o=>o.UseHttps(new HttpsConnectionAdapterOptions
             {
                 ServerCertificate=server, ClientCertificateMode=ClientCertificateMode.RequireCertificate,
@@ -89,14 +91,27 @@ internal static class Program
                 return Results.Content("<a id='btnExportar' href='/documento-local'>Baixar XML</a>","text/html");
             });
             site.MapGet("/documento-local",(HttpContext c)=>{
-                if (c.Connection.ClientCertificate?.Thumbprint!=client.Thumbprint || c.Request.Cookies["session"]!=csrf) return Results.Forbid();
+                if (c.Connection.ClientCertificate?.Thumbprint!=client.Thumbprint || c.Request.Cookies["session"]!=csrf) return Results.StatusCode(StatusCodes.Status403Forbidden);
                 Interlocked.Increment(ref received);
                 return Results.File(raw,"application/xml","nota.xml");
             });
             await site.StartAsync();
+            using var clientHandler = new System.Net.Http.HttpClientHandler();
+            clientHandler.ClientCertificates.Add(client);
+            using var clientHttp = new System.Net.Http.HttpClient(clientHandler);
+            using var handshake = await clientHttp.GetAsync(site.Urls.Single()+"/start");
+            handshake.EnsureSuccessStatusCode();
+            Console.WriteLine("HTTPS local e certificado de cliente aceitos pelo servidor de teste.");
             var session=new NfceBrowserSession(ui,id,new Uri(site.Urls.Single()+"/start"));
             using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(3));
-            var bytes=await session.Obtain(new("",key,"2026-01",0,"",""),client,timeout.Token);
+            byte[] bytes;
+            try { bytes=await session.Obtain(new("",key,"2026-01",0,"",""),client,timeout.Token); }
+            finally
+            {
+                var dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Escriture","SVRS",id);
+                var receipt=Path.Combine(dir,"ultima-coleta.json");
+                if (File.Exists(receipt)) Console.WriteLine(File.ReadAllText(receipt));
+            }
             if (received!=1 || !bytes.AsSpan().SequenceEqual(raw)) throw new InvalidDataException("XML ou quantidade de downloads divergente.");
             Console.WriteLine("WebView2 Windows: mTLS com certificado exato, formulário com cookie/CSRF, download completo e SHA-256 "+Content.Hash(bytes));
         }

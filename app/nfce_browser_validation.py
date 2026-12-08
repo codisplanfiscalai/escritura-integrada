@@ -36,9 +36,10 @@ def pending_task(conn, binding, tid=None):
     from .nfce_downloads import demand
     cid, ident, est, _ = binding
     sql = """SELECT t.* FROM nfce_download_tasks t WHERE company_id=? AND installation=? AND establishment=?
-             AND (state IN ('pending','waiting_retry') OR (state IN ('leased','downloading','downloaded') AND expires<=?)) AND EXISTS (SELECT 1 FROM nfce_download_batch_items i
+             AND t.next_at<=? AND (state IN ('pending','waiting_retry') OR (state IN ('leased','downloading','downloaded') AND expires<=?)) AND EXISTS (SELECT 1 FROM nfce_download_batch_items i
              JOIN nfce_download_batches b ON b.id=i.batch_id WHERE i.task_id=t.id AND i.result='pending' AND b.control='active')"""
-    args = [cid, ident, est, int(time.time())]
+    clock = int(time.time())
+    args = [cid, ident, est, clock, clock]
     if tid:
         sql += " AND t.id=?"
         args.append(tid)
@@ -77,13 +78,13 @@ def claim(conn, binding, worker):
     cfg, fp, state = context(conn, binding, worker)
     cid, ident, est, _ = binding
     clock = int(time.time())
-    if state.get("verified") or state.get("blocked") or max(state.get("expires", 0), state.get("next", 0)) > clock:
+    if state.get("verified") or max(state.get("expires", 0), state.get("next", 0)) > clock:
         return {"probe": None}
     task = pending_task(conn, binding, state.get("task"))
     if not task:
         task = pending_task(conn, binding)
         state = {}
-    if not task:
+    if not task or state.get("blocked"):
         return {"probe": None}
     if not state:
         state = reference(conn, cid, est, task) | {"task": task["id"], "attempts": 0}

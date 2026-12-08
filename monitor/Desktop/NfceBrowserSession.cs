@@ -75,13 +75,32 @@ public sealed class NfceBrowserSession : INfcePortal
         string partial = Path.Combine(work, "original.part");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(120));
-        using var view = new WebView2();
+        var view = new WebView2();
         var window = new Window { Title = "NFC-e Bahia · SVRS", Width = 920, Height = 680, Content = view,
             ShowActivated = false, ShowInTaskbar = false, WindowState = WindowState.Minimized };
         var result = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         bool closed = false, selected = false, loaded = false, started = false, downloading = false, interaction = false;
         string phase = "lookup", responseMethod = "", responseRoute = "";
         CoreWebView2DownloadOperation? transfer = null;
+        var trace = new List<object>();
+        void Observe(string step, string detail = "")
+        {
+            if (trace.Count < 32) trace.Add(new { step, detail });
+        }
+        void Receipt(string outcome, byte[]? bytes = null)
+        {
+            var evidence = new { recorded_at = DateTimeOffset.UtcNow, entry = entry.AbsoluteUri, engine = Engine,
+                outcome, stage = phase, certificate_selected = selected, method = responseMethod, path = responseRoute,
+                delivery = bytes == null ? null : downloading ? "download_completed" : "xml_response",
+                size = bytes?.Length, sha256 = bytes == null ? null : Content.Hash(bytes), steps = trace };
+            try
+            {
+                string tmp = Path.Combine(work, "receipt.tmp");
+                File.WriteAllText(tmp, JsonSerializer.Serialize(evidence));
+                File.Move(tmp, Path.Combine(root, "ultima-coleta.json"), true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
         void Fail(string code, long wait = 0) => result.TrySetException(new NfcePortalFailure(code, wait));
         void Status(int status, long wait = 0)
         {
@@ -118,9 +137,11 @@ public sealed class NfceBrowserSession : INfcePortal
             web.Settings.IsWebMessageEnabled = false;
             web.Settings.IsPasswordAutosaveEnabled = false;
             web.Settings.IsGeneralAutofillEnabled = false;
+            Observe("webview_ready");
             web.ClientCertificateRequested += (_, e) =>
             {
                 e.Handled = true;
+                Observe("certificate_requested", e.MutuallyTrustedCertificates.Count.ToString());
                 if (e.Host == entry.IdnHost && e.Port == entry.Port && !e.IsProxy)
                 {
                     foreach (var candidate in e.MutuallyTrustedCertificates)
@@ -129,6 +150,7 @@ public sealed class NfceBrowserSession : INfcePortal
                         if (!publicCert.RawData.AsSpan().SequenceEqual(cert.RawData)) continue;
                         e.SelectedCertificate = candidate;
                         selected = true;
+                        Observe("certificate_selected");
                         return;
                     }
                 }
@@ -141,7 +163,7 @@ public sealed class NfceBrowserSession : INfcePortal
                 loaded = false;
             };
             web.ServerCertificateErrorDetected += (_, e) =>
-            { e.Action = CoreWebView2ServerCertificateErrorAction.Cancel; Fail("nfce_portal_unavailable"); };
+            { Observe("server_certificate", e.ErrorStatus.ToString()); e.Action = CoreWebView2ServerCertificateErrorAction.Cancel; Fail("nfce_portal_unavailable"); };
             web.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
             web.NewWindowRequested += (_, e) =>
             {
@@ -152,6 +174,7 @@ public sealed class NfceBrowserSession : INfcePortal
             web.NavigationCompleted += (_, e) =>
             {
                 loaded = e.IsSuccess && Official(web.Source);
+                Observe("navigation", $"{e.HttpStatusCode} {e.WebErrorStatus}");
                 Status(e.HttpStatusCode);
                 if (!e.IsSuccess && !downloading && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
                     Fail("nfce_portal_unavailable");
@@ -169,7 +192,13 @@ public sealed class NfceBrowserSession : INfcePortal
                 try
                 {
                     var headers = e.Response.Headers;
-                    Status(e.Response.StatusCode, RetryAfter(headers));
+                    var requestHeaders = e.Request.Headers;
+                    string dest = requestHeaders.Contains("Sec-Fetch-Dest") ? requestHeaders.GetHeader("Sec-Fetch-Dest") : "";
+                    if (dest is "" or "empty" or "document" or "iframe")
+                    {
+                        Observe("response", $"{e.Request.Method} {e.Response.StatusCode}");
+                        Status(e.Response.StatusCode, RetryAfter(headers));
+                    }
                     if (!started || e.Response.StatusCode != 200) return;
                     string mime = headers.Contains("Content-Type") ? headers.GetHeader("Content-Type").Split(';')[0].Trim().ToLowerInvariant() : "";
                     bool attachment = headers.Contains("Content-Disposition") &&
@@ -185,7 +214,7 @@ public sealed class NfceBrowserSession : INfcePortal
                     if (input != null && !closed) ReadOriginal(await Content.Read(input, Content.Limit, deadline.Token));
                 }
                 catch (Exception ex) when (!closed && !deadline.IsCancellationRequested)
-                { Fail(ex is InvalidDataException ? "nfce_invalid_original" : "nfce_portal_unavailable"); }
+                { Observe("response_read", ex.GetType().Name); Fail(ex is InvalidDataException ? "nfce_invalid_original" : "nfce_portal_unavailable"); }
                 catch (Exception) when (closed || deadline.IsCancellationRequested) { }
             };
             web.DownloadStarting += (_, e) =>
@@ -195,6 +224,7 @@ public sealed class NfceBrowserSession : INfcePortal
                 if (!started || !selected || !Official(op.Uri) || downloading || result.Task.IsCompleted)
                 { e.Cancel = true; Fail("nfce_portal_contract_changed"); return; }
                 downloading = true;
+                Observe("download_start");
                 transfer = op;
                 e.ResultFilePath = partial;
                 void Size()
@@ -208,12 +238,13 @@ public sealed class NfceBrowserSession : INfcePortal
                     if (closed || result.Task.IsCompleted) return;
                     try
                     {
-                        if (op.State == CoreWebView2DownloadState.Interrupted) { Fail("nfce_portal_unavailable"); return; }
+                        if (op.State == CoreWebView2DownloadState.Interrupted) { Observe("download_interrupted", op.InterruptReason.ToString()); Fail("nfce_portal_unavailable"); return; }
                         if (op.State != CoreWebView2DownloadState.Completed) return;
+                        Observe("download_completed");
                         using var input = File.OpenRead(partial);
                         ReadOriginal(await Content.Read(input, Content.Limit, deadline.Token));
                     }
-                    catch (Exception ex) { Fail(ex is InvalidDataException ? "nfce_invalid_original" : "nfce_portal_unavailable"); }
+                    catch (Exception ex) { Observe("download_read", ex.GetType().Name); Fail(ex is InvalidDataException ? "nfce_invalid_original" : "nfce_portal_unavailable"); }
                 };
                 Size();
             };
@@ -228,25 +259,25 @@ public sealed class NfceBrowserSession : INfcePortal
                 var reply = await web.ExecuteScriptAsync(script).WaitAsync(deadline.Token);
                 switch (reply)
                 {
-                    case "\"submitted\"": phase = "export"; break;
-                    case "\"exported\"": phase = "download"; break;
+                    case "\"submitted\"": phase = "export"; Observe("form_submitted"); break;
+                    case "\"exported\"": phase = "download"; Observe("export_clicked"); break;
                     case "\"interaction\"": ShowInteraction(); break;
                     case "\"changed\"": Fail("nfce_portal_contract_changed"); break;
                 }
             }
             var raw = await result.Task;
-            var evidence = new { recorded_at = DateTimeOffset.UtcNow, entry = entry.AbsoluteUri, engine = Engine,
-                certificate_selected = selected, method = responseMethod, path = responseRoute,
-                delivery = downloading ? "download_completed" : "xml_response", size = raw.Length, sha256 = Content.Hash(raw) };
-            string tmp = Path.Combine(work, "receipt.tmp");
-            File.WriteAllText(tmp, JsonSerializer.Serialize(evidence));
-            File.Move(tmp, Path.Combine(root,"ultima-coleta.json"), true);
+            Receipt("ok", raw);
             return raw;
         }
+        catch (NfcePortalFailure e) { Receipt(e.Code); throw; }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        { throw new NfcePortalFailure(interaction ? "nfce_interaction_required" : (loaded && !downloading ? "nfce_portal_contract_changed" : "nfce_portal_unavailable")); }
+        {
+            string code = interaction ? "nfce_interaction_required" : loaded && !downloading ? "nfce_portal_contract_changed" : "nfce_portal_unavailable";
+            Receipt(code);
+            throw new NfcePortalFailure(code);
+        }
         catch (Exception ex) when (ex is WebView2RuntimeNotFoundException or System.Runtime.InteropServices.COMException or HttpRequestException)
-        { throw new NfcePortalFailure("nfce_portal_unavailable"); }
+        { Observe("webview_error", ex.GetType().Name); Receipt("nfce_portal_unavailable"); throw new NfcePortalFailure("nfce_portal_unavailable"); }
         finally
         {
             closed = true;
