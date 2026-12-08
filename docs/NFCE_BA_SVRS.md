@@ -42,7 +42,7 @@ As contagens das suítes se sobrepõem. As capturas abaixo mostram o ambiente de
 
 ## Validação da SVRS na estação
 
-O operador informou que já realizou o download manual no computador autorizado. Esta entrega conserva essa informação como relato de campo. Ainda faltam a captura sanitizada do fluxo autenticado, a reprodução pelo Monitor com o A1 selecionado e a igualdade do SHA-256 entre a referência manual, o arquivo local e o arquivo devolvido pelo Escritura. O ponto de entrada documentado do portal permanece acessível pela tela NFC-e BA / SVRS.
+O operador informou que já realizou o download manual no computador autorizado. Esta entrega conserva essa informação como relato de campo. Ainda faltam a captura sanitizada do fluxo autenticado, a reprodução pelo Monitor com o A1 selecionado e a igualdade do SHA-256 entre a referência manual, o arquivo local e o arquivo devolvido pelo Escritura. O ponto de entrada documentado do portal fica acessível na tela NFC-e BA / SVRS e na guia Atividade do Monitor Windows. O comando abre o navegador da sessão para intervenção manual. A abertura do portal não altera o estado da tarefa.
 
 A lista de transportes liberados no backend está vazia, e o executável do Monitor não inclui um cliente de aquisição para o portal. A evolução deve ligar o motor HTTP ou de navegador conforme a requisição, as respostas e o mecanismo de download efetivamente observados. A1 e credenciais de sessão permanecem na estação. Para o aceite de campo, registre data, versão, identidade de execução, estado e hashes em relatório sanitizado.
 
