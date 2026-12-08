@@ -66,6 +66,7 @@ try
         Assert(effective.Managed && effective.Services.SequenceEqual(["NF-e"]) && effective.Uf=="29" && !effective.AutoScience, "política fiscal do portal");
         Assert(effective.Folders == profile.Folders && effective.Certificate == profile.Certificate, "acesso local preservado");
     }
+    await NfceQueueTests.Run(temp, profile);
     await TransitionTests.Run(temp,profile);
     string path = Path.Combine(temp,"fila.db");
     using var queue = new Queue(path);

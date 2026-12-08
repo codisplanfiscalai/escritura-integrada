@@ -52,14 +52,14 @@ public sealed partial class Queue
         string hash = Content.Hash(bytes);
         using var tx = db.BeginTransaction();
         string id = Source(digest, channel) ?? throw new IntakeFailure(401, "Origem revogada.");
-        using var exists = Command("SELECT EXISTS(SELECT 1 FROM files WHERE hash=$p0)", hash);
+        using var exists = Command("SELECT EXISTS(SELECT 1 FROM files WHERE hash=$p0 AND state<>'svrs_only')", hash);
         bool known = (long)exists.ExecuteScalar()! == 1;
         if (!known)
         {
-            using var used = Command("SELECT COALESCE(SUM(length(data)),0) FROM files WHERE protocol=''");
+            using var used = Command("SELECT COALESCE(SUM(length(data)),0) FROM files WHERE hash<>$p0 AND (protocol='' OR EXISTS(SELECT 1 FROM nfce_key_deliveries d WHERE d.hash=files.hash AND d.state<>'available'))", hash);
             if ((long)used.ExecuteScalar()! + bytes.Length > 512L * 1024 * 1024)
                 throw new IntakeFailure(507, "Fila cheia. Tente novamente após o envio ao Escritura.");
-            Run("INSERT INTO files(hash,filename,data) VALUES($p0,$p1,$p2)", hash, name, bytes);
+            StoreStandard(hash, name, bytes);
         }
         Run("INSERT OR IGNORE INTO local_captures(source,hash) VALUES($p0,$p1)", id, hash);
         tx.Commit();

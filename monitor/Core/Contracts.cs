@@ -7,7 +7,9 @@ namespace Escriture.Monitor;
 
 public sealed record Binding(int Company, string TaxId, string Installation);
 public sealed record Profile(string Origin, Binding Binding, string[] Folders, bool Local, string Certificate, string Uf, string[] Services, bool AutoScience = true, bool Managed = false);
-public sealed record MonitorPolicy(string Mode, string[] Services, string Uf, bool Science, string[]? Folders)
+public sealed record NfcePolicy(bool Enabled);
+public sealed record MonitorPolicy(string Mode, string[] Services, string Uf, bool Science, string[]? Folders,
+    [property: System.Text.Json.Serialization.JsonPropertyName("nfce_ba_svrs")] NfcePolicy? Nfce = null)
 {
     public Profile Apply(Profile profile) => profile with { Local = Mode == "local", Services = Services, Uf = Uf, AutoScience = Science, Managed = true };
 }
@@ -44,7 +46,7 @@ public sealed class Backoff(DateTimeOffset until) : HttpRequestException("O Escr
     public DateTimeOffset Until { get; } = until;
 }
 
-public sealed class Gateway : IDisposable
+public sealed partial class Gateway : IDisposable
 {
     static readonly SocketsHttpHandler Transport = new()
     {
@@ -120,7 +122,18 @@ public sealed class Gateway : IDisposable
     }
     public async Task<string> Send(Item item, Binding binding, CancellationToken ct)
     {
+        return await SendOriginal(item, binding, null, ct);
+    }
+    public Task<string> SendNfce(Item item, Binding binding, NfceReservation task, CancellationToken ct) => SendOriginal(item, binding, task, ct);
+    async Task<string> SendOriginal(Item item, Binding binding, NfceReservation? task, CancellationToken ct)
+    {
         var request = new HttpRequestMessage(HttpMethod.Post, "files?filename=" + Uri.EscapeDataString(item.Name));
+        if (task != null)
+        {
+            request.Headers.Add("X-Escriture-Task-Id",task.Id);
+            request.Headers.Add("X-Escriture-Lease-Generation",task.Generation.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            request.Headers.Add("X-Escriture-Lease-Token",task.Token);
+        }
         request.Content = new ByteArrayContent(item.Data);
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         var row = await Request(request, ct);

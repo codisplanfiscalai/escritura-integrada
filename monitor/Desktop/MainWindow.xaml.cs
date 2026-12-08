@@ -62,6 +62,33 @@ public partial class MainWindow : Window
         Local.IsChecked = true; AutoScience.IsChecked = true; Certificates.SelectedIndex = -1;
         foreach (var box in ServiceBoxes) box.IsChecked = false;
     }
+    void CheckNfceCertificate(object sender, RoutedEventArgs args)
+    {
+        if (Profiles.SelectedItem is not Saved p) { NfceHealth.Text="Selecione a instalação em Empresas e fontes."; return; }
+        try {
+            using var cert=Settings.Certificate(p.Profile.Certificate);
+            var health=NfceKeyWorker.CheckCertificate(cert);
+            NfceHealth.Text=health=="ready" ? "A1 acessível nesta sessão. Transporte SVRS aguardando validação." : "O certificado selecionado não está disponível para uso nesta sessão.";
+        } catch (Exception) { NfceHealth.Text="O certificado ou a chave privada está indisponível nesta conta do Windows."; }
+    }
+    void OpenNfcePortal(object sender, RoutedEventArgs args)
+    {
+        if (Profiles.SelectedItem is not Saved)
+        {
+            NfceHealth.Text = "Selecione o perfil do estabelecimento da Bahia em Empresas e fontes.";
+            return;
+        }
+        try
+        {
+            const string entry = "https://dfe-portal.svrs.rs.gov.br/NfceSSL/DownloadXmlDfe";
+            Process.Start(new ProcessStartInfo(entry) { UseShellExecute = true })?.Dispose();
+            NfceHealth.Text = "Portal aberto no navegador da estação. Use o A1 do estabelecimento. Acompanhe a entrega no lote do Escritura.";
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            NfceHealth.Text = "O Windows não conseguiu abrir o navegador padrão.";
+        }
+    }
     void NewProfile(object sender, RoutedEventArgs args) { Profiles.SelectedIndex = -1; Clear(); }
     void SelectProfile(object sender, SelectionChangedEventArgs args)
     {

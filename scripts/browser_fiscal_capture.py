@@ -72,6 +72,14 @@ def run(page, url, cid, nav, check, shot):
     expect(modal.get_by_text('Linha 2',exact=False)).to_be_visible()
     page.keyboard.press('Escape')
     expect(page.get_by_text(key,exact=True)).to_have_count(1)
+    page.get_by_role('button',name='Obter pelo Monitor',exact=True).click()
+    expect(modal.get_by_role('heading',name='Obter NFC-e pelo Monitor')).to_be_visible()
+    expect(modal.get_by_role('button',name='Iniciar coleta')).to_be_disabled()
+    expect(modal.get_by_text('Nenhum Monitor vinculado à empresa.')).to_be_visible()
+    shot('nfce-ba-monitor-indisponivel.png')
+    page.keyboard.press('Escape')
+    expect(modal).to_have_count(0)
+    check('NFC-e BA: diálogo da coleta, bloqueio sem instalação e fechamento por Escape.')
     # Check the real action's payload without opening a fiscal request.
     sent=[]
     def intercept(route):

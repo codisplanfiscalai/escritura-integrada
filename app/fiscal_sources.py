@@ -112,6 +112,8 @@ def register(app, core, actor, check_period):
 
     from .nfce_ba import authorized_xml, register_queue
     register_queue(app,db,path,actor,check_period)
+    from .nfce_download_api import register as register_batches
+    register_batches(app,db,path,check_period)
 
     @app.post(path+'/svrs/{key}')
     async def attach(cid:int,key:str,period:str,request:Request):

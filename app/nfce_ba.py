@@ -66,6 +66,10 @@ def authorized_xml(raw,key):
         root=_xml_tree(raw)
     except ValueError:
         return False
+    return authorized_tree(root,key)
+
+
+def authorized_tree(root,key):
     ns='{http://www.portalfiscal.inf.br/nfe}'
     info=root.find(ns+'NFe/'+ns+'infNFe')
     prot=root.find(ns+'protNFe/'+ns+'infProt')

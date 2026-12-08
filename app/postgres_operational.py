@@ -43,8 +43,18 @@ for table, fields in ACCOUNTING_RESPONSIBILITY_TABLES.items():
     MODEL['tables'][table] = {'columns': fields.split(), 'identity': None}
     TABLE_INTRODUCED[table] = 4
 
+from .migration_nfce_downloads import TABLE_COLUMNS, DDL as NFCE_DOWNLOADS_DDL
+for index, table in (('nfce_batch_period','nfce_download_batches'),('nfce_claim_due','nfce_download_tasks'),
+                     ('nfce_pending_receipt','nfce_download_tasks'),('nfce_item_task','nfce_download_batch_items')):
+    MODEL['objects'].append({'name':index,'type':'index','tbl_name':table})
+for table, fields in TABLE_COLUMNS.items():
+    MODEL['tables'][table] = {'columns': fields.split(), 'identity': None}
+    TABLE_INTRODUCED[table] = 10
+_intake_v9 = dict(MODEL['tables']['intake_batches'])
+MODEL['tables']['intake_batches'] = dict(_intake_v9, columns=[*_intake_v9['columns'], 'channel'])
+
 def tables_at(version):
-    return {name: model for name, model in MODEL['tables'].items()
+    return {name: _intake_v9 if name == 'intake_batches' and version < 10 else model for name, model in MODEL['tables'].items()
             if TABLE_INTRODUCED.get(name, 1) <= version}
 
 
@@ -123,7 +133,8 @@ def migrations():
             Migration(6,'intake_bindings',((DATA/'004_intake_bindings.sql').read_text(),)),
             Migration(7,'sync_installations',((DATA/'005_sync_installations.sql').read_text(),)),
             Migration(8,'monitor_settings',((DATA/'008_monitor_settings.sql').read_text(),)),
-            Migration(9,'integration_credential_rates',((DATA/'009_integration_credential_rates.sql').read_text(),)))
+            Migration(9,'integration_credential_rates',((DATA/'009_integration_credential_rates.sql').read_text(),)),
+            Migration(10,'nfce_ba_downloads',((DATA/'010_nfce_downloads.sql').read_text(), NFCE_DOWNLOADS_DDL)))
 
 
 def reset_sequences(conn, reservations=None, version=None, *, tables=None):

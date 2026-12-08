@@ -13,10 +13,16 @@ public sealed partial class Queue : IDisposable
         if (!initialize) return;
         Run("""
         PRAGMA journal_mode=WAL;
+        PRAGMA foreign_keys=ON;
         CREATE TABLE IF NOT EXISTS files(hash TEXT PRIMARY KEY, filename TEXT NOT NULL, data BLOB,
           protocol TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT 'pendente', due INTEGER DEFAULT 0, detail TEXT DEFAULT '');
         CREATE TABLE IF NOT EXISTS local_sources(id TEXT PRIMARY KEY, name TEXT NOT NULL, channel TEXT NOT NULL, digest TEXT UNIQUE NOT NULL, active INTEGER NOT NULL DEFAULT 1);
         CREATE TABLE IF NOT EXISTS local_captures(source TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY(source,hash));
+        CREATE TABLE IF NOT EXISTS nfce_key_deliveries(task TEXT PRIMARY KEY, company INTEGER NOT NULL, establishment TEXT NOT NULL,
+          installation TEXT NOT NULL, origin TEXT NOT NULL, certificate TEXT NOT NULL, access_key TEXT NOT NULL, period TEXT NOT NULL,
+          generation INTEGER NOT NULL, lease TEXT NOT NULL, worker TEXT NOT NULL, hash TEXT REFERENCES files(hash), protocol TEXT,
+          state TEXT NOT NULL, due INTEGER NOT NULL DEFAULT 0);
+        CREATE INDEX IF NOT EXISTS nfce_local_hash ON nfce_key_deliveries(hash,state);
         CREATE TABLE IF NOT EXISTS remote_pause(id INTEGER PRIMARY KEY CHECK(id=1),until INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS files_due ON files(due) WHERE state IN ('pendente','enviado');
         CREATE TABLE IF NOT EXISTS science(access_key TEXT PRIMARY KEY, expires INTEGER, state TEXT, signed_xml TEXT, lot TEXT);
@@ -38,7 +44,7 @@ public sealed partial class Queue : IDisposable
     public void Add(Document doc)
     {
         if (doc.Data.Length is 0 or > Content.Limit) throw new InvalidDataException("Arquivo vazio ou superior a 8 MiB.");
-        Run("INSERT OR IGNORE INTO files(hash,filename,data) VALUES($p0,$p1,$p2)", Content.Hash(doc.Data), doc.Name, doc.Data);
+        StoreStandard(Content.Hash(doc.Data), doc.Name, doc.Data);
     }
     public (long cursor, long due) Position(string service)
     {
@@ -95,8 +101,13 @@ public sealed partial class Queue : IDisposable
         return row.Read() ? new(row.GetString(0), row.GetString(1), row.IsDBNull(2) ? [] : (byte[])row[2], row.GetString(3)) : null;
     }
     public void Sent(Item item, string protocol) => Run("UPDATE files SET protocol=$p0,state='enviado',due=$p2,detail='' WHERE hash=$p1", protocol, item.Hash, Now + 2);
-    public void Checked(Item item, string state) =>
-        Run("UPDATE files SET state=$p0,due=$p1,detail='',data=CASE WHEN $p0='concluido' THEN NULL ELSE data END WHERE hash=$p2", state, Now + 60, item.Hash);
+    public void Checked(Item item, string state)
+    {
+        using var tx = db.BeginTransaction();
+        Run("UPDATE files SET state=$p0,due=$p1,detail='' WHERE hash=$p2", state, Now + 60, item.Hash);
+        TryReleaseBlob(item.Hash);
+        tx.Commit();
+    }
     public void Retry(Item item, string detail) => Run("UPDATE files SET due=$p0,detail=$p1 WHERE hash=$p2", Now+300, detail, item.Hash);
     public List<string> Recent()
     {
@@ -108,6 +119,10 @@ public sealed partial class Queue : IDisposable
         using var events = Command("SELECT access_key,state FROM science ORDER BY rowid DESC LIMIT 100");
         using var rows = events.ExecuteReader();
         while (rows.Read()) results.Add($"Ciência {rows[1]}  {rows[0]}");
+        rows.Close();
+        using var deliveries = Command("SELECT access_key,state FROM nfce_key_deliveries ORDER BY rowid DESC LIMIT 100");
+        using var local = deliveries.ExecuteReader();
+        while (local.Read()) results.Add($"NFC-e BA {local[1]}  {local[0]}");
         return results;
     }
     public void Dispose() => db.Dispose();

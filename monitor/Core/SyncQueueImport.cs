@@ -51,7 +51,7 @@ public sealed partial class Queue
                 {
                     if (row.IsDBNull(2) || (byte[])row[2] is not { Length: >0 } bytes || Content.Hash(bytes) != hash)
                         throw new InvalidDataException("Os bytes pendentes não correspondem ao SHA-256 da fila antiga.");
-                    pending += Run("INSERT OR IGNORE INTO files(hash,filename,data) VALUES($p0,$p1,$p2)", hash, name, bytes);
+                    pending += StoreStandard(hash, name, bytes);
                     continue;
                 }
                 var protocol = row.GetString(3);
@@ -62,9 +62,10 @@ public sealed partial class Queue
                 receipts += Run("""
                     INSERT INTO files(hash,filename,protocol,state) VALUES($p0,$p1,$p2,$p3)
                     ON CONFLICT(hash) DO UPDATE SET protocol=excluded.protocol,state=excluded.state,
-                    due=0,detail='',data=CASE WHEN excluded.state='concluido' THEN NULL ELSE files.data END
+                    due=0,detail=''
                     WHERE files.protocol=''
                     """, hash, name, protocol, state);
+                TryReleaseBlob(hash);
             }
         }
         read.CommandText = """

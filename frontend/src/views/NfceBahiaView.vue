@@ -1,5 +1,6 @@
 <script setup>
 import {computed,onActivated,onDeactivated,ref,watch} from 'vue';
+import NfceMonitorBatches from '../components/NfceMonitorBatches.vue';
 import BaseModal from '../components/BaseModal.vue';
 import Icon from '../components/Icon.vue';
 import {api,can,captureContext,company,navigate,saveDownload,scope,state} from '../lib/workspace';
@@ -8,7 +9,7 @@ import {dateTime} from '../lib/format';
 const portal='https://dfe-portal.svrs.rs.gov.br/NFCESSL/DownloadXMLDFe';
 const edit=computed(()=>can('fiscal.imports','import')), download=computed(()=>can('fiscal.imports','export'));
 const period=ref(''),query=ref(''),search=ref(''),offset=ref(0),rows=ref([]),more=ref(false),checked=ref([]);
-const nfstockTargets=ref([]), pendingReports=ref([]);
+const nfstockTargets=ref([]), pendingReports=ref([]), monitorKeys=ref([]);
 const readyKeys=computed(()=>checked.value.filter(k=>rows.value.some(r=>r.doc===k && r.xml_hash)));
 const pendingKeys=computed(()=>checked.value.filter(k=>nfstockTargets.value.includes(k.slice(6,20)) && !readyKeys.value.includes(k)));
 const dialog=ref(''),text=ref(''),source=ref('manual'),attachment=ref(''),filePicker=ref(null);
@@ -31,7 +32,7 @@ async function refresh(seq=generation) {
   const list=await api(endpoint('?'+params));
   if(current(seq)){
     rows.value=list.rows;more.value=list.more;
-    checked.value=checked.value.filter(k=>rows.value.some(r=>r.doc===k));
+    checked.value=rows.value.filter(r=>monitorKeys.value.includes(r.doc)).map(r=>r.doc);
   }
 }
 async function lookupTargets(seq){
@@ -46,7 +47,7 @@ async function perform(fn) {
   finally {if(current(seq)) busy.value=false;}
 }
 function reset() {
-  ++generation;rows.value=[];checked.value=[];more.value=false;offset.value=0;last.value=null;
+  ++generation;rows.value=[];checked.value=[];monitorKeys.value=[];more.value=false;offset.value=0;last.value=null;
   dialog.value='';attachment.value='';pendingReports.value=[];result.value=null;error.value='';notice.value='';busy.value=false;
 }
 function activate(){
@@ -58,6 +59,10 @@ onDeactivated(()=>{active=false;clearInterval(timer);reset();});
 watch(()=>[state.companyId,state.period,state.contextBusy,state.session?.user?.id],()=>{if(active) activate();});
 function applyFilters(){reset();query.value=search.value.trim();if(validMonth()) perform(refresh);else error.value='Selecione um mês do exercício ativo.';}
 function page(delta){offset.value+=delta;checked.value=[];perform(refresh);}
+function selectForMonitor(key,selected){
+  if(!selected) monitorKeys.value=monitorKeys.value.filter(k=>k!==key);
+  else if(!monitorKeys.value.includes(key)) monitorKeys.value.push(key);
+}
 function enter(mode){source.value=mode;text.value='';result.value=null;error.value='';dialog.value='keys';}
 async function readTxt(event){
   const file=event.target.files?.[0],seq=generation;
@@ -152,21 +157,22 @@ async function copy(value){try{await navigator.clipboard.writeText(value);notice
       </form>
       <details v-if="pendingReports.length" class="filters" open><summary>Resultado da busca de XMLs</summary>
         <ul><li v-for="item in pendingReports" :key="item.key">{{item.key}} · {{item.message}}</li></ul></details>
-      <div class="table-scroll"><table><thead><tr><th v-if="download || nfstockTargets.length">Seleção</th><th>NFC-e / chave</th><th>Origem da chave</th><th>XML</th><th>Ações</th></tr></thead>
+      <div class="table-scroll"><table><thead><tr><th v-if="download || edit">Seleção</th><th>NFC-e / chave</th><th>Origem da chave</th><th>XML</th><th>Ações</th></tr></thead>
         <tbody><tr v-for="r in rows" :key="r.doc">
-          <td v-if="download || nfstockTargets.length"><input type="checkbox" v-model="checked" :value="r.doc" :disabled="busy || (r.xml_hash ? !download : !nfstockTargets.includes(r.doc.slice(6,20)))" :aria-label="'Selecionar nota '+r.number"></td>
+          <td v-if="download || edit"><input type="checkbox" v-model="checked" :value="r.doc" @change="selectForMonitor(r.doc,$event.target.checked)" :disabled="busy || (!edit && (!download || !r.xml_hash))" :aria-label="'Selecionar nota '+r.number"></td>
           <td class="note-number"><strong>{{r.number}}</strong><small class="key">{{r.doc}}</small></td>
           <td data-label="Origem">{{[r.from_receita && 'Receita Federal',r.entered_via==='txt' && 'TXT',r.entered_via==='manual' && 'Digitação'].filter(Boolean).join(' · ') || 'Acervo fiscal'}}</td>
           <td data-label="XML">{{r.xml_hash?'Disponível':'A obter'}}<small v-if="r.cancelled">Cancelamento recebido</small></td>
           <td><div class="actions"><button class="button small" @click="copy(r.doc)">Copiar chave</button>
             <button v-if="r.xml_hash && download" class="button small" :disabled="busy" @click="getFile(r.doc)">Baixar XML</button>
             <button v-if="!r.xml_hash && edit" class="button small" :disabled="busy" @click="choose(r)">Anexar XML</button></div></td>
-        </tr><tr v-if="!rows.length"><td :colspan="download || nfstockTargets.length ? 5 : 4">{{busy?'Carregando…':'Nenhuma NFC-e na fila desta competência.'}}</td></tr></tbody></table></div>
+        </tr><tr v-if="!rows.length"><td :colspan="download || edit ? 5 : 4">{{busy?'Carregando…':'Nenhuma NFC-e na fila desta competência.'}}</td></tr></tbody></table></div>
       <div class="footer"><small>Para chaves sem XML, abra o portal da SVRS, conclua a autenticação solicitada e anexe o arquivo obtido.</small>
         <div class="actions"><button class="button small" :disabled="busy || !offset" @click="page(-10)">Anterior</button>
           <span>Página {{1+offset/10}}</span><button class="button small" :disabled="busy || !more" @click="page(10)">Próxima</button></div></div>
       <input ref="filePicker" type="file" accept=".xml,application/xml,text/xml" hidden @change="attach">
     </section>
+    <NfceMonitorBatches :period="period" :search="query" :keys="monitorKeys" @archived="perform(refresh)"/>
     <button class="button" @click="navigate('imports')">Abrir importações fiscais</button>
     <BaseModal v-if="dialog==='keys'" :title="source==='txt'?'Importar chaves de TXT':'Digitar chaves de NFC-e'" :subtitle="company?.name" @close="dialog=''">
       <form id="nfce-ba-keys" class="entry" @submit.prevent="add">

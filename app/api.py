@@ -46,6 +46,8 @@ def create_app(data_dir=None, demo=False):
         reception_task = None if demo else asyncio.create_task(application.state.reception_automation.run())
         from .assisted_sync import run as run_assisted
         from .intake import run as run_intake
+        from .nfce_download_monitor import run as run_nfce_downloads
+        nfce_download_task = asyncio.create_task(run_nfce_downloads(database))
         inbox_task = asyncio.create_task(run_intake(database))
         assisted_task = None if demo else asyncio.create_task(run_assisted(database))
         from .product_analysis_exports import run as run_product_exports
@@ -57,6 +59,7 @@ def create_app(data_dir=None, demo=False):
             operator_task.cancel()
             if installer_task:
                 installer_task.cancel()
+            nfce_download_task.cancel()
             inbox_task.cancel()
             if reception_task: reception_task.cancel()
             if assisted_task: assisted_task.cancel()
@@ -64,6 +67,7 @@ def create_app(data_dir=None, demo=False):
             integration_task.cancel()
             if nfstock_task: nfstock_task.cancel()
             import contextlib
+            with contextlib.suppress(asyncio.CancelledError): await nfce_download_task
             with contextlib.suppress(asyncio.CancelledError): await inbox_task
             with contextlib.suppress(asyncio.CancelledError): await export_task
             if assisted_task:

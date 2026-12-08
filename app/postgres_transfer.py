@@ -32,13 +32,13 @@ def native_schema(conn, versions=None, *, plan=None):
         conn.execute('INSERT INTO _escritura_migrations(version,name,checksum) VALUES(%s,%s,%s)',(m.version,m.name,m.checksum))
 
 
-def columns_sql(table):
-    return sql.SQL(',').join(map(sql.Identifier,MODEL['tables'][table]['columns']))
+def columns_sql(table, columns=None):
+    return sql.SQL(',').join(map(sql.Identifier,columns or MODEL['tables'][table]['columns']))
 
 
-def insert_rows(conn,table,rows):
-    columns=MODEL['tables'][table]['columns']
-    statement=sql.SQL('INSERT INTO {} ({}) VALUES ({})').format(sql.Identifier(table),columns_sql(table),sql.SQL(',').join(sql.Placeholder() for _ in columns))
+def insert_rows(conn,table,rows,columns=None):
+    columns=columns or MODEL['tables'][table]['columns']
+    statement=sql.SQL('INSERT INTO {} ({}) VALUES ({})').format(sql.Identifier(table),columns_sql(table,columns),sql.SQL(',').join(sql.Placeholder() for _ in columns))
     with conn.cursor() as cursor:
         cursor.executemany(statement,rows)
 
@@ -53,9 +53,9 @@ def data_digest(rows):
     return {'count':count,'digest':f'{total:064x}'}
 
 
-def pg_rows(conn,table):
+def pg_rows(conn,table,columns=None):
     with conn.cursor(name='transfer_rows') as cursor:
-        cursor.execute(sql.SQL('SELECT {} FROM {}').format(columns_sql(table),sql.Identifier(table)))
+        cursor.execute(sql.SQL('SELECT {} FROM {}').format(columns_sql(table,columns),sql.Identifier(table)))
         for row in cursor: yield tuple(row.values())
 
 
@@ -192,7 +192,7 @@ def capture(database,output,cancelled=lambda:False):
                         for table,model in tables_at(migrations()[-1].version).items():
                             with archive.open(table+'.jsonl','w') as dst:
                                 def rows():
-                                    for row in pg_rows(conn,table):
+                                    for row in pg_rows(conn,table,model["columns"]):
                                         dst.write(bounded(canonical([encode_cell(v) for v in row])+b'\n'))
                                         yield row
                                 tables[table]=data_digest(rows())
@@ -266,10 +266,10 @@ def restore_new(database,archive_path, *, verify_only=False):
                     with archive.open(table+'.jsonl') as stream:
                         for line in stream:
                             values=[decode_cell(v) for v in json.loads(line)]
-                            if len(values)!=len(MODEL['tables'][table]['columns']):raise ValueError('Colunas divergentes')
+                            if len(values)!=len(tables[table]['columns']):raise ValueError('Colunas divergentes')
                             yield values
-                insert_rows(conn,table,rows())
-                if data_digest(pg_rows(conn,table))!=manifest['tables'][table]:raise ValueError('Restauração divergente: '+table)
+                insert_rows(conn,table,rows(),tables[table]['columns'])
+                if data_digest(pg_rows(conn,table,tables[table]['columns']))!=manifest['tables'][table]:raise ValueError('Restauração divergente: '+table)
             conn.execute('SET CONSTRAINTS ALL IMMEDIATE')
             if legacy or version < len(available):
                 reset_sequences(conn,manifest['sequences'],tables=tables)

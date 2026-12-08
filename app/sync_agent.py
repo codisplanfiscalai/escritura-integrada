@@ -56,6 +56,9 @@ def register(app, db, service, bearer):
             )
         return cid, cred["id"], est, bool(row["analytics"])
 
+    from . import nfce_download_monitor
+    nfce_download_monitor.register(app, db, access, bearer)
+
     @app.get(LEGACY + "/binding", include_in_schema=False)
     @app.get(BASE + "/binding")
     def binding(request: Request):
@@ -113,20 +116,26 @@ def register(app, db, service, bearer):
     @app.post(BASE + "/files", status_code=202)
     async def upload(request: Request, filename: str):
         token = bearer(request)
+        correlation = nfce_download_monitor.headers(request)
 
         def verify():
             with db.transaction() as conn:
-                access(conn, token, True)
+                binding = access(conn, token, True)
+                if correlation:
+                    nfce_download_monitor.receive(conn, binding, correlation)
 
         await run_in_threadpool(verify)
         raw = await bounded(request)
 
         def save():
             with db.transaction() as conn:
-                cid, ident, est, _ = access(conn, token)
+                binding = access(conn, token)
+                if correlation:
+                    return nfce_download_monitor.receive(conn, binding, correlation, raw)
+                cid, ident, est, _ = binding
                 row = conn.execute(
                     """SELECT protocol,sha AS sha256,company_id,establishment FROM intake_batches
-                    WHERE company_id=? AND credential=? AND establishment=? AND sha=? ORDER BY created,protocol LIMIT 1""",
+                    WHERE company_id=? AND credential=? AND establishment=? AND channel='standard' AND sha=? ORDER BY created,protocol LIMIT 1""",
                     (cid, ident, est, hashlib.sha256(raw).hexdigest()),
                 ).fetchone()
                 result = (

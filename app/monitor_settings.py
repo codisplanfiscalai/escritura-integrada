@@ -47,7 +47,7 @@ def folder_paths(paths, platform=None):
 
 
 def validate(value):
-    if not isinstance(value, dict) or set(value) - {'folders'} != {'mode', 'services', 'uf', 'science'}:
+    if not isinstance(value, dict) or set(value) - {'folders','nfce_ba_svrs'} != {'mode', 'services', 'uf', 'science'}:
         raise DomainError('Confira os parâmetros da instalação.', 422)
     mode, services, uf, science = (value[k] for k in ('mode', 'services', 'uf', 'science'))
     if mode not in ('local', 'server') or type(science) is not bool or not isinstance(services, list):
@@ -60,11 +60,18 @@ def validate(value):
         raise DomainError('Configure os serviços do servidor em Recepção fiscal.', 422)
     if any(s.startswith('RS ') and uf != '43' or s.startswith('SC ') and uf != '42' for s in services):
         raise DomainError('O serviço estadual deve corresponder à UF do estabelecimento.', 422)
-    return dict(mode=mode, services=services, uf=uf, science=science,
+    from .nfce_download_policy import normalize
+    nfce = normalize(value["nfce_ba_svrs"], mode, uf) if "nfce_ba_svrs" in value else None
+    return dict(mode=mode, services=services, uf=uf, science=science, **({"nfce_ba_svrs":nfce} if nfce is not None else {}),
                 folders=folder_paths(value["folders"]) if value.get("folders") is not None else None)
 
 
 def write(conn, ident, policy, version):
+    if isinstance(policy, dict) and "nfce_ba_svrs" not in policy and version:
+        previous = conn.execute("SELECT policy FROM monitor_settings WHERE credential=?", (ident,)).fetchone()
+        saved = json.loads(previous[0]) if previous else {}
+        if "nfce_ba_svrs" in saved:
+            policy = dict(policy, nfce_ba_svrs=saved["nfce_ba_svrs"])
     policy = validate(policy)
     if type(version) is not int or version < 0:
         raise DomainError('Versão da configuração inválida.', 422)
