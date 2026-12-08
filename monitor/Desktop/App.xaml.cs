@@ -14,6 +14,7 @@ public partial class App : System.Windows.Application
     Forms.NotifyIcon? tray;
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(2) };
     bool leaving;
+    readonly CancellationTokenSource browserStop = new();
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
@@ -62,6 +63,9 @@ public partial class App : System.Windows.Application
             panel.RefreshService();
         };
         timer.Start();
+        if (panel.IsEnabled)
+            _ = Task.Run(() => NfceTrayCollector.Run(Dispatcher,
+                (id, info) => Dispatcher.InvokeAsync(() => panel.NfceStatus(id,info)), browserStop.Token));
         if (panel.NeedsCompany || !e.Args.Contains("--minimizado")) OpenPanel();
     }
     void OpenPanel()
@@ -72,6 +76,7 @@ public partial class App : System.Windows.Application
     void ExitTray() { leaving=true; Shutdown(); }
     protected override void OnExit(ExitEventArgs e)
     {
+        browserStop.Cancel();
         timer.Stop(); tray?.Dispose(); activate?.Dispose(); mutex?.Dispose();
         base.OnExit(e);
     }

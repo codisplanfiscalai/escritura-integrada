@@ -116,7 +116,7 @@ async function credential(row, revoke) {
           <label>Código IBGE da UF<input :value="locationForEditor?.uf ? locationForEditor.state + ' · ' + locationForEditor.uf : 'Preencha a UF no cadastro do estabelecimento'" readonly/></label>
           <template v-if="locationForEditor?.uf==='29'">
             <label class="monitor-switch"><input type="checkbox" v-model="editor.nfce.enabled">NFC-e Bahia · obter XML por chave</label>
-            <div v-if="editor.nfce.enabled" class="form-grid"><label>Motor<select v-model="editor.nfce.engine"><option value="auto">Automático</option><option value="http">HTTP com A1</option><option value="browser">Navegador da estação</option></select></label>
+            <div v-if="editor.nfce.enabled" class="form-grid"><label>Motor<select v-model="editor.nfce.engine"><option value="auto">Automático</option><option v-if="editor.nfce.engine==='http'" value="http" disabled>HTTP indisponível · selecione Automático</option><option value="browser">Navegador da estação</option></select></label>
               <label>Intervalo mínimo (s)<input v-model.number="editor.nfce.min_interval_seconds" type="number" min="5" max="3600" required></label>
               <label>Tentativas<input v-model.number="editor.nfce.max_attempts" type="number" min="1" max="10" required></label>
               <label>Limite de XMLs pendentes (MiB)<input type="number" min="8" max="512" step="any" :value="editor.nfce.max_pending_bytes/1048576" @input="editor.nfce.max_pending_bytes=Math.round(Number($event.target.value)*1048576)" required></label></div>

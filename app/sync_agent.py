@@ -81,6 +81,7 @@ def register(app, db, service, bearer):
                 installation_id=ident,
                 # O Sync apaga seu acervo local quando este sinal é retirado.
                 local_analytics=analytics if request.url.path == LEGACY + "/binding" else False,
+                nfce_browser_validation_version=1,
                 policy_ttl=900,
             )
 

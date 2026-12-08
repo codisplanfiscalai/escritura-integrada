@@ -218,6 +218,10 @@ def action(conn,cid,uid,bid,body):
         conn.execute("UPDATE nfce_download_batches SET control=? WHERE company_id=? AND id=?",(control,cid,bid))
         if act=="cancel":
             conn.execute("UPDATE nfce_download_batch_items SET result='canceled',completed_at=? WHERE company_id=? AND batch_id=? AND result='pending'",(now(),cid,bid))
+        if act == "resume":
+            from .nfce_browser_validation import resume
+            for ident in {r["installation"] for r in rows if r["result"] == "pending"}:
+                resume(conn, cid, ident)
         for r in rows:
             if r["result"]!="pending": continue
             if act=="resume" and r["state"] in ("blocked","awaiting_interaction","canceled"):

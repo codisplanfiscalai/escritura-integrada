@@ -7,12 +7,15 @@
     <AssemblyTitle>Escriture Monitor</AssemblyTitle>
     <Product>Escriture Monitor</Product>
     <Description>Monitor de documentos fiscais do Escriture</Description>
-    <AssemblyName>Escriture.Monitor</AssemblyName><Version>1.3.0</Version>
+    <AssemblyName>Escriture.Monitor</AssemblyName><Version>1.4.0</Version>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Escriture.Monitor.BrowserTests" />
     <Using Remove="System.Windows.Forms"/>
     <Using Remove="System.Drawing"/>
     <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.11"/>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
+    <EmbeddedResource Include="SvrsForm.js" LogicalName="Escriture.SvrsForm.js" />
     <Resource Include="Brand/escriture-monitor.ico"/>
     <ProjectReference Include="../Core/Escriture.Monitor.Core.csproj" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.11" />

@@ -132,8 +132,8 @@ async function copy(value){try{await navigator.clipboard.writeText(value);notice
 <template>
   <div class="view nfce-ba">
     <header class="view-heading"><div><h1>NFC-e BA / SVRS</h1><p>{{company?.code}} · {{company?.name}}</p></div>
-      <a class="button" :href="portal" target="_blank" rel="noopener noreferrer"><Icon name="external" :size="15"/>Abrir download na SVRS</a>
     </header>
+    <NfceMonitorBatches :period="period" :search="query" :keys="monitorKeys" @archived="perform(refresh)"/>
     <section class="panel panel-body receipt" aria-label="Captação de chaves">
       <div><h2>Captação de chaves</h2><p class="muted">NFC-e emitidas pelos estabelecimentos baianos da empresa.</p></div>
       <div class="actions"><template v-if="edit"><button class="button" :disabled="busy" @click="enter('manual')">Digitar chaves</button>
@@ -167,12 +167,12 @@ async function copy(value){try{await navigator.clipboard.writeText(value);notice
             <button v-if="r.xml_hash && download" class="button small" :disabled="busy" @click="getFile(r.doc)">Baixar XML</button>
             <button v-if="!r.xml_hash && edit" class="button small" :disabled="busy" @click="choose(r)">Anexar XML</button></div></td>
         </tr><tr v-if="!rows.length"><td :colspan="download || edit ? 5 : 4">{{busy?'Carregando…':'Nenhuma NFC-e na fila desta competência.'}}</td></tr></tbody></table></div>
-      <div class="footer"><small>Para chaves sem XML, abra o portal da SVRS, conclua a autenticação solicitada e anexe o arquivo obtido.</small>
-        <div class="actions"><button class="button small" :disabled="busy || !offset" @click="page(-10)">Anterior</button>
+      <div class="footer"><small>Para baixar os XMLs das chaves pendentes com o A1 da estação, use Obter pelo Monitor.</small>
+        <div class="actions"><a class="button small" :href="portal" target="_blank" rel="noopener noreferrer">Consulta manual na SVRS</a>
+          <button class="button small" :disabled="busy || !offset" @click="page(-10)">Anterior</button>
           <span>Página {{1+offset/10}}</span><button class="button small" :disabled="busy || !more" @click="page(10)">Próxima</button></div></div>
       <input ref="filePicker" type="file" accept=".xml,application/xml,text/xml" hidden @change="attach">
     </section>
-    <NfceMonitorBatches :period="period" :search="query" :keys="monitorKeys" @archived="perform(refresh)"/>
     <button class="button" @click="navigate('imports')">Abrir importações fiscais</button>
     <BaseModal v-if="dialog==='keys'" :title="source==='txt'?'Importar chaves de TXT':'Digitar chaves de NFC-e'" :subtitle="company?.name" @close="dialog=''">
       <form id="nfce-ba-keys" class="entry" @submit.prevent="add">

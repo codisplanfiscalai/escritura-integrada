@@ -1,4 +1,5 @@
 using System.IO;
+using XmlContent = Escriture.Monitor.Content;
 using System.Windows;
 using System.Windows.Controls;
 using System.Diagnostics;
@@ -9,6 +10,7 @@ namespace Escriture.Monitor.Desktop;
 
 public partial class MainWindow : Window
 {
+    readonly Dictionary<string,string> portalStatus = new();
     readonly CancellationTokenSource stop = new();
     List<Saved> profiles = [];
     DateTime lastSnapshot;
@@ -68,31 +70,52 @@ public partial class MainWindow : Window
         try {
             using var cert=Settings.Certificate(p.Profile.Certificate);
             var health=NfceKeyWorker.CheckCertificate(cert);
-            NfceHealth.Text=health=="ready" ? "A1 acessível nesta sessão. Transporte SVRS aguardando validação." : "O certificado selecionado não está disponível para uso nesta sessão.";
+            NfceHealth.Text=health=="ready" ? "A1 acessível nesta sessão. O lote valida o download no portal automaticamente." : "O certificado selecionado não está disponível para uso nesta sessão.";
         } catch (Exception) { NfceHealth.Text="O certificado ou a chave privada está indisponível nesta conta do Windows."; }
     }
-    void OpenNfcePortal(object sender, RoutedEventArgs args)
+    async void CompareNfceOriginal(object sender,RoutedEventArgs args)
     {
-        if (Profiles.SelectedItem is not Saved)
-        {
-            NfceHealth.Text = "Selecione o perfil do estabelecimento da Bahia em Empresas e fontes.";
-            return;
-        }
+        if (Profiles.SelectedItem is not Saved saved || saved.Profile.Uf!="29")
+        { NfceReferenceResult.Text="Selecione uma instalação da Bahia em Empresas e fontes."; return; }
+        var choose = new Microsoft.Win32.OpenFileDialog { Filter="XML de NFC-e (*.xml)|*.xml", Title="XML original de referência do estabelecimento" };
+        if (choose.ShowDialog(this)!=true) return;
+        var button=(System.Windows.Controls.Button)sender;
+        string owner=Guid.NewGuid().ToString("N");
+        NfceStationSlot? slot=null;
+        button.IsEnabled=false;
         try
         {
-            const string entry = "https://dfe-portal.svrs.rs.gov.br/NfceSSL/DownloadXmlDfe";
-            Process.Start(new ProcessStartInfo(entry) { UseShellExecute = true })?.Dispose();
-            NfceHealth.Text = "Portal aberto no navegador da estação. Use o A1 do estabelecimento. Acompanhe a entrega no lote do Escritura.";
+            using var f=File.OpenRead(choose.FileName);
+            byte[] reference=await XmlContent.Read(f,XmlContent.Limit,stop.Token);
+            var (key,period)=NfceOriginal.Reference(reference,saved.Profile.Binding.TaxId);
+            using var cert=Settings.Certificate(saved.Profile.Certificate);
+            if (NfceKeyWorker.CheckCertificate(cert)!="ready") throw new NfcePortalFailure("nfce_certificate_unavailable");
+            var gate=new NfceStationSlot(Settings.Home);
+            if (!gate.Take(owner)) { NfceReferenceResult.Text="Já existe uma consulta ou um intervalo de espera na estação."; return; }
+            slot=gate;
+            NfceReferenceResult.Text="Consultando a chave do XML de referência com o A1 da estação…";
+            var portal=new NfceBrowserSession(Dispatcher,saved.Key);
+            var bytes=await portal.Obtain(new("",key,period,0,"",owner),cert,stop.Token);
+            NfceReferenceResult.Text=bytes.AsSpan().SequenceEqual(reference)
+                ? $"XML obtido da SVRS e idêntico à referência. {bytes.Length} bytes. SHA-256 {XmlContent.Hash(bytes)}."
+                : $"O XML obtido diverge da referência. SHA-256 recebido {XmlContent.Hash(bytes)}.";
         }
-        catch (System.ComponentModel.Win32Exception)
-        {
-            NfceHealth.Text = "O Windows não conseguiu abrir o navegador padrão.";
-        }
+        catch (NfcePortalFailure e) { NfceReferenceResult.Text="Validação interrompida: "+e.Code; if(slot!=null) { slot.Release(owner,Math.Max(5,e.RetryAfter)); slot=null; } }
+        catch (Exception e) when (!stop.IsCancellationRequested) { NfceReferenceResult.Text="Falha ao conferir o original: "+e.Message; }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        finally { slot?.Release(owner,5); button.IsEnabled=true; }
+    }
+
+    internal void NfceStatus(string id, string info)
+    {
+        portalStatus[id]=info;
+        if (Profiles.SelectedItem is Saved selected && selected.Key==id) NfceHealth.Text=info;
     }
     void NewProfile(object sender, RoutedEventArgs args) { Profiles.SelectedIndex = -1; Clear(); }
     void SelectProfile(object sender, SelectionChangedEventArgs args)
     {
         if (Profiles.SelectedItem is not Saved selected) return;
+        NfceHealth.Text=portalStatus.GetValueOrDefault(selected.Key, "Aguardando coleta nesta estação.");
         var p = selected.Profile;
         LocalFiscalSettings.Visibility = p.Managed ? Visibility.Collapsed : Visibility.Visible;
         Origin.IsReadOnly = true; Origin.Text = p.Origin; Token.Clear(); Paths.Text = string.Join(Environment.NewLine, p.Folders);
@@ -141,7 +164,7 @@ public partial class MainWindow : Window
             string[] services = api.Policy?.Services ?? Distribution.Services.Where((_, i) => ServiceBoxes[i].IsChecked == true).ToArray();
             var cert = Certificates.SelectedItem as CertificateOption;
             string uf = api.StateCode;
-            if (local && services.Length > 0 && cert == null) throw new InvalidDataException("Selecione o certificado para a consulta fiscal local.");
+            if (local && (services.Length > 0 || api.Policy?.Nfce?.Enabled == true) && cert == null) throw new InvalidDataException("Selecione o certificado para a consulta fiscal local.");
             if (local && services.Any(s => s != "NFS-e") && !"11 12 13 14 15 16 17 21 22 23 24 25 26 27 28 29 31 32 33 35 41 42 43 50 51 52 53".Split().Contains(uf))
                 throw new InvalidDataException("Preencha a UF no cadastro do estabelecimento no Escriture.");
             if (local && services.Any(s => s.StartsWith("RS ") && uf != "43" || s.StartsWith("SC ") && uf != "42"))

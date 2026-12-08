@@ -38,14 +38,15 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - run: dotnet build monitor/Desktop --nologo
+      - name: Validar mTLS, formulário e XML em WebView2 no Windows
+        run: dotnet run --project monitor/BrowserTests -c Release
 
   monitor:
     name: Windows ${{ matrix.arch }} · serviço, fila e atualização
-    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
-        arch: [x64, x86]
+        arch: ${{ fromJSON(github.event_name == 'pull_request' && '["x64"]' || '["x64","x86"]') }}
     runs-on: windows-2022
     timeout-minutes: 25
     steps:

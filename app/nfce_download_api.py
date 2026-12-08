@@ -31,7 +31,7 @@ def register(app, db, path, check_period):
             for r in rows:
                 try: data=policy.installation(conn,cid,r["tax_id"],r["credential"])
                 except DomainError: continue
-                result.append({k:data[k] for k in ("id","name","establishment","enabled","compatible","reason","seen")})
+                result.append({k:data[k] for k in ("id","name","establishment","enabled","compatible","reason","seen","validation_blocked")})
             return {"items":result}
 
     @app.post(base,status_code=201)
