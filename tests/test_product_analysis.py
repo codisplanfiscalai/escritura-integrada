@@ -205,6 +205,26 @@ class ProductAnalysisTests(unittest.TestCase):
         self.assertEqual("34", resolved["inputs"]["target_margin"])
         self.assertEqual(6536, resolved["suggested_cents"])
         self.assertIsNone(resolved["result"]["rows"][-1]["preserve_cents"])
+        for key in ("keep_cents", "preserve_cents"):
+            values = [r[key] for r in resolved["result"]["rows"]]
+            self.assertEqual(values[2], values[0] + values[1])
+            self.assertEqual(values[6], values[0] - sum(values[3:6]))
+        # Each displayed cent must reconcile even when both parts round upwards.
+        fractional = dict(
+            resolved["inputs"],
+            unit_cost="15",
+            target_margin="12.20",
+            inside="5",
+            ibs="1",
+            cbs="4",
+            current_price="28",
+            buyer_credit="100",
+        )
+        quote = self.get("/projection", **fractional).json()
+        saved_values = [r["preserve_cents"] for r in quote["rows"]]
+        self.assertEqual((3031, 152, 3183), tuple(saved_values[:3]))
+        self.assertEqual(1220, saved_values[6])
+        self.assertEqual(saved_values[-1], saved_values[2] - saved_values[-2])
         self.assertEqual([], self.get("/scenarios").json())
         body = {
             "mode": "automatic",

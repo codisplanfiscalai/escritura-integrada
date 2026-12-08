@@ -3,7 +3,7 @@
 from collections import defaultdict
 from functools import cached_property
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, ROUND_CEILING
 
 from .core import DomainError, company_row, iso_date, period
 from .product_analysis_data import (
@@ -954,42 +954,55 @@ class Analysis:
         divisor = ONE - inside - fee
         if divisor <= 0:
             raise DomainError("As despesas e os tributos consumiriam todo o preço.")
-        base = current / multiplier
-        preserve = (cost + goal) / divisor
-        if preserve < 0:
+        if cost + goal < 0:
             raise DomainError("A margem-alvo produziria preço negativo.")
         buyer = rate("buyer_credit") if s.get("buyer_credit") not in (None, "") else None
-        if regime == "das":
-            credit_factor = buyer
-        else:
-            credit_factor = (multiplier - 1) * buyer if buyer is not None else None
-        fields = [
-            ("Valor da operação", base, preserve),
-            ("IBS e CBS por fora", base * (multiplier - 1), preserve * (multiplier - 1)),
-            ("Total ao cliente", current, preserve * multiplier),
-            ("Custo de reposição", cost, cost),
-            ("Tributos por dentro", base * inside, preserve * inside),
-            ("Despesas e comissões", base * fee, preserve * fee),
-            ("Margem por unidade", base * divisor - cost, goal),
-            (
-                "Crédito estimado do cliente",
-                base * credit_factor if credit_factor is not None else None,
-                preserve * credit_factor if credit_factor is not None else None,
-            ),
-            (
-                "Custo efetivo do cliente",
-                current - base * credit_factor if credit_factor is not None else None,
-                preserve * (multiplier - credit_factor) if credit_factor is not None else None,
-            ),
-        ]
+        cost_cents, goal_cents = cents(cost), cents(goal)
+
+        def quote(operation_cents, fixed_total=None):
+            operation = Decimal(operation_cents) / 100
+            outside = cents(operation * (multiplier - ONE))
+            billed = operation_cents + outside if fixed_total is None else fixed_total
+            outside = billed - operation_cents
+            invoice = Decimal(billed) / 100
+            tax = cents(operation * inside)
+            fees = cents(
+                (invoice if basis == "total" else operation) * expense
+                + (invoice if cb == "total" else operation) * commission
+            )
+            margin = operation_cents - cost_cents - tax - fees
+            credit_base = operation if regime == "das" else Decimal(outside) / 100
+            credit = cents(credit_base * buyer) if buyer is not None else None
+            return {
+                "Valor da operação": operation_cents,
+                "IBS e CBS por fora": outside,
+                "Total ao cliente": billed,
+                "Custo de reposição": cost_cents,
+                "Tributos por dentro": tax,
+                "Despesas e comissões": fees,
+                "Margem por unidade": margin,
+                "Crédito estimado do cliente": credit,
+                "Custo efetivo do cliente": billed - credit if credit is not None else None,
+            }
+
+        keep = quote(cents(current / multiplier), fixed_total=cents(current))
+        unit_base = cents((cost + goal) / divisor)
+        preserve = quote(unit_base)
+        if preserve["Margem por unidade"] < goal_cents:
+            preserve = quote(unit_base + 1)
+        if preserve["Margem por unidade"] < goal_cents:
+            # At most half a cent each for inside tax, total-based fees and fee rounding.
+            upper = (Decimal(cost_cents + goal_cents) + Decimal("1.5")) / divisor
+            preserve = quote(int(upper.to_integral_value(rounding=ROUND_CEILING)))
         return {
             "rows": [
-                dict(component=k, keep_cents=cents(a), preserve_cents=cents(b))
-                for k, a, b in fields
+                dict(component=k, keep_cents=v, preserve_cents=preserve[k]) for k, v in keep.items()
             ],
             "note": f"{self.names[sku][0]} · {target} · {origin} · Volume histórico {q} {self.names[sku][1]}.",
-            "impact_cents": cents((base * divisor - cost - goal) * q) if q > 0 else None,
-            "suggested_cents": cents(preserve * multiplier),
+            "impact_cents": (
+                cents((keep["Margem por unidade"] - goal_cents) * q / 100) if q > 0 else None
+            ),
+            "suggested_cents": preserve["Total ao cliente"],
             "premises": s,
             "start": self.f["start"],
             "end": self.f["end"],
