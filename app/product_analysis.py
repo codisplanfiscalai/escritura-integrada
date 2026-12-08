@@ -35,6 +35,7 @@ REPORTS = {
     "purchases": "Compras por fornecedor",
     "sales": "Vendas por produto",
     "abcd": "Curva ABCD e giro",
+    "margin_curve": "Curva ABCD de margem",
     "inventory": "Inventário valorizado",
     "movements": "Movimentações",
     "projection": "Projeção de margem",
@@ -64,6 +65,7 @@ COLUMNS = {
     "purchase_cents": "Compras líquidas",
     "cost_cents": "Custo vendido",
     "margin_cents": "Margem de contribuição",
+    "margin_pct": "Margem sobre vendas (%)",
     "average_cents": "Custo médio unitário",
     "last_cents": "Último custo unitário",
     "last_date": "Última compra",
@@ -280,6 +282,7 @@ class Analysis:
             stock = self.stock[sku]
             q = sum((e["sales_qty"] for e in outs), ZERO)
             rev = sum((e["revenue"] for e in outs), ZERO)
+            margin = total(e["margin"] for e in outs)
             bal = total(x["balance"] for x in stock) if stock else None
             avg = total(x["average"] for x in stock) if stock else None
             physical_events = [e for e in self.current_by_sku[sku] if not e["service"]]
@@ -320,7 +323,12 @@ class Analysis:
                     ),
                     price_cents=cents(rev / q) if q > 0 else None,
                     cost_cents=cents(total(e["cogs"] for e in outs)),
-                    margin_cents=cents(total(e["margin"] for e in outs)),
+                    expense_cents=cents(total(
+                        e["expense"] * (-1 if e["event"] == "sale_return" else 1)
+                        if e["expense"] is not None else None for e in outs
+                    )),
+                    margin_cents=cents(margin),
+                    margin_pct=fmt(margin * 100 / rev) if rev > 0 and margin is not None else None,
                     balance=fmt(bal),
                     inventory_cents=cents(total(x["value"] for x in stock)) if stock else None,
                     average_stock=fmt(avg),
@@ -656,17 +664,21 @@ class Analysis:
             ]
         return sorted(rows, key=lambda r: (r["name"], r["supplier"]))
 
-    def abc(self):
+    def abc(self, margin_only=False):
         key = {"sales": "sales_cents", "margin": "margin_cents", "quantity": "sold"}[
-            self.f["criterion"]
+            "margin" if margin_only else self.f["criterion"]
         ]
-        units = {x["unit"] for x in self.products if x["sold"]}
+        products = self.products
+        if margin_only:
+            sold_products = {event["product"] for event in self.sales}
+            products = [row for row in products if row["sku"] in sold_products]
+        units = {x["unit"] for x in products if x["sold"]}
         if key == "sold" and len(units) > 1:
             raise DomainError("Selecione produtos de mesma unidade para a curva por quantidade.")
-        positive = sum(max(x[key] or 0, 0) for x in self.products)
+        positive = sum(max(x[key] or 0, 0) for x in products)
         acc = ZERO
         rows = []
-        for x in sorted(self.products, key=lambda x: (x[key] is None, -(x[key] or 0), x["sku"])):
+        for x in sorted(products, key=lambda x: (x[key] is None, -(x[key] or 0), x["sku"])):
             v = x[key]
             share = (
                 Decimal(str(max(v or 0, 0))) * 100 / Decimal(str(positive)) if positive else ZERO
@@ -678,20 +690,24 @@ class Analysis:
             )
             acc += share
             if not self.f["class"] or self.f["class"] == grade:
-                rows.append(
-                    dict(
-                        sku=x["sku"],
-                        code=x["code"],
-                        name=x["name"],
-                        unit=x["unit"],
-                        **{"class": grade},
+                row = dict(
+                    sku=x["sku"],
+                    code=x["code"],
+                    name=x["name"],
+                    unit=x["unit"],
+                    **{"class": grade},
+                    share=fmt(share) if v is not None else None,
+                    accumulated=fmt(acc) if v is not None else None,
+                )
+                if margin_only:
+                    row["margin_cents"] = v
+                else:
+                    row.update(
                         criterion_value=v if key == "sold" or v is None else v / 100,
-                        share=fmt(share) if v is not None else None,
-                        accumulated=fmt(acc) if v is not None else None,
                         average_stock=x["average_stock"],
                         turnover=x["turnover"],
                     )
-                )
+                rows.append(row)
         return rows
 
     def report(self, kind):
@@ -699,7 +715,10 @@ class Analysis:
             return self.purchase_rows()
         if kind == "abcd":
             return self.abc()
+        if kind == "margin_curve":
+            return self.abc(margin_only=True)
         if kind == "sales":
+            sold_products = {e["product"] for e in self.sales}
             return [
                 {
                     k: x[k]
@@ -713,10 +732,13 @@ class Analysis:
                         "sales_cents",
                         "net_revenue_cents",
                         "cost_cents",
+                        "expense_cents",
                         "margin_cents",
+                        "margin_pct",
                     )
                 }
                 for x in self.products
+                if x["sku"] in sold_products
             ]
         if kind == "inventory":
             rows = []

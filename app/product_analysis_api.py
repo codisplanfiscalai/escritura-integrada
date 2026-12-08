@@ -8,7 +8,7 @@ from fastapi.responses import Response
 
 from .core import DomainError, audit, digest, now, pack
 from .permissions import effect
-from .product_analysis import Analysis, COLUMNS, REPORTS, params
+from .product_analysis import Analysis, COLUMNS, PURCHASE, REPORTS, params
 from .product_analysis_data import records, save_record
 from .report_exports import export_report
 
@@ -76,9 +76,10 @@ def build_export(core, cid, kind, format, raw):
             )
             if filters["store"] is not None:
                 f["estabelecimento"] = a.stores.get(filters["store"])
-            if kind == "abcd":
+            if kind in ("abcd", "margin_curve"):
                 f.update(
-                    criterio=filters["criterion"], limites=[float(x) for x in filters["limits"]]
+                    criterio="margin" if kind == "margin_curve" else filters["criterion"],
+                    limites=[float(x) for x in filters["limits"]]
                 )
             if kind == "inventory":
                 f["corte"] = a.cut
@@ -141,10 +142,20 @@ def register(app, core, actor):
             is_dash = model == "dashboard"
             if model == "projection":
                 raise DomainError("Selecione um cenário salvo.")
-            rows = a.products if is_dash else a.report(model)
+            if is_dash:
+                moved = {event["product"] for event in a.current}
+                rows = [row for row in a.products if row["sku"] in moved]
+            else:
+                rows = a.report(model)
             payload = page_rows(rows, page, size)
             if is_dash:
                 payload["monthly"] = a.report("summary")
+                sales_products = {e["product"] for e in a.sales}
+                sold = [r for r in rows if r["sku"] in sales_products]
+                payload["top_sales"] = [
+                    {k: row[k] for k in ("sku", "name", "code", "sales_cents")}
+                    for row in sorted(sold, key=lambda r: -r["sales_cents"])[:5]
+                ]
                 payload["summary"] = {}
                 for k in (
                     "sales_cents",
@@ -153,9 +164,10 @@ def register(app, core, actor):
                     "margin_cents",
                     "inventory_cents",
                 ):
-                    vals = [
-                        r[k] for r in rows if k != "inventory_cents" or not a.names[r["sku"]][2]
-                    ]
+                    source = sold if k == "margin_cents" else rows
+                    if k == "inventory_cents":
+                        source = [r for r in a.products if not a.names[r["sku"]][2]]
+                    vals = [r[k] for r in source]
                     payload["summary"][k] = None if not vals or None in vals else sum(vals)
             if model == "purchases" and request.query_params.get("related", "1") == "1":
                 payload["related"] = page_rows(a.report("sales"), related_page, size)
@@ -180,8 +192,6 @@ def register(app, core, actor):
         with core.db.read(snapshot=True) as conn:
             effect(conn, cid, ROUTINE, "read")
             filters = params(query_args(request))
-            filters["products"] = set()
-            filters["suppliers"] = set()
             # Search evidence without replaying stock history for every keystroke.
             from .product_analysis_data import masters, source_rows, month_end
 
@@ -202,14 +212,17 @@ def register(app, core, actor):
                     filters["store"],
                     rules,
                     catalog,
-                    filters["start"] + "-01" if kind == "suppliers" else "0001-01-01",
+                    filters["start"] + "-01"
+                    if kind == "suppliers" or (kind == "products" and filters["suppliers"])
+                    else "0001-01-01",
                 )
             if kind == "suppliers":
                 choices = {
                     e["supplier"]: e["partner_name"]
                     for e in ev
                     if e["date"] <= month_end(filters["end"])
-                    and e["event"] in ("purchase", "purchase_return")
+                    and e["event"] in PURCHASE
+                    and (not filters["products"] or e["product"] in filters["products"])
                 }
                 result = [{"id": k, "name": v, "detail": k} for k, v in choices.items()]
             elif kind == "stores":
@@ -235,6 +248,13 @@ def register(app, core, actor):
                         choices.setdefault(
                             e["product"], (e["name"], origins[e["origin"]]["code"], e["unit"])
                         )
+                    if filters["suppliers"]:
+                        supplied = {
+                            e["product"] for e in ev
+                            if e["event"] in PURCHASE and e["supplier"] in filters["suppliers"]
+                            and e["date"] <= month_end(filters["end"])
+                        }
+                        choices = {k: v for k, v in choices.items() if k in supplied}
                 result = [
                     {"id": k, "name": v[0], "detail": v[1] + " · " + v[2]}
                     for k, v in choices.items()

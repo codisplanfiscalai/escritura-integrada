@@ -1,6 +1,7 @@
 <script setup>
-import { ref, watch, onUnmounted } from 'vue';
+import { computed, ref, watch, onMounted, onUnmounted } from 'vue';
 import { api, scope, state } from '../lib/workspace';
+import Icon from './Icon.vue';
 import { query } from '../lib/product-analysis';
 const props = defineProps({
   kind: String,
@@ -10,6 +11,18 @@ const props = defineProps({
   single: Boolean,
 });
 const emit = defineEmits(['update:modelValue']);
+const root = ref(null);
+const validPeriod = computed(
+  () => !!props.filters.start && !!props.filters.end && props.filters.start <= props.filters.end,
+);
+function closeOutside(event) {
+  if (event.type === 'keyup' && event.key !== 'Tab') return;
+  if (!root.value?.contains(event.target)) open.value = false;
+}
+onMounted(() => {
+  document.addEventListener('click', closeOutside);
+  document.addEventListener('keyup', closeOutside);
+});
 const needle = ref(''),
   open = ref(false),
   items = ref([]),
@@ -24,14 +37,15 @@ function load() {
   clearTimeout(timer);
   items.value = [];
   count.value = 0;
-  busy.value = open.value;
-  if (!open.value) return;
+  error.value = '';
+  busy.value = open.value && validPeriod.value;
+  if (!busy.value) return;
   timer = setTimeout(async () => {
     try {
       const p = query({
         ...props.filters,
-        products: [],
-        suppliers: [],
+        products: props.kind === 'suppliers' ? props.filters.products : [],
+        suppliers: props.kind === 'products' ? props.filters.suppliers : [],
         kind: props.kind,
         q: needle.value,
         page: page.value,
@@ -57,6 +71,7 @@ watch(
     props.filters.start,
     props.filters.end,
     props.filters.store,
+    props.kind === 'products' ? props.filters.suppliers?.join() : props.filters.products?.join(),
   ],
   () => {
     page.value = 1;
@@ -74,29 +89,43 @@ function toggle(item) {
   if (props.single) open.value = false;
 }
 onUnmounted(() => {
+  document.removeEventListener('click', closeOutside);
+  document.removeEventListener('keyup', closeOutside);
   serial++;
   clearTimeout(timer);
 });
 </script>
 <template>
-  <div class="pick">
-    <span class="field-label">{{ label }}</span>
-    <div class="actions">
-      <button type="button" class="button small" @click="open = !open">
-        {{ open ? 'Fechar pesquisa' : 'Pesquisar ' + label.toLowerCase() }}</button
-      ><button
+  <div class="pick" ref="root">
+    <label
+      ><span>{{ label }}</span>
+      <span class="search-field">
+        <Icon name="search" :size="16" />
+        <input
+          type="search"
+          :disabled="!validPeriod"
+          :aria-label="label"
+          v-model="needle"
+          placeholder="Pesquisar por nome ou código"
+          @focus="open = true"
+          @click="open = true"
+          @input="open = true"
+        />
+      </span>
+    </label>
+    <div v-if="modelValue.length" class="picked">
+      <button
         v-for="v in modelValue"
         :key="v.id"
         type="button"
-        class="button small"
+        class="badge neutral"
         @click="toggle(v)"
-        :title="'Remover ' + v.name"
+        :aria-label="'Remover ' + v.name"
       >
-        {{ v.name }} ×
+        {{ v.name }} <Icon name="close" :size="12" />
       </button>
     </div>
-    <div v-if="open" class="panel search">
-      <label>Nome, código ou documento<input v-model="needle" type="search" /></label>
+    <div v-if="open && validPeriod" class="panel search">
       <p v-if="busy">Pesquisando…</p>
       <p v-if="error" class="message error">{{ error }}</p>
       <button
@@ -108,7 +137,7 @@ onUnmounted(() => {
         @click="toggle(x)"
       >
         <span>{{ modelValue.some((v) => v.id === x.id) ? '✓ ' : '' }}{{ x.name }}</span
-        ><small>{{ x.detail }}</small>
+        ><small v-if="x.detail && x.detail !== x.name">{{ x.detail }}</small>
       </button>
       <p v-if="!busy && !items.length && !error">Nenhum resultado.</p>
       <div v-if="count > 25" class="actions">
@@ -123,11 +152,33 @@ onUnmounted(() => {
 .pick {
   min-width: 0;
   display: grid;
+  align-self: start;
+  align-content: start;
   gap: 5px;
 }
-.field-label {
-  font-weight: 600;
+.pick .search-field {
+  width: 100%;
+  max-width: none;
 }
+.pick .search-field input {
+  min-width: 0;
+  width: 100%;
+}
+.picked {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 86px;
+  overflow: auto;
+}
+.picked button {
+  cursor: pointer;
+}
+.search p {
+  padding: 4px 8px;
+  margin: 0;
+}
+
 .choice {
   display: flex;
   justify-content: space-between;

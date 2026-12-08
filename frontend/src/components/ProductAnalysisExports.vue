@@ -3,6 +3,7 @@ import { computed, ref, watch, onUnmounted, onDeactivated, onActivated } from 'v
 import { api, scope, state, can, captureContext, contextMatches, saveDownload } from '../lib/workspace';
 import { uid, dateTime } from '../lib/format';
 import { models, routine } from '../lib/product-analysis';
+const props = defineProps({ modelsInArea: { type: Object, required: true } });
 const emit = defineEmits(['preview']);
 const jobs = ref([]),
   error = ref(''),
@@ -22,7 +23,10 @@ async function refresh() {
   try {
     const result = await Promise.all(allowed.value.map((f) => api(url(f))));
     if (ticket !== seq) return;
-    jobs.value = result.flat().sort((a, b) => b.created_at.localeCompare(a.created_at));
+    jobs.value = result
+      .flat()
+      .filter((job) => job.kind in props.modelsInArea)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
     error.value = '';
     if (jobs.value.some((j) => ['queued', 'running'].includes(j.status))) timer = setTimeout(refresh, 3000);
   } catch (e) {

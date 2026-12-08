@@ -1,12 +1,13 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
+import CompetenceInput from './CompetenceInput.vue';
 import Picker from './ProductAnalysisPicker.vue';
 import TableView from './ProductAnalysisTable.vue';
 import { api, scope, can, captureContext, contextMatches } from '../lib/workspace';
 import { uid } from '../lib/format';
 import { query, renderValue, routine } from '../lib/product-analysis';
 
-const props = defineProps({ filters: { type: Object, required: true }, labels: Object });
+const props = defineProps({ filters: { type: Object, required: true }, labels: Object, selection: Object });
 const emit = defineEmits(['saved']);
 const step = ref(1),
   products = ref([]),
@@ -37,8 +38,8 @@ function reset() {
   step.value = 1;
   error.value = '';
   result.value = null;
-  products.value = [];
-  suppliers.value = [];
+  products.value = props.selection?.products.length === 1 ? [...props.selection.products] : [];
+  suppliers.value = props.selection?.suppliers.length === 1 ? [...props.selection.suppliers] : [];
   const [year, month] = props.filters.end.split('-').map(Number);
   form.value = {
     target: month === 12 ? year + 1 + '-01' : year + '-' + String(month + 1).padStart(2, '0'),
@@ -115,9 +116,9 @@ async function next() {
         single
         kind="suppliers"
         label="Fornecedor de reposição (opcional)"
-        :filters="filters"
+        :filters="{ ...filters, products: products.map((x) => x.id) }"
       />
-      <label>Competência projetada<input v-model="form.target" type="month" required /></label>
+      <label>Competência projetada<CompetenceInput v-model="form.target" required /></label>
       <label
         >Custo de reposição por unidade (R$)<input
           v-model="form.unit_cost"
