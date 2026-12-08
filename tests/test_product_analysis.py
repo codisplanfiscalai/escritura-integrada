@@ -106,7 +106,9 @@ class ProductAnalysisTests(unittest.TestCase):
         sku = self.shoe()
         partners = self.get("/options", kind="suppliers", products=[str(sku)]).json()["rows"]
         self.assertEqual(["Alfa", "Beta", "Gama"], [p["name"] for p in partners])
-        self.assertEqual(0, self.get("/options", kind="suppliers", products=[str(idle)]).json()["count"])
+        self.assertEqual(
+            0, self.get("/options", kind="suppliers", products=[str(idle)]).json()["count"]
+        )
         supplied = self.get("/options", kind="products", suppliers=["Beta"]).json()["rows"]
         self.assertEqual([str(sku)], [p["id"] for p in supplied])
         dashboard = self.get(size=1).json()
@@ -170,6 +172,143 @@ class ProductAnalysisTests(unittest.TestCase):
         )
         self.control("adjust", date="2026-11-30", master_id=sku, quantity=15, unit_cost=15)
         self.assertEqual(22500, self.get(model="inventory").json()["rows"][0]["inventory_cents"])
+
+    def test_automatic_pricing_uses_prior_supplier_purchase_and_rechecks_snapshot(self):
+        sku = str(self.shoe())
+        # December has sales but no purchases. January's purchase is outside history.
+        self.book("VD", "XXCC", "Cliente", "2026-12-05", 2, 120, "5102", mid=int(sku))
+        self.post("/exercises", {"module": "fiscal", "year": 2027}, 201)
+        self.activate(self.a["id"], "2027-01")
+        self.book("EF", "XXCC", "Beta", "2027-01-05", 2, 300, mid=int(sku))
+        self.activate(self.a["id"], "2026-12")
+        filters = {"start": "2026-12", "end": "2026-12", "suppliers": ["Beta"]}
+        args = dict(filters, target="2027-01")
+        partial = self.get("/automatic-pricing", **args).json()["rows"][0]
+        self.assertEqual(
+            ("60", "20"), (partial["inputs"]["current_price"], partial["inputs"]["unit_cost"])
+        )
+        self.assertIn("Tributos por dentro / DAS", partial["missing"])
+        self.assertIsNone(partial["suggested_cents"])
+        profile = dict(
+            master_id=0,
+            **{"from": "2027-01"},
+            regime="regular",
+            inside="8",
+            ibs="1",
+            cbs="4",
+            taxable="100",
+        )
+        self.control("pricing", **profile)
+        resolved = self.get("/automatic-pricing", **args).json()["rows"][0]
+        self.assertEqual([], resolved["missing"])
+        self.assertIn("estimada", resolved["sources"]["target_margin"])
+        self.assertEqual("34", resolved["inputs"]["target_margin"])
+        self.assertEqual(6536, resolved["suggested_cents"])
+        self.assertIsNone(resolved["result"]["rows"][-1]["preserve_cents"])
+        self.assertEqual([], self.get("/scenarios").json())
+        body = {
+            "mode": "automatic",
+            "filters": filters,
+            "premises": {"sku": sku, "target": args["target"]},
+            "preview_hash": resolved["result"]["preview_hash"],
+            "request_id": str(uuid4()),
+        }
+        saved = self.post("/product-analysis/scenarios", body, 201)
+        self.control("pricing", **(profile | {"version": 1, "inside": "9"}))
+        self.assertEqual(saved, self.post("/product-analysis/scenarios", body, 201))
+        self.post("/product-analysis/scenarios", body | {"request_id": str(uuid4())}, 409)
+        self.post(
+            "/product-analysis/scenarios",
+            body | {"premises": body["premises"] | {"unit_cost": "0"}},
+            400,
+        )
+        self.assertEqual(
+            200, self.get("/reports/projection/xlsx", scenario=saved["id"]).status_code
+        )
+        self.activate(self.b["id"])
+        other = self.client.get(
+            self.scope("/product-analysis/automatic-pricing", self.b["id"]), params=args
+        )
+        self.assertEqual([], other.json()["rows"])
+
+    def test_automatic_pricing_uses_dated_rules_and_supplier_choice(self):
+        sku = str(self.shoe())
+        self.control("pricing", master_id=0, **{"from": "2026-12"}, regime="regular", taxable="100")
+        for name, rate in (("IBS", "1"), ("CBS", "2")):
+            self.post(
+                "/rules",
+                {
+                    "name": name,
+                    "tax": name,
+                    "rate": rate,
+                    "direction": "outgoing",
+                    "cfop": "5102",
+                    "valid_from": "2026-12-01",
+                    "status": "validated",
+                    "source": "Teste",
+                    "responsible": "Teste",
+                },
+                201,
+            )
+        args = dict(target="2026-12", for_sku=sku, supplier="Alfa")
+        row = self.get("/automatic-pricing", **args).json()["rows"][0]
+        self.assertEqual(
+            ("10", "1", "2"), tuple(row["inputs"][k] for k in ("unit_cost", "ibs", "cbs"))
+        )
+        self.assertEqual("4", row["sold"])
+        self.assertEqual(3, len(row["suppliers"]))
+        self.assertTrue(row["result"])
+        self.control("pricing", master_id=int(sku), **{"from": "2026-12"}, regime="das", inside="5")
+        row = self.get("/automatic-pricing", **args).json()["rows"][0]
+        self.assertEqual(
+            ("0", "0", "0"), tuple(row["inputs"][k] for k in ("ibs", "cbs", "taxable"))
+        )
+        self.control(
+            "pricing", status=400, master_id=0, **{"from": "2026-12"}, regime="das", ibs="5"
+        )
+        self.assertEqual("10", row["inputs"]["unit_cost"])
+
+    def test_automatic_gtin_and_bonus_do_not_inflate_purchases(self):
+        barcode = "4006381333931"
+        sku = self.post(
+            "/masters/product",
+            {"code": "ITEM", "name": "Item interno", "data": {"unit": "UN", "barcode": barcode}},
+            201,
+        )["id"]
+
+        def booked(no, cfop, barcode_value):
+            item = dict(
+                code=no,
+                description="Item do fornecedor",
+                quantity="2",
+                total="10",
+                unit="UN",
+                barcode=barcode_value,
+                cfop=cfop,
+            )
+            d = self.reviewed(
+                no,
+                {
+                    "items": [item],
+                    "cfop": cfop,
+                    "total": "10",
+                    "direction": "incoming",
+                    "partner_name": "Fictício",
+                },
+            )
+            self.post(
+                f"/documents/{d['id']}/book",
+                self.booking(d, key="book-" + no, lines=[], generate_titles=False),
+            )
+
+        booked("COMPRA", "1102", barcode)
+        booked("BRINDE", "2910", barcode)
+        booked("OUTRO", "1102", barcode[:-1] + "2")
+        args = dict(products=[str(sku)])
+        self.assertEqual(2, self.get(model="purchases", **args).json()["rows"][0]["quantity"])
+        events = self.get(model="movements", **args).json()
+        self.assertEqual({"Compra", "Outra entrada"}, {r["event"] for r in events["rows"]})
+        self.assertEqual(0, events["pending_count"])
 
     def test_projection_idempotent_snapshot_and_company_scope(self):
         sku = self.shoe()

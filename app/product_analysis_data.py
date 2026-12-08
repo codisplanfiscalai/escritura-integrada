@@ -204,6 +204,39 @@ def save_record(conn, cid, kind, payload, actor):
         ) and not payload.get("version"):
             raise DomainError("Informe ao menos um valor comprovado.")
         key = f"evidence:{did}:{pos}"
+    elif kind == "pricing":
+        start = period(payload.get("from"))
+        mid = payload.get("master_id", 0)
+        if type(mid) is not int or mid < 0:
+            raise DomainError("Produto inválido.")
+        if mid:
+            master(mid, {"product", "service"})
+        value = {"from": start, "master_id": mid}
+        for field, choices in {
+            "regime": ("regular", "das", "simples_regular"),
+            "basis": ("operation", "total"),
+            "commission_basis": ("operation", "total"),
+        }.items():
+            if payload.get(field) not in (None, ""):
+                if payload[field] not in choices:
+                    raise DomainError("Premissa de precificação inválida.")
+                value[field] = payload[field]
+        for field in (
+            "inside",
+            "ibs",
+            "cbs",
+            "taxable",
+            "expense",
+            "commission",
+            "buyer_credit",
+            "margin_pct",
+        ):
+            raw = payload.get(field)
+            if raw not in (None, ""):
+                value[field] = str(number(raw, field, "100"))
+        if value.get("regime") == "das" and any(Decimal(value.get(k, "0")) for k in ("ibs", "cbs")):
+            raise DomainError("No cenário integral no DAS, IBS e CBS por fora devem ser zero.")
+        key = f"pricing:{mid}:{start}"
     elif kind == "policy":
         start = period(payload.get("from"))
         mid = payload.get("master_id", 0)
@@ -326,6 +359,8 @@ def classify(code, day, direction, settings):
         )
     ):
         return "pending"
+    if code in {"1910", "2910", "5910", "6910"} and "bonificação" in title:
+        return "other_in" if direction == "incoming" else "other_out"
     if title.startswith("devolução de compra"):
         return "purchase_return"
     if title.startswith("devolução de venda"):
@@ -387,6 +422,14 @@ def item_amounts(items, total):
     return amounts, False
 
 
+def commercial_gtin(value):
+    code = str(value or "").strip()
+    if len(code) not in (8, 12, 13, 14) or not re.fullmatch(r"[0-9]+", code) or len(set(code)) == 1:
+        return None
+    digits = sum(int(x) * (3 if i % 2 == 0 else 1) for i, x in enumerate(reversed(code[:-1])))
+    return code.zfill(14) if (digits + int(code[-1])) % 10 == 0 else None
+
+
 def source_rows(conn, cid, end, store_filter, rules, catalog, start="0001-01-01"):
     rules = rules | {"_cfop": cfop_rules(rules)}
     company = company_row(conn, cid)
@@ -398,6 +441,25 @@ def source_rows(conn, cid, end, store_filter, rules, catalog, start="0001-01-01"
     tax_stores = {
         m["tax_id"]: n for n, m in catalog.items() if m["kind"] == "establishment" and m["tax_id"]
     }
+    own_issuers = set(tax_stores) | {company["tax_id"]}
+    by_gtin = {}
+    protected = {r.get("master_id") for r in rules.values() if isinstance(r, dict)}
+    for m in catalog.values():
+        data = m["data"]
+        identity = data.get("import_identity") or {}
+        gtin = commercial_gtin(data.get("barcode"))
+        unit = str(data.get("unit") or "").strip().upper()
+        if (
+            m["kind"] != "product"
+            or not m["active"]
+            or not gtin
+            or not unit
+            or identity
+            and identity.get("issuer") not in own_issuers
+        ):
+            continue
+        key = gtin, unit
+        by_gtin[key] = None if key in by_gtin else m
     cancelled = {
         r[0]
         for r in conn.execute(
@@ -520,7 +582,18 @@ def source_rows(conn, cid, end, store_filter, rules, catalog, start="0001-01-01"
             origin = digest([owner, code or str(m["id"]), unit])
             source_master = m["id"] if m else None
             binding = rules.get("alias:" + origin, {})
-            m = catalog.get(binding.get("master_id")) or m
+            resolved = catalog.get(binding.get("master_id"))
+            if (
+                not resolved
+                and not service
+                and owner not in own_issuers
+                and (m is None or m["id"] not in protected and m["data"].get("import_identity"))
+            ):
+                gtin = commercial_gtin(
+                    item.get("barcode") or (item.get("declared_product_fields") or {}).get("cEAN")
+                )
+                resolved = by_gtin.get((gtin, unit))
+            m = resolved or m
             sku = str(m["id"]) if m and m["kind"] in {"product", "service"} else "orig-" + origin
             name = m["name"] if m else item.get("description") or code
             is_service = service or bool(m and m["kind"] == "service")
@@ -538,6 +611,7 @@ def source_rows(conn, cid, end, store_filter, rules, catalog, start="0001-01-01"
                 description=item.get("description") or name,
                 unit=unit,
                 source_master=source_master,
+                resolved_master=m["id"] if resolved else None,
                 destination_name=m["name"] if m else "",
                 master_id=binding.get("master_id"),
                 factor=binding.get("factor"),

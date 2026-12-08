@@ -17,7 +17,8 @@ export const controls = {
   coverage: 'Cobertura das movimentações',
   alias: 'Vínculo de produto e unidade',
   operation: 'Natureza do CFOP',
-  policy: 'Premissas por competência',
+  policy: 'Custos, tributos e despesas históricos',
+  pricing: 'Premissas da projeção por competência',
   transfer: 'Recebimento da transferência',
   evidence: 'Valores comprovados do item',
 };

@@ -62,16 +62,19 @@ const rule = ref(''),
   pdf = ref(''),
   downloadError = ref('');
 const expandedColumns = ref(false);
+const pricingRevision = ref(0);
 const tableColumns = computed(() => {
   if (tab.value === 'margins')
     return [
       'name',
       'sales_cents',
+      'price_cents',
       'net_revenue_cents',
       'cost_cents',
       'expense_cents',
       'margin_cents',
       'margin_pct',
+      'margin_status',
     ];
   if (tab.value === 'movements')
     return ['date', 'document', 'name', 'participant', 'event', 'quantity', 'unit', 'amount_cents'];
@@ -241,6 +244,19 @@ const { data, loading, error, reload } = useResource(
   {},
   () => [tab.value, report.value, selectedScenario.value, filters.value, page.value, relatedPage.value],
 );
+const displayedRows = computed(() => {
+  if (tab.value !== 'margins') return data.value.rows;
+  return (data.value.rows || []).map((row) => {
+    const pending = [
+      [row.cost_cents, 'custo vendido'],
+      [row.net_revenue_cents, 'tributos'],
+      [row.expense_cents, 'despesas variáveis'],
+    ]
+      .filter(([value]) => value == null)
+      .map(([, label]) => label);
+    return { ...row, margin_status: pending.length ? 'Conferir ' + pending.join(', ') : 'Calculada' };
+  });
+});
 const queue = ref(null),
   background = ref(false);
 const reportQuery = computed(() => query({ ...filters.value, scenario: selectedScenario.value }));
@@ -298,6 +314,7 @@ function edit(k, e = null) {
   item.value = e;
 }
 function saved() {
+  pricingRevision.value++;
   rule.value = '';
   detail.value = null;
   item.value = null;
@@ -342,7 +359,7 @@ async function readAssisted() {
         <button
           v-if="tab === 'projection' && can(routine, 'edit') && can('fiscal.parameters', 'edit')"
           class="button"
-          @click="edit('policy')"
+          @click="edit('pricing')"
         >
           <Icon name="settings" />Premissas
         </button>
@@ -483,7 +500,7 @@ async function readAssisted() {
       <Projection
         v-if="tab === 'projection'"
         :filters="filters"
-        :selection="selection"
+        :revision="pricingRevision"
         :labels="data.columns"
         @saved="savedScenario"
       />
@@ -542,10 +559,10 @@ async function readAssisted() {
             </button>
           </header>
           <TableView
-            :rows="data.rows"
+            :rows="displayedRows"
             :columns="tableColumns"
             :product-cell="!!tableColumns"
-            :labels="data.columns"
+            :labels="{ ...data.columns, margin_status: 'Situação da margem' }"
             :action="
               model === 'movements'
                 ? 'Ver item'
@@ -696,7 +713,7 @@ async function readAssisted() {
     <Controls
       v-if="rule"
       :initial-kind="rule"
-      :parameter-only="rule === 'policy'"
+      :parameter-only="rule === 'pricing'"
       :filters="filters"
       :item="item"
       @close="rule = ''"
