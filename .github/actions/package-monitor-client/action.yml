@@ -1,0 +1,49 @@
+name: Distribuição nativa do cliente Escriture Monitor
+description: Empacota o cliente .NET, testa a instalação e o serviço no host alvo e guarda o instalador e seu SHA-256.
+inputs:
+  target:
+    description: Plataforma do pacote (Linux-amd64, macOS-arm64 ou macOS-x64)
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+      with:
+        dotnet-version: '10.0.x'
+    - name: Empacotar e testar o cliente e o serviço nativos
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+      run: |
+        set -euo pipefail
+        case "$TARGET/$RUNNER_OS/$RUNNER_ARCH" in
+          Linux-amd64/Linux/X64) platform=linux-amd64; rid=linux-x64; suffix=deb ;;
+          macOS-arm64/macOS/ARM64) platform=macos-arm64; rid=osx-arm64; suffix=pkg ;;
+          macOS-x64/macOS/X64) platform=macos-x64; rid=osx-x64; suffix=pkg ;;
+          *) echo "Host $RUNNER_OS/$RUNNER_ARCH incompatível com $TARGET" >&2; exit 1 ;;
+        esac
+        package="build/monitor-distribution/Escriture-Monitor-$TARGET.$suffix"
+        dotnet publish monitor/Client -c Release -r "$rid" --self-contained true -o build/monitor
+        python3 monitor/Installer/portable.py "$platform" build/monitor "$package"
+        if [[ "$RUNNER_OS" == Linux ]]; then
+          sudo dpkg -i "$package"
+        else
+          sudo installer -pkg "$package" -target /
+        fi
+        escriture-monitor ajuda
+        escriture-monitor listar
+        escriture-monitor ciclo
+        sudo "$(command -v escriture-monitor-servico)" instalar "$(id -un)"
+        if [[ "$RUNNER_OS" == Linux ]]; then
+          systemctl is-active escriture-monitor.service
+        else
+          sudo launchctl print system/br.com.escriture.monitor
+        fi
+        sudo "$(command -v escriture-monitor-servico)" remover
+        python3 -c 'import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$package" > build/monitor-distribution/SHA256.txt
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: Escriture-Monitor-${{ inputs.target }}
+        path: build/monitor-distribution/
+        if-no-files-found: error
+        overwrite: true

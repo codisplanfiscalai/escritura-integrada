@@ -121,12 +121,17 @@ class FullDeliveryTests(unittest.TestCase):
         self.assertEqual(delivery_mode('main'), 'full')
 
     def test_monitor_delivery_uses_complete_action_commits(self):
+        local_action = './.github/actions/package-monitor-client'
         workflow = ROOT / '.github/workflows/monitor-desktop.yml'
-        actions = re.findall(r'^\s*(?:-\s+)?uses:\s*(\S+)', workflow.read_text(encoding='utf-8'), re.M)
-        self.assertTrue(actions)
-        for action in actions:
-            with self.subTest(action=action):
-                self.assertRegex(action, r'^[^@]+@[0-9a-f]{40}$')
+        for path in (workflow, ROOT / local_action / 'action.yml'):
+            actions = re.findall(r'^\s*(?:-\s+)?uses:\s*(\S+)', path.read_text(encoding='utf-8'), re.M)
+            self.assertTrue(actions)
+            if path == workflow:
+                self.assertIn(local_action, actions)
+                actions.remove(local_action)
+            for action in actions:
+                with self.subTest(path=path.name, action=action):
+                    self.assertRegex(action, r'^[^@]+@[0-9a-f]{40}$')
 
 
 class DeliveryTests(unittest.TestCase):
