@@ -1,6 +1,7 @@
 """Resolve a pricing suggestion from the active books and dated assumptions."""
 
 from collections import defaultdict
+from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
 from .core import DomainError, digest, money, period
@@ -127,7 +128,8 @@ class AutomaticPricing:
                 "unit_cost", policy["service_cost"], "Custo direto do serviço pela premissa vigente"
             )
         elif last:
-            origin = f"Compra {last['document']} de {last['date']} · {last['partner_name']}"
+            day = date.fromisoformat(last["date"]).strftime("%d/%m/%Y")
+            origin = f"Compra {last['document']} de {day} · {last['partner_name']}"
             purchase = {"origin": origin, "gross_cents": cents(last["amount"] / last["qty"])}
             if last["purchase"] is not None:
                 apply("unit_cost", last["purchase"] / last["qty"], origin)
@@ -175,7 +177,7 @@ class AutomaticPricing:
                 for field in ("inside", "buyer_credit", "taxable", "ibs", "cbs"):
                     ins.pop(field, None)
                     sources.pop(field, None)
-            origin += f" vigente desde {profile['from']}"
+            origin += " vigente desde " + "/".join(reversed(profile["from"].split("-")))
             for field in LABELS:
                 if field in profile:
                     apply(field, profile[field], origin)

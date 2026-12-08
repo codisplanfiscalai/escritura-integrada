@@ -259,6 +259,11 @@ async function run(save = false) {
         >
         <template v-if="!form">
           <dl class="values">
+            <div v-if="item.result" class="suggested-price">
+              <dt>Preço sugerido por unidade</dt>
+              <dd>{{ renderValue('suggested_cents', item.suggested_cents) }}</dd>
+              <small>Total ao cliente para preservar a margem-alvo</small>
+            </div>
             <div v-for="k in ['current_price', 'unit_cost', 'target_margin']" :key="k">
               <dt>{{ fields[k] }}</dt>
               <dd>{{ asMoney(item.inputs[k]) }}</dd>
@@ -358,6 +363,10 @@ async function run(save = false) {
 }
 .supplier {
   max-width: 26rem;
+}
+.values .suggested-price dd {
+  color: var(--primary);
+  font-size: 1.25rem;
 }
 .values dd {
   margin: 0.3rem 0;
