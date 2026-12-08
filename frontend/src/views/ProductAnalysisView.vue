@@ -10,8 +10,9 @@ import {
   scenario as selectedScenario,
   movementSide,
   apiFilters,
-  contextKey,
-  periodLabel,
+  contextSources,
+  workspacePeriod,
+  rangeLabel,
 } from '../lib/product-analysis-context';
 import ReportPdfPreview from '../components/ReportPdfPreview.vue';
 import TableView from '../components/ProductAnalysisTable.vue';
@@ -118,16 +119,24 @@ const filters = computed(() => ({
   ...(model.value === 'purchases' ? { order: options.value.order } : {}),
   ...(model.value === 'movements' ? { side: movementSide.value } : {}),
 }));
+const customPeriod = ref(false);
+const draftPeriod = computed(() =>
+  customPeriod.value ? { start: draft.value.start, end: draft.value.end } : workspacePeriod.value,
+);
 const pickerFilters = computed(() => ({
-  start: draft.value.start,
-  end: draft.value.end,
+  ...draftPeriod.value,
   store: stores.value[0]?.id || '',
   products: products.value.map((x) => x.id),
   suppliers: suppliers.value.map((x) => x.id),
 }));
 function openFilters() {
   const current = selection.value;
-  draft.value = { start: current.start, end: current.end, ...options.value, side: movementSide.value };
+  customPeriod.value = !!current.customPeriod;
+  draft.value = {
+    ...(current.customPeriod || workspacePeriod.value),
+    ...options.value,
+    side: movementSide.value,
+  };
   products.value = [...current.products];
   suppliers.value = [...current.suppliers];
   stores.value = [...current.stores];
@@ -136,8 +145,8 @@ function openFilters() {
 }
 function apply() {
   const { start, end, side, ...specific } = draft.value;
-  if (!start || !end || start > end) {
-    filterError.value = 'Confira a competência inicial e a final.';
+  if (customPeriod.value && (!start || !end || start > end)) {
+    filterError.value = 'A competência final deve ser igual ou posterior à inicial.';
     return;
   }
   if (['abcd', 'margin_curve'].includes(model.value) && !validLimits(specific.limits)) {
@@ -145,18 +154,24 @@ function apply() {
     return;
   }
   selection.value = {
-    start,
-    end,
+    customPeriod: customPeriod.value ? { start, end } : null,
     products: products.value,
     suppliers: suppliers.value,
     stores: stores.value,
   };
+  if (['abcd', 'margin_curve'].includes(model.value))
+    specific.limits = specific.limits
+      .split(',')
+      .map((part) => part.trim())
+      .join(',');
   options.value = specific;
   if (model.value === 'movements') movementSide.value = side;
   showFilters.value = false;
 }
 function validLimits(value) {
-  const n = value.split(',').map(Number);
+  const parts = value.split(',').map((part) => part.trim());
+  if (!parts.every((part) => /^\d{1,3}(\.\d{1,8})?$/.test(part))) return false;
+  const n = parts.map(Number);
   return n.length === 3 && 0 < n[0] && n[0] < n[1] && n[1] < n[2] && n[2] < 100;
 }
 function annual() {
@@ -173,7 +188,7 @@ function closeDialogs() {
   showFilters.value = false;
 }
 watch(
-  contextKey,
+  contextSources,
   () => {
     closeDialogs();
     options.value = initialOptions();
@@ -336,8 +351,10 @@ async function readAssisted() {
     </header>
     <div class="selection-strip" aria-label="Filtros aplicados">
       <span class="badge neutral"
-        ><Icon name="calendar" :size="14" />{{ periodLabel(filters.start)
-        }}<template v-if="filters.start !== filters.end"> a {{ periodLabel(filters.end) }}</template></span
+        ><Icon name="calendar" :size="14" />{{
+          selection.customPeriod ? 'Período personalizado' : 'Período do F8'
+        }}
+        · {{ rangeLabel(filters) }}</span
       >
       <span class="badge neutral">{{ selection.stores[0]?.name || 'Todos os estabelecimentos' }}</span>
       <span
@@ -361,7 +378,17 @@ async function readAssisted() {
     </div>
     <BaseModal v-if="showFilters" :title="'Filtros · ' + pageTitle" wide @close="showFilters = false">
       <form :id="'filters-' + section" @submit.prevent="apply">
-        <div class="range-fields">
+        <div class="period-source">
+          <span
+            ><Icon name="calendar" :size="16" /> Período do F8
+            <strong>{{ rangeLabel(workspacePeriod) }}</strong></span
+          >
+          <label class="check-label"
+            ><input type="checkbox" v-model="customPeriod" @change="filterError = ''" />Usar outro período
+            nesta análise</label
+          >
+        </div>
+        <div v-if="customPeriod" class="range-fields">
           <label>Competência inicial<CompetenceInput v-model="draft.start" required /></label>
           <label>Competência final<CompetenceInput v-model="draft.end" required /></label>
           <button class="button" type="button" @click="annual"><Icon name="calendar" />Ano inteiro</button>
@@ -685,6 +712,24 @@ async function readAssisted() {
   gap: 8px;
   flex-wrap: wrap;
   margin-bottom: 16px;
+}
+.period-source {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 16px;
+}
+.period-source > span,
+.period-source .check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.period-source .check-label input {
+  width: auto;
+  min-height: 0;
 }
 .store-picker {
   grid-column: 1/-1;

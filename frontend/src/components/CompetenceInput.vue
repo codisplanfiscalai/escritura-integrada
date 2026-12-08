@@ -1,34 +1,45 @@
 <script setup>
-import { ref, watch } from 'vue';
-const props = defineProps({ modelValue: String });
+import { onMounted, ref, watch } from 'vue';
+
+const props = defineProps({ modelValue: String, required: Boolean });
 const emit = defineEmits(['update:modelValue']);
-const display = ref('');
+const field = ref(null),
+  display = ref('');
+const valid = /^(0[1-9]|1[0-2])\/(?!0000)\d{4}$/;
+let lastEmitted;
+function validate() {
+  const missing = props.required && !display.value;
+  const invalid = display.value && !valid.test(display.value);
+  field.value?.setCustomValidity(
+    missing ? 'Informe a competência.' : invalid ? 'Informe um mês e um ano válidos no formato MM/AAAA.' : '',
+  );
+}
 watch(
   () => props.modelValue,
   (value) => {
-    if (value) display.value = value.split('-').reverse().join('/');
-    else if (/^\d{2}\/\d{4}$/.test(display.value)) display.value = '';
+    if (value !== lastEmitted) display.value = value ? value.split('-').reverse().join('/') : '';
+    validate();
   },
   { immediate: true },
 );
+onMounted(validate);
 function input(event) {
   const digits = event.target.value.replace(/\D/g, '').slice(0, 6);
   display.value = digits.length > 2 ? digits.slice(0, 2) + '/' + digits.slice(2) : digits;
   event.target.value = display.value;
-  const [month, year] = display.value.split('/');
-  emit(
-    'update:modelValue',
-    /^(0[1-9]|1[0-2])$/.test(month) && /^\d{4}$/.test(year || '') ? year + '-' + month : '',
-  );
+  lastEmitted = valid.test(display.value) ? display.value.split('/').reverse().join('-') : '';
+  validate();
+  emit('update:modelValue', lastEmitted);
 }
 </script>
 <template>
   <input
+    ref="field"
     type="text"
     inputmode="numeric"
     placeholder="MM/AAAA"
     maxlength="7"
-    pattern="(0[1-9]|1[0-2])/[0-9]{4}"
+    :required="required"
     :value="display"
     @input="input"
   />

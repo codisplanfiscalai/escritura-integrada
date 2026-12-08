@@ -2,30 +2,27 @@ import { computed, ref, watch } from 'vue';
 import { state } from './workspace';
 import { suggestedDateRange } from './context-preferences';
 
-function defaults() {
-  const dates = suggestedDateRange(state.period.slice(0, 4), state.contextPreferences?.month);
-  return {
-    start: dates.start.slice(0, 7),
-    end: dates.end.slice(0, 7),
-    products: [],
-    suppliers: [],
-    stores: [],
-  };
+export const workspacePeriod = computed(() => {
+  const { start, end } = suggestedDateRange(state.period.slice(0, 4), state.contextPreferences.month);
+  return { start: start.slice(0, 7), end: end.slice(0, 7) };
+});
+
+function emptySelection() {
+  return { customPeriod: null, products: [], suppliers: [], stores: [] };
 }
 
-// All native pricing and inventory tabs use the same applied selection for the active company.
-export const selection = ref(defaults());
+export const selection = ref(emptySelection());
 export const scenario = ref('');
 export const movementSide = ref('');
-export const contextKey = computed(() =>
-  [state.session?.user?.id, state.companyId, state.period.slice(0, 4), state.contextPreferences?.month].join(
-    '/',
-  ),
-);
+const companyKey = computed(() => [state.session?.user?.id, state.companyId].join('/'));
+const year = computed(() => state.period.slice(0, 4));
+// F8 publishes a new preferences object after a successful application, even for the same month.
+export const contextSources = [companyKey, year, () => state.contextPreferences];
 watch(
-  contextKey,
-  () => {
-    selection.value = defaults();
+  contextSources,
+  ([company], [previousCompany]) => {
+    selection.value =
+      company === previousCompany ? { ...selection.value, customPeriod: null } : emptySelection();
     scenario.value = '';
     movementSide.value = '';
   },
@@ -33,10 +30,12 @@ watch(
 );
 
 export const periodLabel = (value) => value?.split('-').reverse().join('/') || '';
+export function rangeLabel({ start, end }) {
+  return start === end ? periodLabel(start) : periodLabel(start) + ' a ' + periodLabel(end);
+}
 export function apiFilters(value) {
   return {
-    start: value.start,
-    end: value.end,
+    ...(value.customPeriod || workspacePeriod.value),
     store: value.stores[0]?.id || '',
     products: value.products.map((x) => x.id),
     suppliers: value.suppliers.map((x) => x.id),

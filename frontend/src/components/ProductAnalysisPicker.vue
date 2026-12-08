@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch, onMounted, onUnmounted } from 'vue';
+import { computed, ref, watch, onMounted, onUnmounted } from 'vue';
 import { api, scope, state } from '../lib/workspace';
 import Icon from './Icon.vue';
 import { query } from '../lib/product-analysis';
@@ -12,6 +12,9 @@ const props = defineProps({
 });
 const emit = defineEmits(['update:modelValue']);
 const root = ref(null);
+const validPeriod = computed(
+  () => !!props.filters.start && !!props.filters.end && props.filters.start <= props.filters.end,
+);
 function closeOutside(event) {
   if (event.type === 'keyup' && event.key !== 'Tab') return;
   if (!root.value?.contains(event.target)) open.value = false;
@@ -34,13 +37,9 @@ function load() {
   clearTimeout(timer);
   items.value = [];
   count.value = 0;
-  busy.value = open.value;
-  if (!open.value) return;
-  if (!props.filters.start || !props.filters.end || props.filters.start > props.filters.end) {
-    busy.value = false;
-    error.value = 'Informe o período para pesquisar.';
-    return;
-  }
+  error.value = '';
+  busy.value = open.value && validPeriod.value;
+  if (!busy.value) return;
   timer = setTimeout(async () => {
     try {
       const p = query({
@@ -104,6 +103,7 @@ onUnmounted(() => {
         <Icon name="search" :size="16" />
         <input
           type="search"
+          :disabled="!validPeriod"
           :aria-label="label"
           v-model="needle"
           placeholder="Pesquisar por nome ou código"
@@ -125,7 +125,7 @@ onUnmounted(() => {
         {{ v.name }} <Icon name="close" :size="12" />
       </button>
     </div>
-    <div v-if="open" class="panel search">
+    <div v-if="open && validPeriod" class="panel search">
       <p v-if="busy">Pesquisando…</p>
       <p v-if="error" class="message error">{{ error }}</p>
       <button
