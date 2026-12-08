@@ -345,7 +345,7 @@ function confirmAction(){if(state.confirm.required&&!confirmInput.value.trim())r
       :open="isRail ? railGroup===group.id : group.id===(current.group||current.module)||(!current.group&&group.id===state.module)">
       <summary :data-group="group.id" :title="group.name" :aria-label="group.name"
         :class="{'rail-current':group.id===(current.group||current.module)}" @click="selectGroup($event,group.id)">
-        <Icon v-if="isRail || ['pricing','stock'].includes(group.id)" :name="groupIcons[group.id]" :size="isRail ? 18 : 15"/><span v-if="!isRail">{{group.name}}</span>
+        <Icon v-if="isRail" :name="groupIcons[group.id]" :size="18"/><span v-if="!isRail">{{group.name}}</span>
       </summary>
       <div class="nav-items" :style="isRail ? {top:railTop+'px','--rail-top':railTop+'px'} : undefined">
         <strong v-if="isRail" class="rail-heading">{{group.name}}</strong>

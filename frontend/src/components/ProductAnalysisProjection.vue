@@ -1,213 +1,384 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import CompetenceInput from './CompetenceInput.vue';
-import Picker from './ProductAnalysisPicker.vue';
+import PricingFields from './ProductPricingFields.vue';
 import TableView from './ProductAnalysisTable.vue';
-import { api, scope, can, captureContext, contextMatches } from '../lib/workspace';
-import { uid } from '../lib/format';
+import { api, scope, can, captureContext, contextMatches, state, useResource } from '../lib/workspace';
+import { uid, money } from '../lib/format';
 import { query, renderValue, routine } from '../lib/product-analysis';
 
-const props = defineProps({ filters: { type: Object, required: true }, labels: Object, selection: Object });
+const props = defineProps({ filters: { type: Object, required: true }, labels: Object, revision: Number });
 const emit = defineEmits(['saved']);
-const step = ref(1),
-  products = ref([]),
-  suppliers = ref([]),
-  form = ref({}),
-  result = ref(null),
-  error = ref(''),
-  busy = ref(false),
-  requestId = ref('');
-const percentages = [
-  ['inside', 'Tributos por dentro / DAS'],
-  ['ibs', 'IBS por fora'],
-  ['cbs', 'CBS por fora'],
-  ['taxable', 'Parcela tributável da operação'],
-  ['expense', 'Despesas variáveis'],
-  ['commission', 'Comissão'],
-  ['buyer_credit', 'Crédito do adquirente¹'],
-];
-const premises = computed(() => ({
-  ...form.value,
-  sku: products.value[0]?.id,
-  supplier: suppliers.value[0]?.id || '',
-}));
-let generation = 0;
-function reset() {
+const target = ref(''),
+  page = ref(1),
+  sku = ref(''),
+  form = ref(null),
+  manual = ref(null);
+const issue = ref(''),
+  busy = ref(false);
+let generation = 0,
+  requestId = '';
+const supplier = ref('');
+const size = 25;
+function discard() {
   generation++;
+  form.value = null;
+  manual.value = null;
   busy.value = false;
-  step.value = 1;
-  error.value = '';
-  result.value = null;
-  products.value = props.selection?.products.length === 1 ? [...props.selection.products] : [];
-  suppliers.value = props.selection?.suppliers.length === 1 ? [...props.selection.suppliers] : [];
-  const [year, month] = props.filters.end.split('-').map(Number);
-  form.value = {
-    target: month === 12 ? year + 1 + '-01' : year + '-' + String(month + 1).padStart(2, '0'),
-    unit_cost: '',
-    current_price: '',
-    target_margin: '',
-    regime: 'regular',
-    basis: 'operation',
-    commission_basis: 'operation',
-    inside: '',
-    ibs: '',
-    cbs: '',
-    taxable: '100',
-    expense: '',
-    commission: '',
-    buyer_credit: '',
-  };
+  issue.value = '';
+  requestId = uid();
 }
-watch(() => props.filters, reset, { immediate: true });
-async function next() {
-  error.value = '';
-  if (step.value === 1) {
-    if (!products.value.length) {
-      error.value = 'Selecione o produto.';
-      return;
-    }
-    step.value = 2;
-    return;
+watch(
+  () => [props.filters.end, state.companyId],
+  () => {
+    const [year, month] = props.filters.end.split('-').map(Number);
+    target.value = month === 12 ? year + 1 + '-01' : year + '-' + String(month + 1).padStart(2, '0');
+  },
+  { immediate: true },
+);
+watch(
+  () => [props.filters, target.value, props.revision, state.companyId, state.period],
+  () => {
+    supplier.value = '';
+    sku.value = '';
+    page.value = 1;
+    discard();
+  },
+);
+const validTarget = computed(() => target.value && target.value > props.filters.end);
+const { data, loading, error, reload } = useResource(
+  async () => {
+    if (!validTarget.value || !state.companyId) return { rows: [], count: 0 };
+    return api(
+      scope(
+        '/product-analysis/automatic-pricing?' +
+          query({
+            ...props.filters,
+            target: target.value,
+            page: page.value,
+            size,
+            for_sku: sku.value || props.filters.products?.[0],
+            supplier: supplier.value,
+          }),
+      ),
+    );
+  },
+  { rows: [], count: 0 },
+  () => [props.filters, target.value, page.value, props.revision, supplier.value],
+);
+const item = computed(
+  () =>
+    data.value.rows.find((r) => r.sku === sku.value) || (data.value.count === 1 ? data.value.rows[0] : null),
+);
+watch(item, discard);
+const result = computed(() => (form.value ? manual.value : item.value?.result));
+const asMoney = (v) => (v == null ? '—' : money(Math.round(Number(v) * 100)));
+const rows = computed(() =>
+  data.value.rows.map((r) => ({
+    sku: r.sku,
+    code: r.code,
+    name: r.name,
+    reference: asMoney(r.inputs.current_price),
+    cost: asMoney(r.inputs.unit_cost),
+    suggested_cents: r.suggested_cents,
+    status: r.result ? 'Calculado' : 'Dados pendentes',
+  })),
+);
+const fields = {
+  current_price: 'Preço de referência',
+  unit_cost: 'Custo de reposição',
+  target_margin: 'Margem-alvo por unidade',
+  regime: 'Regime projetado',
+  inside: 'Tributos por dentro / DAS',
+  ibs: 'IBS por fora',
+  cbs: 'CBS por fora',
+  taxable: 'Parcela tributável',
+  expense: 'Despesas variáveis',
+  commission: 'Comissão',
+  buyer_credit: 'Crédito do adquirente',
+  basis: 'Base das despesas',
+  commission_basis: 'Base da comissão',
+};
+function premiseValue(key, value) {
+  if (['unit_cost', 'current_price', 'target_margin'].includes(key)) return asMoney(value);
+  const options = {
+    regular: 'Regime regular',
+    das: 'Integral no DAS',
+    simples_regular: 'Simples com IBS/CBS no regime regular',
+    operation: 'Valor da operação',
+    total: 'Total ao cliente',
+  };
+  return options[value] || Number(value).toLocaleString('pt-BR', { maximumFractionDigits: 6 }) + '%';
+}
+function openItem(row) {
+  supplier.value = '';
+  sku.value = row.sku;
+}
+function adjust() {
+  discard();
+  form.value = { ...item.value.inputs };
+}
+watch(
+  form,
+  () => {
+    manual.value = null;
+    issue.value = '';
+    requestId = uid();
+  },
+  { deep: true },
+);
+function manualInputs() {
+  const s = { ...form.value };
+  if (s.regime === 'das') Object.assign(s, { ibs: '0', cbs: '0', taxable: '0' });
+  if (['ibs', 'cbs'].every((k) => s[k] !== '' && s[k] != null && Number(s[k]) === 0)) s.taxable = '0';
+  for (const [k, base] of [
+    ['expense', 'basis'],
+    ['commission', 'commission_basis'],
+  ]) {
+    if (s[k] !== '' && s[k] != null && Number(s[k]) === 0 && !s[base]) s[base] = 'operation';
   }
+  return s;
+}
+async function run(save = false) {
+  if (busy.value || !item.value) return;
   const token = ++generation,
     ctx = captureContext();
+  const s = form.value
+    ? manualInputs()
+    : { sku: item.value.sku, target: target.value, supplier: item.value.inputs.supplier };
+  const missing = form.value
+    ? Object.keys(fields).filter((k) => k !== 'buyer_credit' && (s[k] == null || s[k] === ''))
+    : [];
+  if (missing.length) {
+    issue.value = 'Confira os campos sem informação. ' + missing.map((k) => fields[k]).join(', ') + '.';
+    return;
+  }
   busy.value = true;
+  issue.value = '';
   try {
-    if (step.value === 2) {
-      const p = query({ ...props.filters, ...premises.value });
-      const d = await api(scope('/product-analysis/projection?' + p, ctx.companyId));
-      if (token === generation && contextMatches(ctx)) {
-        result.value = d;
-        step.value = 3;
-        requestId.value = uid();
-      }
-    } else {
-      const d = await api(scope('/product-analysis/scenarios', ctx.companyId), {
+    if (save) {
+      const saved = await api(scope('/product-analysis/scenarios', ctx.companyId), {
         method: 'POST',
         context: ctx,
         body: {
+          mode: form.value ? 'manual' : 'automatic',
           filters: props.filters,
-          premises: premises.value,
-          request_id: requestId.value,
+          premises: s,
+          request_id: requestId,
           preview_hash: result.value.preview_hash,
         },
       });
-      if (token === generation && contextMatches(ctx)) {
-        emit('saved', d.id);
-        reset();
-      }
+      if (token === generation && contextMatches(ctx)) emit('saved', saved.id);
+    } else {
+      const preview = await api(
+        scope('/product-analysis/projection?' + query({ ...props.filters, ...s }), ctx.companyId),
+      );
+      if (token === generation && contextMatches(ctx)) manual.value = preview;
     }
   } catch (e) {
-    if (token === generation) error.value = e.message;
+    if (token === generation) issue.value = e.message;
   } finally {
     if (token === generation) busy.value = false;
   }
 }
 </script>
 <template>
-  <form class="panel projection" @submit.prevent="next">
-    <h3>Projeção de preço e margem</h3>
-    <p>
-      Etapa {{ step }} de 3 · {{ ['Produto e referência', 'Premissas do cenário', 'Conferência'][step - 1] }}
+  <article class="panel projection">
+    <header class="panel-heading">
+      <h2>Precificação automática</h2>
+      <label>Competência projetada<CompetenceInput v-model="target" required /></label>
+    </header>
+    <p v-if="!validTarget" class="message" role="status">
+      Informe uma competência posterior ao período analisado.
     </p>
-    <div v-if="step === 1" class="form-grid">
-      <Picker v-model="products" single kind="products" label="Produto" :filters="filters" /><Picker
-        v-model="suppliers"
-        single
-        kind="suppliers"
-        label="Fornecedor de reposição (opcional)"
-        :filters="{ ...filters, products: products.map((x) => x.id) }"
+    <p v-else-if="error" class="message error" role="alert">
+      {{ error }} <button class="text-button" @click="reload">Tentar novamente</button>
+    </p>
+    <p v-else-if="loading" role="status">Calculando os preços do período…</p>
+    <template v-else>
+      <TableView
+        v-if="data.count !== 1"
+        :rows="rows"
+        :columns="['name', 'reference', 'cost', 'suggested_cents', 'status']"
+        product-cell
+        :labels="{
+          reference: 'Preço de referência',
+          cost: 'Custo de reposição',
+          suggested_cents: 'Preço sugerido',
+          status: 'Situação',
+        }"
+        action="Ver cálculo"
+        @open="openItem"
       />
-      <label>Competência projetada<CompetenceInput v-model="form.target" required /></label>
-      <label
-        >Custo de reposição por unidade (R$)<input
-          v-model="form.unit_cost"
-          type="number"
-          min="0"
-          step="any"
-          placeholder="Última compra líquida"
-      /></label>
-      <label
-        >Preço de referência por unidade (R$)<input
-          v-model="form.current_price"
-          type="number"
-          min="0.00000001"
-          step="any"
-          placeholder="Preço médio do período"
-      /></label>
-      <label
-        >Margem-alvo por unidade (R$)<input
-          v-model="form.target_margin"
-          type="number"
-          min="0"
-          step="any"
-          placeholder="Margem histórica"
-      /></label>
-    </div>
-    <div v-if="step === 2">
-      <div class="form-grid">
-        <label
-          >Regime projetado<select v-model="form.regime">
-            <option value="regular">Regime regular</option>
-            <option value="das">Simples com IBS/CBS no DAS</option>
-            <option value="simples_regular">Simples com IBS/CBS no regime regular</option>
+      <footer v-if="data.count > size" class="actions">
+        <span>{{ data.count }} produtos · Página {{ page }}</span>
+        <button
+          class="button small"
+          :disabled="page === 1"
+          @click="
+            page--;
+            sku = '';
+          "
+        >
+          Anterior
+        </button>
+        <button
+          class="button small"
+          :disabled="page * size >= data.count"
+          @click="
+            page++;
+            sku = '';
+          "
+        >
+          Próxima
+        </button>
+      </footer>
+      <section v-if="item" class="detail">
+        <header class="panel-heading">
+          <div>
+            <h3>{{ item.name }}</h3>
+            <small>{{ item.code }} · {{ item.unit }}</small>
+          </div>
+          <button v-if="!form" class="button" @click="adjust">Ajustar manualmente</button>
+          <button v-else class="button" @click="discard">Voltar ao automático</button>
+        </header>
+        <label v-if="!form && item.suppliers.length > 1" class="supplier"
+          >Fornecedor de reposição
+          <select
+            :value="supplier"
+            @change="
+              sku = item.sku;
+              supplier = $event.target.value;
+            "
+          >
+            <option value="">Última compra entre os fornecedores</option>
+            <option v-for="vendor in item.suppliers" :key="vendor.id" :value="vendor.id">
+              {{ vendor.name }}
+            </option>
           </select></label
         >
-        <label v-for="[k, name] in percentages" :key="k"
-          >{{ name }} (%)<input type="number" step="any" min="0" max="100" required v-model="form[k]"
-        /></label>
-        <label
-          v-for="[k, name] in [
-            ['basis', 'Base das despesas'],
-            ['commission_basis', 'Base da comissão'],
-          ]"
-          :key="k"
-          >{{ name
-          }}<select v-model="form[k]">
-            <option value="operation">Valor da operação</option>
-            <option value="total">Total ao cliente</option>
-          </select></label
-        >
-      </div>
-      <p>
-        ¹ No regime regular, informe o percentual aproveitável do IBS/CBS projetado. No DAS, informe o crédito
-        equivalente sobre a operação. Preencha com zero os componentes que não se aplicam.
-      </p>
-    </div>
-    <div v-if="step === 3 && result">
-      <p>{{ result.note }}</p>
-      <TableView :rows="result.rows" :labels="labels" />
-      <p>
-        Impacto de manter o preço sobre a margem, ao volume histórico
-        <strong>{{ renderValue('impact_cents', result.impact_cents) }}</strong>
-      </p>
-    </div>
-    <p v-if="error" class="message error" role="alert">{{ error }}</p>
-    <footer class="actions">
-      <button class="button" type="button" @click="reset">Cancelar</button
-      ><button
-        v-if="step > 1"
-        class="button"
-        type="button"
-        :disabled="busy"
-        @click="
-          step--;
-          error = '';
-        "
-      >
-        Voltar
-      </button>
-      <button v-if="step < 3 || can(routine, 'create')" class="button primary" :disabled="busy">
-        {{ step === 3 ? 'Concluir e salvar' : step === 2 ? 'Calcular' : 'Avançar' }}
-      </button>
-    </footer>
-  </form>
+        <template v-if="!form">
+          <dl class="values">
+            <div v-if="item.result" class="suggested-price">
+              <dt>Preço sugerido por unidade</dt>
+              <dd>{{ renderValue('suggested_cents', item.suggested_cents) }}</dd>
+              <small>Total ao cliente para preservar a margem-alvo</small>
+            </div>
+            <div v-for="k in ['current_price', 'unit_cost', 'target_margin']" :key="k">
+              <dt>{{ fields[k] }}</dt>
+              <dd>{{ asMoney(item.inputs[k]) }}</dd>
+              <small>{{ item.sources[k] }}</small>
+            </div>
+          </dl>
+          <div v-if="!item.result" class="message" role="status">
+            <strong>Dados pendentes para sugerir o preço</strong>
+            <p v-for="problem in item.problems" :key="problem">{{ problem }}</p>
+            <p v-if="item.purchase && !item.inputs.unit_cost">
+              {{ item.purchase.origin }} · Custo bruto unitário
+              {{ renderValue('gross_cents', item.purchase.gross_cents) }}
+            </p>
+            <p v-if="item.missing.length">{{ item.missing.join(' · ') }}</p>
+          </div>
+          <details>
+            <summary>Memória das premissas</summary>
+            <table>
+              <thead>
+                <tr>
+                  <th>Componente</th>
+                  <th>Valor</th>
+                  <th>Origem</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(source, k) in item.sources" :key="k">
+                  <td>{{ fields[k] }}</td>
+                  <td>{{ premiseValue(k, item.inputs[k]) }}</td>
+                  <td>{{ source }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </details>
+        </template>
+        <form v-else @submit.prevent="run()">
+          <fieldset :disabled="busy">
+            <div class="form-grid">
+              <label v-for="k in ['current_price', 'unit_cost', 'target_margin']" :key="k"
+                >{{ fields[k] }} (R$)
+                <input
+                  v-model="form[k]"
+                  type="number"
+                  step="any"
+                  :min="k === 'target_margin' ? undefined : 0"
+              /></label>
+              <PricingFields :form="form" />
+            </div>
+          </fieldset>
+          <footer class="actions">
+            <button class="button primary" :disabled="busy">Calcular ajuste</button>
+          </footer>
+        </form>
+        <template v-if="result">
+          <TableView :rows="result.rows" :labels="labels" />
+          <p v-if="result.impact_cents != null">
+            Impacto de manter o preço sobre a margem no volume do período
+            <strong>{{ renderValue('impact_cents', result.impact_cents) }}</strong>
+          </p>
+          <p v-if="result.premises.buyer_credit == null || result.premises.buyer_credit === ''">
+            Crédito do adquirente pendente de informação.
+          </p>
+          <footer class="actions">
+            <button v-if="can(routine, 'create')" class="button primary" :disabled="busy" @click="run(true)">
+              Salvar cenário
+            </button>
+          </footer>
+        </template>
+        <p v-if="issue" class="message error" role="alert">{{ issue }}</p>
+      </section>
+    </template>
+  </article>
 </template>
 <style scoped>
 .projection {
   padding: 1rem;
+  margin-bottom: 1rem;
 }
-.projection footer {
+.projection .panel-heading {
+  padding: 0 0 1rem;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.projection .panel-heading label {
+  max-width: 12rem;
+}
+.detail,
+.projection footer,
+.projection details {
   margin-top: 1rem;
+}
+.values {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 1rem;
+}
+.supplier {
+  max-width: 26rem;
+}
+.values .suggested-price dd {
+  color: var(--primary);
+  font-size: 1.25rem;
+}
+.values dd {
+  margin: 0.3rem 0;
+  font-weight: 650;
+}
+.detail details {
+  margin-bottom: 1rem;
+  overflow-x: auto;
+}
+.detail fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
 }
 </style>

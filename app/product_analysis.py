@@ -1,8 +1,9 @@
 """Historical product analysis. Unknown quantity/cost/coverage stays unknown."""
 
 from collections import defaultdict
+from functools import cached_property
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, ROUND_CEILING
 
 from .core import DomainError, company_row, iso_date, period
 from .product_analysis_data import (
@@ -153,7 +154,8 @@ def params(raw):
 
 
 class Analysis:
-    def __init__(self, conn, cid, filters):
+
+    def __init__(self, conn, cid, filters, *, pricing=False):
         self.f = filters
         self.company = dict(company_row(conn, cid))
         self.rules = records(conn, cid)
@@ -203,7 +205,7 @@ class Analysis:
         redirected = {
             o["source_master"]
             for o in self.origins.values()
-            if o["master_id"] and o["source_master"] != o["master_id"]
+            if o["resolved_master"] and o["source_master"] != o["resolved_master"]
         }
         anchored = {key[0] for key in anchors} | {key[0] for key in self.counts}
         for n, m in self.catalog.items():
@@ -221,7 +223,8 @@ class Analysis:
             active_products &= {
                 e["product"]
                 for e in self.events
-                if self.start <= e["date"] <= self.end
+                if (pricing or self.start <= e["date"])
+                and e["date"] <= self.end
                 and filters["store"] in (None, e["store"])
                 and e["event"] in PURCHASE
                 and e["supplier"] in filters["suppliers"]
@@ -871,6 +874,21 @@ class Analysis:
             y += int(m == 1)
         return out
 
+    @cached_property
+    def replacement_purchases(self):
+        latest = {}
+        for e in self.events:
+            if (
+                e["event"] == "purchase"
+                and e["product"] in self.selected
+                and e["date"] <= self.end
+                and self.f["store"] in (None, e["store"])
+                and (not self.f["suppliers"] or e["supplier"] in self.f["suppliers"])
+            ):
+                latest[e["product"], e["supplier"]] = e
+                latest[e["product"], ""] = e
+        return latest
+
     def projection(self, s):
         sku = s.get("sku")
         supplier = s.get("supplier", "")
@@ -879,7 +897,7 @@ class Analysis:
         target = period(s.get("target"))
         if target <= self.f["end"]:
             raise DomainError("A competência projetada deve ser posterior ao histórico.")
-        outs = [x for x in self.sales if x["product"] == sku]
+        outs = [x for x in self.current_by_sku[sku] if x["event"] in SALES]
         q = sum((x["sales_qty"] for x in outs), ZERO)
         manual = s.get("current_price") not in (None, "")
         if not q > 0 and not manual:
@@ -891,19 +909,15 @@ class Analysis:
         )
         margins = total(e["margin"] for e in outs)
         if s.get("target_margin") not in (None, ""):
-            goal = number(s["target_margin"], "Margem-alvo")
+            raw_goal = str(s["target_margin"])
+            goal = number(raw_goal.removeprefix("-"), "Margem-alvo")
+            if raw_goal.startswith("-"):
+                goal = -goal
         elif q > 0 and margins is not None:
             goal = margins / q
         else:
             raise DomainError("Margem histórica incompleta. Informe a margem-alvo por unidade.")
-        incoming = [
-            x
-            for x in self.buys
-            if x["product"] == sku
-            and x["event"] == "purchase"
-            and (not supplier or x["supplier"] == supplier)
-        ]
-        last = incoming[-1] if incoming else None
+        last = self.replacement_purchases.get((sku, supplier))
         if s.get("unit_cost") not in (None, ""):
             cost = number(s["unit_cost"], "Custo de reposição")
             origin = "Custo informado"
@@ -940,35 +954,55 @@ class Analysis:
         divisor = ONE - inside - fee
         if divisor <= 0:
             raise DomainError("As despesas e os tributos consumiriam todo o preço.")
-        base = current / multiplier
-        preserve = (cost + goal) / divisor
-        buyer = rate("buyer_credit")
-        if regime == "das":
-            credit_factor = buyer
-        else:
-            credit_factor = (multiplier - 1) * buyer
-        fields = [
-            ("Valor da operação", base, preserve),
-            ("IBS e CBS por fora", base * (multiplier - 1), preserve * (multiplier - 1)),
-            ("Total ao cliente", current, preserve * multiplier),
-            ("Custo de reposição", cost, cost),
-            ("Tributos por dentro", base * inside, preserve * inside),
-            ("Despesas e comissões", base * fee, preserve * fee),
-            ("Margem por unidade", base * divisor - cost, goal),
-            ("Crédito estimado do cliente", base * credit_factor, preserve * credit_factor),
-            (
-                "Custo efetivo do cliente",
-                current - base * credit_factor,
-                preserve * (multiplier - credit_factor),
-            ),
-        ]
+        if cost + goal < 0:
+            raise DomainError("A margem-alvo produziria preço negativo.")
+        buyer = rate("buyer_credit") if s.get("buyer_credit") not in (None, "") else None
+        cost_cents, goal_cents = cents(cost), cents(goal)
+
+        def quote(operation_cents, fixed_total=None):
+            operation = Decimal(operation_cents) / 100
+            outside = cents(operation * (multiplier - ONE))
+            billed = operation_cents + outside if fixed_total is None else fixed_total
+            outside = billed - operation_cents
+            invoice = Decimal(billed) / 100
+            tax = cents(operation * inside)
+            fees = cents(
+                (invoice if basis == "total" else operation) * expense
+                + (invoice if cb == "total" else operation) * commission
+            )
+            margin = operation_cents - cost_cents - tax - fees
+            credit_base = operation if regime == "das" else Decimal(outside) / 100
+            credit = cents(credit_base * buyer) if buyer is not None else None
+            return {
+                "Valor da operação": operation_cents,
+                "IBS e CBS por fora": outside,
+                "Total ao cliente": billed,
+                "Custo de reposição": cost_cents,
+                "Tributos por dentro": tax,
+                "Despesas e comissões": fees,
+                "Margem por unidade": margin,
+                "Crédito estimado do cliente": credit,
+                "Custo efetivo do cliente": billed - credit if credit is not None else None,
+            }
+
+        keep = quote(cents(current / multiplier), fixed_total=cents(current))
+        unit_base = cents((cost + goal) / divisor)
+        preserve = quote(unit_base)
+        if preserve["Margem por unidade"] < goal_cents:
+            preserve = quote(unit_base + 1)
+        if preserve["Margem por unidade"] < goal_cents:
+            # At most half a cent each for inside tax, total-based fees and fee rounding.
+            upper = (Decimal(cost_cents + goal_cents) + Decimal("1.5")) / divisor
+            preserve = quote(int(upper.to_integral_value(rounding=ROUND_CEILING)))
         return {
             "rows": [
-                dict(component=k, keep_cents=cents(a), preserve_cents=cents(b))
-                for k, a, b in fields
+                dict(component=k, keep_cents=v, preserve_cents=preserve[k]) for k, v in keep.items()
             ],
             "note": f"{self.names[sku][0]} · {target} · {origin} · Volume histórico {q} {self.names[sku][1]}.",
-            "impact_cents": cents((base * divisor - cost - goal) * q) if q > 0 else None,
+            "impact_cents": (
+                cents((keep["Margem por unidade"] - goal_cents) * q / 100) if q > 0 else None
+            ),
+            "suggested_cents": preserve["Total ao cliente"],
             "premises": s,
             "start": self.f["start"],
             "end": self.f["end"],

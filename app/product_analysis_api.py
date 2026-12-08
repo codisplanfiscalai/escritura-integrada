@@ -10,6 +10,7 @@ from .core import DomainError, audit, digest, now, pack
 from .permissions import effect
 from .product_analysis import Analysis, COLUMNS, PURCHASE, REPORTS, params
 from .product_analysis_data import records, save_record
+from .product_pricing import AutomaticPricing
 from .report_exports import export_report
 
 ROUTINE = "fiscal.product_analysis"
@@ -287,7 +288,7 @@ def register(app, core, actor):
     def control(cid: int, kind: str, request: Request, payload: dict = Body(...)):
         with core.db.transaction() as conn:
             effect(conn, cid, ROUTINE, "edit")
-            if kind in ("policy", "operation", "alias"):
+            if kind in ("pricing", "policy", "operation", "alias"):
                 effect(conn, cid, "fiscal.parameters", "edit")
             return save_record(conn, cid, kind, payload, actor(request))
 
@@ -342,12 +343,35 @@ def register(app, core, actor):
             effect(conn, cid, ROUTINE, "read")
             return scenario_record(conn, cid, key)
 
+    @app.get(base + "/automatic-pricing")
+    def automatic_pricing(
+        cid: int,
+        request: Request,
+        target: str,
+        for_sku: str = "",
+        supplier: str = "",
+        page: int = Query(1, ge=1),
+        size: int = Query(25, ge=1, le=100),
+    ):
+        with core.db.read(snapshot=True) as conn:
+            effect(conn, cid, ROUTINE, "read")
+            filters = params(query_args(request))
+            pricing = AutomaticPricing(conn, cid, filters, target)
+            a = pricing.analysis
+            items = [r for r in a.products if filters["products"] or a.current_by_sku.get(r["sku"])]
+            data = page_rows(items, page, size)
+            data["rows"] = [
+                pricing.resolve(r["sku"], supplier if r["sku"] == for_sku else "")
+                for r in data["rows"]
+            ]
+            return data
+
     @app.get(base + "/projection")
     def preview(cid: int, request: Request):
         with core.db.read(snapshot=True) as conn:
             effect(conn, cid, ROUTINE, "read")
             raw = query_args(request)
-            a = Analysis(conn, cid, params(raw))
+            a = Analysis(conn, cid, params(raw), pricing=True)
             s = a.projection({k: v for k, v in raw.items() if k in SCENARIO_FIELDS})
             return s | {"preview_hash": digest(s["rows"] + [s["impact_cents"], s["note"]])}
 
@@ -369,7 +393,20 @@ def register(app, core, actor):
                 key = str(UUID(str(payload.get("request_id"))))
             except ValueError:
                 raise DomainError("Identificador da simulação inválido.") from None
-            fingerprint = digest({"filters": base_filters, "premises": premises})
+            automatic = payload.get("mode", "manual") == "automatic"
+            if payload.get("mode", "manual") not in ("manual", "automatic") or (
+                automatic
+                and (
+                    set(premises) - {"sku", "target", "supplier"}
+                    or not {"sku", "target"} <= set(premises)
+                    or not all(isinstance(v, str) for v in premises.values())
+                )
+            ):
+                raise DomainError("Modo ou premissas inválidos.")
+            identity = {"filters": base_filters, "premises": premises}
+            if automatic:
+                identity["mode"] = "automatic"
+            fingerprint = digest(identity)
             existing = conn.execute(
                 "SELECT request_hash,result_json FROM operations WHERE company_id=? AND scope=? AND key=?",
                 (cid, SCENARIOS, key),
@@ -378,9 +415,15 @@ def register(app, core, actor):
                 if existing["request_hash"] != fingerprint:
                     raise DomainError("Identificador já utilizado para outro cenário.", 409)
                 return {"id": key, **json.loads(existing["result_json"])}
-            a = Analysis(conn, cid, params(base_filters))
-            s = a.projection(premises)
-            if payload.get("preview_hash") != digest(s["rows"] + [s["impact_cents"], s["note"]]):
+            if automatic:
+                pricing = AutomaticPricing(conn, cid, params(base_filters), premises["target"])
+                s = pricing.resolve(premises["sku"], premises.get("supplier", ""))["result"]
+                expected = s.pop("preview_hash") if s else None
+            else:
+                a = Analysis(conn, cid, params(base_filters), pricing=True)
+                s = a.projection(premises)
+                expected = digest(s["rows"] + [s["impact_cents"], s["note"]])
+            if not expected or payload.get("preview_hash") != expected:
                 raise DomainError("A base mudou. Confira novamente o cenário.", 409)
             s.update(created_at=now(), actor=actor(request), filters=base_filters)
             cur = conn.execute(

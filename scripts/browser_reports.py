@@ -530,6 +530,10 @@ def main():
                         analytics=page.locator('.pa:visible')
                         expect(page.locator("details:has(summary[data-group='fiscal']) [data-view='product-analysis']")).to_have_count(0)
                         expect(analytics.get_by_role('tablist')).to_have_count(0)
+                        for group in ('fiscal','accounting','stock','pricing'):
+                            expect(page.locator(f'nav summary[data-group="{group}"] svg')).to_have_count(0)
+                        for view in ('stock-inventory','pricing-projection'):
+                            expect(page.locator(f'nav button[data-view="{view}"] svg')).to_have_count(1)
                         applied=analytics.get_by_label('Filtros aplicados')
                         expect(applied).to_contain_text('09/2026')
                         expect(analytics.get_by_role('heading',name='Produtos por receita')).to_be_visible()

@@ -7,7 +7,6 @@
   border: 1px solid var(--line); border-radius: 50%; background: white; color: var(--muted);
 }
 .sidebar-toggle:hover, .sidebar-toggle:focus-visible { color: var(--primary); border-color: var(--primary); }
-.sidebar:not(.sidebar-compact) summary > svg { vertical-align: middle; margin-right: 6px; }
 .nav-items { display: grid; }
 .sidebar nav .nav-items > :is(a,button) { width: 100%; }
 @media screen and (min-width: 761px) {

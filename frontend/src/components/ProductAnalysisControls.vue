@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, watch } from 'vue';
+import ProductPricingFields from './ProductPricingFields.vue';
 import BaseModal from './BaseModal.vue';
 import DateInput from './DateInput.vue';
 import CompetenceInput from './CompetenceInput.vue';
@@ -27,7 +28,7 @@ const kinds = computed(() =>
   props.item
     ? [props.initialKind]
     : props.parameterOnly
-      ? ['policy', 'operation', 'alias']
+      ? ['pricing', 'policy', 'operation', 'alias']
       : ['opening', 'count', 'adjust', 'coverage'],
 );
 const operations = {
@@ -48,7 +49,7 @@ const key = computed(() => {
   const k = kind.value,
     v = form.value;
   if (k === 'alias') return 'alias:' + origin.value[0]?.id;
-  if (k === 'policy') return 'policy:' + mid.value + ':' + v.from;
+  if (['policy', 'pricing'].includes(k)) return k + ':' + mid.value + ':' + v.from;
   if (k === 'operation') return 'operation:' + v.cfop + ':' + v.from;
   if (k === 'coverage') return k + ':' + st.value + ':' + v.date;
   return [k, st.value, v.date, mid.value].join(':');
@@ -95,6 +96,24 @@ watch(kind, reset, { immediate: true });
 watch(
   current,
   (v) => {
+    if (kind.value === 'pricing') {
+      for (const k of [
+        'regime',
+        'inside',
+        'ibs',
+        'cbs',
+        'taxable',
+        'expense',
+        'commission',
+        'basis',
+        'commission_basis',
+        'buyer_credit',
+        'margin_pct',
+        'reason',
+      ])
+        form.value[k] = v?.[k] ?? '';
+      return;
+    }
     if (!v) return;
     if (kind.value === 'alias' && v.master_id) {
       master.value = [{ id: String(v.master_id), name: v.destination_name || String(v.master_id) }];
@@ -137,6 +156,8 @@ async function save() {
       store: st.value,
       version: current.value?.version || 0,
     };
+    if (kind.value === 'pricing' && data.regime === 'das')
+      Object.assign(data, { ibs: '0', cbs: '0', taxable: '0' });
     if (kind.value === 'alias') {
       data.origin = origin.value[0]?.id;
     }
@@ -191,10 +212,10 @@ async function save() {
           single
         />
         <Picker
-          v-if="['alias', 'policy', 'opening', 'count', 'adjust'].includes(kind)"
+          v-if="['alias', 'pricing', 'policy', 'opening', 'count', 'adjust'].includes(kind)"
           v-model="master"
           kind="masters"
-          :label="kind === 'policy' ? 'Produto específico (opcional)' : 'Produto interno'"
+          :label="['policy', 'pricing'].includes(kind) ? 'Produto específico (opcional)' : 'Produto interno'"
           :filters="filters"
           single
         />
@@ -206,9 +227,21 @@ async function save() {
             step="any"
             required
         /></label>
-        <label v-if="['policy', 'operation'].includes(kind)"
+        <label v-if="['pricing', 'policy', 'operation'].includes(kind)"
           >Vigência a partir de<CompetenceInput v-model="form.from" required
         /></label>
+        <template v-if="kind === 'pricing'">
+          <ProductPricingFields :form="form" />
+          <label
+            >Margem-alvo (% do preço de referência)<input
+              type="number"
+              min="0"
+              max="100"
+              step="any"
+              v-model="form.margin_pct"
+              placeholder="Usar margem por unidade do histórico"
+          /></label>
+        </template>
         <label v-if="kind === 'coverage'"
           >Movimentações conferidas desde<DateInput v-model="form.from" required
         /></label>
