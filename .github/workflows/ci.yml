@@ -325,6 +325,9 @@ jobs:
         run: |
           python scripts/browser_assisted_v2.py
           python scripts/probes/assisted_auxiliary_browser.py
+      - name: Validar lotes de NFC-e BA no Chromium
+        if: success() || failure()
+        run: python -m scripts.probes.nfce_batch_browser
       - name: Validar revisão e documentos auxiliares da importação
         if: success() || failure()
         run: python scripts/browser_import_review.py
@@ -400,6 +403,7 @@ jobs:
             artifacts/browser-master-evidence/
             artifacts/browser-workspace-tabs/
             artifacts/browser-assisted-v2/
+            artifacts/browser-nfce-batch/
             artifacts/browser-reports/
             artifacts/browser-import-review/
             artifacts/browser-fiscal-library/

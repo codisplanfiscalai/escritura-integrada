@@ -192,6 +192,8 @@ def route_policy(path, method, query, payload, session):
     if root in {'certificate','reception-settings','reception-credential','reception-automation'}:
         return 'system.companies', 'edit' if write else 'read', False
     if root == 'fiscal-sources':
+        if '/svrs-batches/' in tail and ('/exports' in tail or tail.endswith('/manifest')):
+            return 'fiscal.imports', 'export', False
         return 'fiscal.imports', 'export' if tail.endswith(('/original','/originais')) else 'import' if write else 'read', False
     if root == 'assisted' and tail.endswith(('/settings','/ibs/enable','/cbs/enable')):
         return 'system.companies', 'edit' if write else 'read', False

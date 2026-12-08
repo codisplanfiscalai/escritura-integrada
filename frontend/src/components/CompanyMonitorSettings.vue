@@ -41,6 +41,7 @@ function edit(row = null) {
   const policy = row?.policy;
   editor.value = {id:row?.id || '', name:row?.name || '', unit:null, version:row?.version || 0,
     mode:policy?.mode || 'local', services:[...(policy?.services || [])],
+    nfce:{enabled:false,engine:'auto',min_interval_seconds:5,max_attempts:5,max_pending_bytes:536870912,...policy?.nfce_ba_svrs},
     science:policy?.science ?? true, suggest:policy?.folders != null, folders:(policy?.folders || row?.folders || []).join('\n')};
   baseline.value = JSON.stringify(editor.value);
 }
@@ -53,6 +54,9 @@ async function submit() {
   if (!item || busy.value) return;
   const policy = {mode:item.mode, services:item.mode === 'local' ? item.services : [], science:item.science,
     folders:item.suggest ? item.folders.split(/\r?\n/).map(s=>s.trim()).filter(Boolean) : null};
+  if (locationForEditor.value?.uf==='29' || data.value.installations.some(m=>m.id===item.id && m.policy?.nfce_ba_svrs)) {
+    policy.nfce_ba_svrs={...item.nfce,enabled:item.mode==='local' && locationForEditor.value?.uf==='29' && item.nfce.enabled};
+  }
   await write(item.id ? '/' + item.id + '/settings' : '', item.id ? {policy,version:item.version} : {policy,name:item.name,unit:item.unit});
 }
 async function write(suffix, body) {
@@ -110,6 +114,13 @@ async function credential(row, revoke) {
           <option value="server">No servidor, com o A1 da empresa</option></select></label>
         <template v-if="editor.mode==='local'">
           <label>Código IBGE da UF<input :value="locationForEditor?.uf ? locationForEditor.state + ' · ' + locationForEditor.uf : 'Preencha a UF no cadastro do estabelecimento'" readonly/></label>
+          <template v-if="locationForEditor?.uf==='29'">
+            <label class="monitor-switch"><input type="checkbox" v-model="editor.nfce.enabled">NFC-e Bahia · obter XML por chave</label>
+            <div v-if="editor.nfce.enabled" class="form-grid"><label>Motor<select v-model="editor.nfce.engine"><option value="auto">Automático</option><option value="http">HTTP com A1</option><option value="browser">Navegador da estação</option></select></label>
+              <label>Intervalo mínimo (s)<input v-model.number="editor.nfce.min_interval_seconds" type="number" min="5" max="3600" required></label>
+              <label>Tentativas<input v-model.number="editor.nfce.max_attempts" type="number" min="1" max="10" required></label>
+              <label>Limite de XMLs pendentes (MiB)<input type="number" min="8" max="512" step="any" :value="editor.nfce.max_pending_bytes/1048576" @input="editor.nfce.max_pending_bytes=Math.round(Number($event.target.value)*1048576)" required></label></div>
+          </template>
           <div class="section-label">Serviços consultados no computador</div><div class="monitor-choices"><label v-for="s in data.services" :key="s">
             <input v-model="editor.services" type="checkbox" :value="s"/>{{s==='NFS-e'?'NFS-e nacional':s}}</label></div>
           <label class="monitor-check"><input v-model="editor.science" type="checkbox"/>Registrar Ciência da Emissão ao receber resumo elegível de NF-e</label>

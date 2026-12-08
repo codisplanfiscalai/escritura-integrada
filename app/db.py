@@ -216,6 +216,8 @@ class Database:
             from .sync_agent import DDL as sync_schema
             from .monitor_settings import DDL as monitor_schema
             conn.executescript(assisted_schema + ibs_schema + intake_schema + sync_schema + monitor_schema)
+            from .migration_nfce_downloads import migrate as migrate_nfce_downloads
+            migrate_nfce_downloads(conn)
             conn.execute("INSERT OR IGNORE INTO meta(key,value) VALUES('schema_version','1')")
             from .migrations import migrate
             migrate(conn)

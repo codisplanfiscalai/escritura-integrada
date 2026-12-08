@@ -19,7 +19,7 @@ public sealed class CollectorService : ServiceBase
     Task? worker;
     string[] watched = [];
     public CollectorService() { ServiceName = NameInWindows; CanShutdown = true; AutoLog = false; }
-    protected override void OnStart(string[] args) => worker = Task.Run(() => Run(stopping.Token));
+    protected override void OnStart(string[] args) => worker = Task.WhenAll(Task.Run(() => Run(stopping.Token)), Task.Run(() => RunNfce(stopping.Token)));
     protected override void OnShutdown() => StopWorker();
     protected override void OnStop()
     {
@@ -33,8 +33,47 @@ public sealed class CollectorService : ServiceBase
     }
     void Log(string message)
     {
-        history.Insert(0, DateTime.Now.ToString("dd/MM HH:mm:ss") + "  " + message);
-        if (history.Count > 250) history.RemoveAt(250);
+        lock(history)
+        {
+            history.Insert(0, DateTime.Now.ToString("dd/MM HH:mm:ss") + "  " + message);
+            if (history.Count > 250) history.RemoveAt(250);
+        }
+    }
+    List<string> HistorySnapshot() { lock(history) return [..history]; }
+    async Task RunNfce(CancellationToken ct)
+    {
+        var runners=new Dictionary<string,NfceKeyWorker>();
+        var previous=new Dictionary<string,string?>();
+        while(!ct.IsCancellationRequested)
+        {
+            try
+            {
+                if(!File.Exists(PauseFile))
+                {
+                    List<Saved> profiles;
+                    using(await Settings.Lock(ct)) profiles=Settings.Load();
+                    foreach(var profile in profiles)
+                    {
+                        if(!runners.TryGetValue(profile.Key,out var collector)) runners[profile.Key]=collector=new(Settings.Home,Settings.Certificate);
+                        try
+                        {
+                            var info=await collector.Tick(new(profile.Profile,profile.QueueFile,profile.Token),ct);
+                            if(info!=null && previous.GetValueOrDefault(profile.Key)!=info) Log("NFC-e BA • "+info);
+                            previous[profile.Key]=info;
+                        }
+                        catch(Exception ex) when(!ct.IsCancellationRequested)
+                        {
+                            string info=ex is Backoff ? "Aguardando intervalo do Escriture." : "Falha na comunicação ou na guarda local.";
+                            if(previous.GetValueOrDefault(profile.Key)!=info) Log("NFC-e BA • "+info);
+                            previous[profile.Key]=info;
+                        }
+                    }
+                }
+            }
+            catch(OperationCanceledException) when(ct.IsCancellationRequested) { break; }
+            catch(Exception) when(!ct.IsCancellationRequested) { Log("NFC-e BA • Perfis temporariamente indisponíveis."); }
+            try { await Task.Delay(TimeSpan.FromSeconds(30),ct); } catch(OperationCanceledException) when(ct.IsCancellationRequested) { break; }
+        }
     }
     void Watch(List<Saved> profiles)
     {
@@ -119,7 +158,7 @@ public sealed class CollectorService : ServiceBase
                 using var timer = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timer.CancelAfter(TimeSpan.FromSeconds(30));
                 var nextCycle = changes.Reader.ReadAsync(timer.Token).AsTask();
-                try { await PublishActivity(new ServiceSnapshot(state, files, history), nextCycle, timer.Token); }
+                try { await PublishActivity(new ServiceSnapshot(state, files, HistorySnapshot()), nextCycle, timer.Token); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
                     Log("Falha ao atualizar o arquivo de atividade: " + ex.Message);

@@ -62,6 +62,15 @@ public partial class MainWindow : Window
         Local.IsChecked = true; AutoScience.IsChecked = true; Certificates.SelectedIndex = -1;
         foreach (var box in ServiceBoxes) box.IsChecked = false;
     }
+    void CheckNfceCertificate(object sender, RoutedEventArgs args)
+    {
+        if (Profiles.SelectedItem is not Saved p) { NfceHealth.Text="Selecione a instalação em Empresas e fontes."; return; }
+        try {
+            using var cert=Settings.Certificate(p.Profile.Certificate);
+            var health=NfceKeyWorker.CheckCertificate(cert);
+            NfceHealth.Text=health=="ready" ? "A1 acessível nesta sessão. Transporte SVRS aguardando validação." : "O certificado selecionado não está disponível para uso nesta sessão.";
+        } catch (Exception) { NfceHealth.Text="O certificado ou a chave privada está indisponível nesta conta do Windows."; }
+    }
     void NewProfile(object sender, RoutedEventArgs args) { Profiles.SelectedIndex = -1; Clear(); }
     void SelectProfile(object sender, SelectionChangedEventArgs args)
     {

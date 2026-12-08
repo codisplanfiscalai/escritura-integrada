@@ -191,6 +191,8 @@
                 <Border Style="{StaticResource Card}">
                     <DockPanel>
                         <TextBlock DockPanel.Dock="Top" Text="Atividade do monitor" Style="{StaticResource Section}"/>
+                        <Button DockPanel.Dock="Top" HorizontalAlignment="Left" Click="CheckNfceCertificate" Content="NFC-e BA · Verificar A1 da estação"/>
+                        <TextBlock DockPanel.Dock="Top" x:Name="NfceHealth" TextWrapping="Wrap"/>
                         <ListBox x:Name="Activity" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Auto"/>
                     </DockPanel>
                 </Border>
