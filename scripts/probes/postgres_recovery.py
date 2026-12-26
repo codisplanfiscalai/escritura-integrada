@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import uuid
+from zipfile import ZipFile
 
 import psycopg
 from psycopg import sql
@@ -19,7 +20,35 @@ from app.db import Database
 from app.business import BusinessCore
 from app.integrations import Integrations
 from app.postgres_operational import OperationalDatabase, PostgresSettings, MODEL
-from app.postgres_transfer import migrate_sqlite, capture, restore_new, data_digest
+from app.postgres_transfer import MAX_BYTES, migrate_sqlite, capture, restore_new, data_digest
+
+
+def check_logical_limit(db, folder):
+    if MAX_BYTES != 512 * 1024 * 1024:
+        raise AssertionError('Unexpected logical backup limit')
+    bounded = folder / 'bounded.zip'
+    try:
+        capture(db, bounded)
+    except ValueError as error:
+        if 'limite' not in str(error):
+            raise
+    else:
+        raise AssertionError('512 MiB logical limit was not enforced')
+    if os.path.lexists(bounded):
+        raise AssertionError('Failed capture left a partial archive on disk')
+
+    # Failed captures clean up their own output. Simulate an older interrupted
+    # export independently so the restore path still validates a real ZIP.
+    partial = folder / 'incomplete.zip'
+    with ZipFile(partial, 'x') as archive:
+        archive.writestr('stored_files.jsonl', b'')
+    try:
+        restore_new(db, partial)
+    except ValueError as error:
+        if 'Conteúdo/tamanho de backup inválido' not in str(error):
+            raise
+    else:
+        raise AssertionError('Incomplete backup was accepted')
 
 
 def main():
@@ -63,13 +92,7 @@ def main():
                     content=n.to_bytes(4,'big')+b'x'*(1024*1024-4)
                     conn.execute('INSERT INTO stored_files(company_id,year,category,filename,sha256,content,created_at,created_by) VALUES(?,?,?,?,?,?,?,?)',
                         (cid,2026,'originals',f'synthetic-{n}.bin',hashlib.sha256(content).hexdigest(),content,'2026-11-18T00:00:00Z','synthetic'))
-            partial=folder/'bounded.zip'
-            try:capture(db,partial)
-            except ValueError as error:assert 'limite' in str(error)
-            else:raise AssertionError('512 MiB logical limit was not enforced')
-            try:restore_new(db,partial)
-            except (ValueError,KeyError):pass
-            else:raise AssertionError('Incomplete backup was accepted')
+            check_logical_limit(db, folder)
             archive=folder/'native.dump'
             with archive.open('xb') as output:
                 archive.chmod(0o600)

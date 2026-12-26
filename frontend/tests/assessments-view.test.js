@@ -30,3 +30,22 @@ test('só saldo pede confirmação, cancela preservando bases e nunca exclui doc
   await v.close();assert.equal(v.show.value,false);assert.equal(h.state.editor,null);
  }finally{h.dispose();}
 });
+test('bimestre RTC permite memória de teste e não oferece finalização exigível',async()=>{
+ const h=await mount(),v=h.view;
+ try{
+  v.competence.value='2027-01';v.tax.value='cbs';
+  assert.equal(v.rtcTestPeriod.value,true);
+  assert.equal(v.rtcTestOnly('2027-02','IBS'),true);
+  assert.equal(v.rtcTestOnly('2027-03','cbs'),false);
+  assert.equal(v.rtcTestOnly('2027-01','pis'),false);
+  await v.finalize({id:18,tax:'cbs',snapshot:{period:'2027-01',rtc_transition:{simulation_only:true}}});
+  assert.equal(h.questions.length,0);assert.equal(h.calls.length,0);
+  const a=v.open();assert.equal(h.calls.length,1);
+  h.pending.shift().resolve({simulation_only:true,carry_credit_cents:0});await a;
+  Object.assign(v.form.value,{source:'Comunicado de 23/12',responsible:'Teste',no_movement_confirmed:true});
+  const calc=v.confer();h.pending.shift().resolve({snapshot:{rtc_transition:{simulation_only:true},payable_cents:0,carry_credit_cents:0},fingerprint:'sim',coverage:{fingerprint:'inv'}});await calc;
+  const save=v.save();assert.equal(h.calls.at(-1).options.body.preview_fingerprint,'sim');
+  h.pending.shift().resolve({id:19,snapshot:{period:'2027-01',tax:'cbs',rtc_transition:{simulation_only:true}}});await save;
+  assert.equal(v.detail.value.snapshot.rtc_transition.simulation_only,true);
+ }finally{h.dispose();}
+});

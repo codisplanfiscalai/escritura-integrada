@@ -6,7 +6,11 @@ import {api,can,scope,state,navigate} from '../lib/workspace';
 const props=defineProps({env:String,period:String});
 const postingLabel={pending:'Escrituração na fila',booked:'Escriturado',existing:'Já escriturado',review:'Conferência fiscal'};
 const batches=ref([]),detail=ref(null),selected=ref([]),message=ref(''),offset=ref(0),busy=ref(false);
-const selectedKey=ref(''), reading=ref(false), detailHeading=ref(null);
+const selectedKey=ref(''), reading=ref(false), detailHeading=ref(null), queueMode=ref('context'), sourceOrigin=ref('all');
+const originLabel={'ERP':'ERP / API','Agente':'Monitor / Agente','NF-Stock':'NF-Stock'};
+const environmentLabel={documental:'Recepção documental', 'beta-producao':'BETA · documentos reais', 'piloto-producao-restrita':'PILOTO · teste'};
+function canPrepare(file){return file.preparation_allowed===true&&file.competence===props.period&&!['booked','existing'].includes(file.automatic_posting?.status)&&(queueMode.value==='documental'||props.env==='beta-producao');}
+function changeQueue(){offset.value=0;refresh();}
 const units=ref([]),unit=ref(null),token=ref('');
 let generation=0;
 async function loadUnits(){
@@ -21,7 +25,7 @@ async function issue(){
 async function refresh(){
  const rev=++generation; detail.value=null;selectedKey.value='';reading.value=false;selected.value=[];message.value='';batches.value=[];
  if(!state.companyId)return;
- try{const data=await api(scope('/assisted/inbox?'+new URLSearchParams({env:props.env,offset:offset.value})));if(rev===generation)batches.value=data;}catch(e){if(rev===generation)message.value=e.message}
+ try{const data=await api(scope('/assisted/inbox?'+new URLSearchParams({env:queueMode.value==='documental'?'documental':props.env,offset:offset.value,origin:sourceOrigin.value})));if(rev===generation)batches.value=data;}catch(e){if(rev===generation)message.value=e.message}
 }
 watch(()=>[state.companyId,props.env,props.period],()=>{offset.value=0;token.value='';unit.value=null;units.value=[];refresh()},{immediate:true});
 async function open(key){
@@ -48,7 +52,11 @@ async function run(mode){
 <template>
   <section class="rtc-workbench-head rtc-panel-heading">
     <div><h2>Recepção de integrações</h2><p class="rtc-note">Acompanhe a entrada e o processamento de arquivos enviados ao Escritura.</p></div>
-    <button class="button small" type="button" @click="refresh"><Icon name="refresh" :size="14"/> Atualizar</button>
+    <div class="rtc-inline-actions">
+      <label>Fila de recepção<select v-model="queueMode" @change="changeQueue"><option value="context">Ambiente selecionado + documental</option><option value="documental">Somente recepção documental (ERP / Monitor)</option></select></label>
+      <label>Origem<select aria-label="Origem da recepção" v-model="sourceOrigin" @change="changeQueue"><option value="all">Todas</option><option v-for="(name,id) in originLabel" :key="id" :value="id">{{name}}</option></select></label>
+      <button class="button small" type="button" @click="refresh"><Icon name="refresh" :size="14"/> Atualizar</button>
+    </div>
   </section>
   <details v-if="can('system.integrations','create')" class="panel rtc-credential"
     @toggle="e=>{if(e.target.open)loadUnits();else token=''}">
@@ -64,13 +72,13 @@ async function run(mode){
   <div class="rtc-workbench rtc-inbox">
     <section class="panel rtc-queue">
       <header class="rtc-block-heading"><h3>Fila de lotes</h3></header>
-      <p v-if="!batches.length" class="rtc-empty">Nenhum lote neste ambiente.</p>
+      <p v-if="!batches.length" class="rtc-empty">Nenhum lote nesta fila.</p>
       <ul class="rtc-picker">
         <li v-for="batch in batches" :key="batch.protocol">
           <button type="button" :aria-current="selectedKey === batch.protocol ? 'true' : undefined" @click="open(batch.protocol)">
             <strong>{{ batch.filename }}</strong>
             <span class="badge rtc-status" :data-tone="['erro','rejeitado'].includes(batch.state) ? 'exception' : 'neutral'">{{ batch.state }}</span>
-            <small>{{ batch.origin }} · {{ dateTime(batch.created) }}</small>
+            <small>{{ originLabel[batch.origin] || batch.origin }} · {{ batch.establishment }} · {{ environmentLabel[batch.env] || batch.env }} · {{ dateTime(batch.created) }}</small>
           </button>
         </li>
       </ul>
@@ -85,7 +93,8 @@ async function run(mode){
         <a v-if="can('fiscal.imports','export')" class="text-button" :href="'/api'+scope('/assisted/inbox/'+detail.protocol+'/original')" download>Baixar original</a>
       </header>
       <dl class="rtc-flow-values">
-        <div><dt>Origem</dt><dd>{{ detail.origin }}</dd></div>
+        <div><dt>Origem</dt><dd>{{ originLabel[detail.origin] || detail.origin }}</dd></div>
+        <div><dt>Modo do lote</dt><dd>{{ environmentLabel[detail.env] || detail.env }}</dd></div>
         <div><dt>Recebido em</dt><dd>{{ dateTime(detail.created) }}</dd></div>
         <div><dt>Processamento</dt><dd>{{ detail.state }}</dd></div>
         <div><dt>Estabelecimento</dt><dd>{{ detail.establishment }}</dd></div>
@@ -104,12 +113,13 @@ async function run(mode){
         <li v-for="file in detail.files" :key="file.position">
           <div class="rtc-panel-heading">
             <label class="rtc-inline-check">
-              <input type="checkbox" v-model="selected" :value="file.position" :disabled="file.state!=='disponivel'||['booked','existing'].includes(file.automatic_posting?.status)||file.competence!==period||env!=='beta-producao'"> {{ file.filename }}
+              <input type="checkbox" v-model="selected" :value="file.position" :disabled="!canPrepare(file)"> {{ file.filename }}
             </label>
             <a v-if="can('fiscal.imports','export')" class="text-button" :href="'/api'+scope('/assisted/inbox/'+detail.protocol+'/original?position='+file.position)" download>Baixar arquivo</a>
           </div>
-          <p class="rtc-note">{{ [file.layout, file.version, file.competence].filter(Boolean).join(' · ') }}</p>
+          <p class="rtc-note">{{ [file.layout, file.version, file.competence, file.document_environment ? environmentLabel[file.document_environment] : null].filter(Boolean).join(' · ') }}</p>
           <p>{{ postingLabel[file.automatic_posting?.status] || file.detail || file.state }}</p>
+          <p v-if="file.document_environment==='piloto-producao-restrita'" class="rtc-note">XML de teste: preservado para consulta, sem escrituração.</p>
           <p v-if="file.automatic_posting?.reason" class="rtc-note">{{file.automatic_posting.reason}}</p>
           <details v-if="file.calculated?.length">
             <summary>Cálculo do Escritura por item</summary>

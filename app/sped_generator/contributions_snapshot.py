@@ -11,6 +11,7 @@ from fastapi.responses import Response
 from ..core import DomainError, company_row, digest, pack, period as validate_period
 from ..fiscal_series import settings as series_settings
 from ..permissions import effect
+from ..rtc_calendar import transition_reference
 
 BASE_URL = 'https://www.gov.br/sped/pt-br/assuntos/escrituracoes-digitais/efd-contribuicoes/'
 REFERENCE = {
@@ -31,6 +32,38 @@ REFERENCE = {
          'pages_reviewed': [1]},
     ],
 }
+
+
+RTC_2027_CALENDAR_REFERENCE = {
+    'adis': ['8053', '8071'], 'decision_date': '2026-12-21',
+    'affected_periods': ['2027-01', '2027-02'],
+    'new_collection_start': '2027-03-01',
+    'subject_to_plenary_referendum': True,
+    'url': 'https://www.gov.br/agu/pt-br/comunicacao/noticias/ministro-toffoli-homologa-acordo-e-adia-inicio-da-reforma-tributaria/',
+}
+
+
+
+def opening_stock_reference(competence):
+    """A documentary checklist, not a claim by this company or a PGE result."""
+    source = next(source for source in REFERENCE['sources'] if source['id'] == 'nt13-2026')
+    return {
+        'status': 'reference_only',
+        'source': deepcopy(source) | {'pages_reviewed': [9, 10, 13, 14]},
+        'documented_period_window': {'first': '2027-01', 'last': '2027-06'},
+        'period_in_documented_window': '2027-01' <= competence <= '2027-06',
+        'opening_stock_date': '2027-01-01',
+        'filing_deadline_in_reference': '2027-06-30',
+        'preparation_record': 'F150',
+        'preparation_single_filing': True,
+        'before_transmission_return': {'record': 'F150', 'field': '04',
+                                      'field_name': 'EST_IMP'},
+        'after_transmission_return': 'cbs_assisted_assessment_instructions',
+        'pge_summary': {'record': '1980', 'nature': '18', 'generated_by_pge': True},
+        'company_eligibility': None, 'opening_stock_base': None,
+        'credit_amount': None, 'filing_receipt': None,
+        'pge_support_verified': False, 'credit_observed_in_assisted_assessment': None,
+    }
 
 
 def observed_fields(document):
@@ -81,7 +114,7 @@ def contributions_snapshot(core, cid, competence):
             stored = core._document_values(row, digits)
             names = ('id', 'company_id', 'version', 'period', 'direction', 'model', 'number',
                      'series', 'declared_series', 'key', 'issue_date', 'posting_date', 'movement_date',
-                     'status', 'document_state', 'book_cancellation', 'source', 'source_hash',
+                     'status', 'document_state', 'book_cancellation', 'service_event_without_movement', 'source', 'source_hash',
                      'cfop_perspective', 'document_type', 'taxes', 'raw_fields', 'items', 'import_posting')
             document = {key: deepcopy(stored[key]) for key in names if key in stored}
             document['stored_total_cents'] = str(row['total_cents'])
@@ -107,6 +140,17 @@ def contributions_snapshot(core, cid, competence):
             warn('PERIOD_OUTSIDE_REVIEWED_SLICE', 'Dados exportados; a matriz deste diagnóstico foi confrontada para novembro/2026. Não se aplica o leiaute automaticamente a outro período.')
         if competence >= '2027-01':
             warn('TRANSITION_2027_NOT_IMPLEMENTED', 'NT13 prevê finalidades específicas após 2026; este diagnóstico não implementa transição CBS nem presume extinção de todos os fluxos.')
+        if competence in RTC_2027_CALENDAR_REFERENCE['affected_periods']:
+            warnings.append({
+                'code': 'RTC_2027_PRIOR_REGIME_CONTINUES',
+                'message': ('A decisão de 21/12/2026, com efeito imediato e sujeita a referendo, mantém '
+                            'PIS/Pasep e Cofins em janeiro e fevereiro de 2027. IBS/CBS permanece em teste, '
+                            'sem recolhimento, conforme comunicado de 23/12. Créditos elegíveis de PIS/Cofins '
+                            'dependem da regulamentação para apropriação na CBS. Este arquivo não apura '
+                            'essas contribuições nem confirma alterações de data-base, janela ou entrega do F150.'),
+                'blocking_export': False,
+                'reference': deepcopy(RTC_2027_CALENDAR_REFERENCE) | {'bulletin':transition_reference()},
+            })
         if not documents:
             warn('NO_STORED_DOCUMENTS', 'Nenhum documento armazenado nessa competência; isto não atesta ausência de movimento ou dispensa da obrigação.')
         if any(not d['tax_evidence']['fields'] for d in documents):
@@ -130,6 +174,8 @@ def contributions_snapshot(core, cid, competence):
             'source_semantic_validation_performed': False, 'generates_efd': False,
             'official_program_validated': False, 'warnings': warnings,
         }
+        if competence >= '2027-01':
+            snapshot['opening_stock_reference'] = opening_stock_reference(competence)
         from ..accounting_responsibility import responsibility_snapshot
         responsibility = responsibility_snapshot(conn, cid)
         if responsibility:

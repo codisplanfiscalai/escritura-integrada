@@ -123,3 +123,27 @@ class TrialBalanceTests(unittest.TestCase):
         r=self.report('&account_ids='+str(self.parent))
         self.assertEqual([self.aid['3']],[x['account_id'] for x in r['rows'] if x['analytical']])
         self.assertEqual(12345,next(x for x in r['rows'] if x['account_id']==self.parent)['closing_cents'])
+
+    def test_compact_synthetic_prefix_respects_explicit_mask_and_selection(self):
+        import json
+        self.seed()
+        with self.core.db.transaction() as c:
+            c.execute("INSERT INTO account_plan_properties(company_id,properties_json,extras_json) VALUES(?,?,'{}') ON CONFLICT(company_id) DO UPDATE SET properties_json=excluded.properties_json",
+                      (self.a['id'],json.dumps({'mask':'#.#.##.##.##.##'})))
+            c.execute("UPDATE accounts SET classifier='110101' WHERE id=?",(self.parent,))
+            c.execute("UPDATE accounts SET classifier='110102' WHERE id=?",(self.aid['5'],))
+        query='&account_ids='+str(self.parent)
+        report=self.report(query)
+        self.assertEqual([self.aid['3']],[r['account_id'] for r in report['rows'] if r['analytical']])
+        summary=next(r for r in report['rows'] if r['account_id']==self.parent)
+        self.assertEqual((12345,0),(summary['debit_cents'],summary['credit_cents']))
+        self.assertEqual(12345,report['totals']['closing_cents'])
+        self.assertEqual(0,self.report()['totals']['closing_cents'])
+        response=self.client.get(self.scope('/business-reports/ledger?start=2026-11-01&end=2026-11-30'+query))
+        self.assertEqual(200,response.status_code,response.text)
+        self.assertEqual([self.aid['3']],[r['account_id'] for r in response.json()['rows']])
+        self.assertEqual('5',response.json()['rows'][0]['counterpart'])
+        csv=self.client.get(self.scope('/business-reports/trial-balance?start=2026-11-01&end=2026-11-30'+query+'&format=csv'))
+        self.assertEqual(200,csv.status_code)
+        self.assertIn('GRUPO SINTETICO',csv.text)
+        self.assertEqual('110101',next(a for a in self.core.accounts(self.a['id']) if a['id']==self.parent)['classifier'])

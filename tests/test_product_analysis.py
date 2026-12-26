@@ -182,7 +182,7 @@ class ProductAnalysisTests(unittest.TestCase):
         self.book("EF", "XXCC", "Beta", "2027-01-05", 2, 300, mid=int(sku))
         self.activate(self.a["id"], "2026-12")
         filters = {"start": "2026-12", "end": "2026-12", "suppliers": ["Beta"]}
-        args = dict(filters, target="2027-01")
+        args = dict(filters, target="2027-03")
         partial = self.get("/automatic-pricing", **args).json()["rows"][0]
         self.assertEqual(
             ("60", "20"), (partial["inputs"]["current_price"], partial["inputs"]["unit_cost"])
@@ -335,7 +335,7 @@ class ProductAnalysisTests(unittest.TestCase):
         premise = dict(
             sku=str(sku),
             supplier="Beta",
-            target="2027-01",
+            target="2027-03",
             current_price="35",
             target_margin="10",
             inside="0",
@@ -379,6 +379,93 @@ class ProductAnalysisTests(unittest.TestCase):
         self.assertEqual(
             [], self.client.get(self.scope("/product-analysis/scenarios", self.b["id"])).json()
         )
+
+    def test_cartilha_pricing_transition_and_fixed_expense(self):
+        sku = self.product("CARTILHA")
+        self.book("PC", "CARTILHA", "Alfa", "2026-11-01", 1, "70", mid=sku)
+        self.book("VC", "CARTILHA", "Cliente", "2026-11-02", 1, "100", "5102", mid=sku)
+        self.control("policy", master_id=sku, **{"from":"2026-11"}, purchase_credit="0", tax_rate="0", expense_rate="0")
+        premises = dict(sku=str(sku), current_price="100", unit_cost="70", target_margin="20",
+                        inside="0", ibs="0.10", cbs="10.40", taxable="100", expense="0",
+                        fixed_expense="10", commission="0", basis="operation",
+                        commission_basis="operation", regime="regular", buyer_credit="100")
+        def rows(r):
+            return {v["component"]:(v["keep_cents"],v["preserve_cents"]) for v in r["rows"]}
+        with self.core.db.read() as c:
+            before = tuple(c.execute("SELECT COUNT(*) FROM "+t+" WHERE company_id=?", (self.a["id"],)).fetchone()[0] for t in ("documents","journals"))
+        for target in ("2027-01","2027-02"):
+            result = self.get("/projection", target=target, **premises).json()
+            self.assertTrue(result["rtc_test_period"])
+            self.assertEqual({"keep":1050,"preserve":1050}, result["test_highlight_cents"])
+            r=rows(result)
+            self.assertEqual((10000,10000),r["Total ao cliente"])
+            self.assertEqual((0,0),r["IBS e CBS por fora"])
+            self.assertEqual((0,0),r["Crédito estimado do cliente"])
+            self.assertEqual((2000,2000),r["Margem por unidade"])
+            self.assertEqual((1000,1000),r["Despesas e comissões"])
+        changed = self.get("/projection", target="2027-02", **(premises|{"cbs":"4.16","ibs":"0.04"})).json()
+        self.assertEqual({"keep":420,"preserve":420}, changed["test_highlight_cents"])
+        self.assertNotEqual(result["preview_hash"],changed["preview_hash"])
+        self.post("/product-analysis/scenarios",dict(filters=self.period,premises=premises|{"target":"2027-02","cbs":"4.16","ibs":"0.04"},preview_hash=result["preview_hash"],request_id=str(uuid4())),409)
+        january = self.get("/projection", target="2027-01", **(premises|{"inside":"3.65"})).json()
+        self.assertEqual((365,379),rows(january)["Tributos por dentro"])
+        self.assertEqual(1635,rows(january)["Margem por unidade"][0])
+        march = self.get("/projection", target="2027-03", **premises).json()
+        self.assertFalse(march["rtc_test_period"])
+        self.assertNotIn("test_highlight_cents",march)
+        r=rows(march)
+        self.assertEqual((9050,10000),r["Valor da operação"])
+        self.assertEqual((950,1050),r["IBS e CBS por fora"])
+        self.assertEqual((10000,11050),r["Total ao cliente"])
+        self.assertEqual((1050,2000),r["Margem por unidade"])
+        self.assertEqual((1000,1000),r["Despesas e comissões"])
+        profile = {k:premises[k] for k in ("regime","inside","ibs","cbs","taxable","expense","fixed_expense","commission","basis","commission_basis","buyer_credit")}
+        self.control("pricing",master_id=sku,**{"from":"2027-01"},margin_pct="20",**profile)
+        for target, cents in (("2027-01",10000),("2027-03",11050)):
+            item=self.get("/automatic-pricing",target=target,products=[str(sku)]).json()["rows"][0]
+            self.assertEqual(cents,item["suggested_cents"],item)
+            self.assertEqual("10",item["inputs"]["fixed_expense"])
+            self.assertEqual([],item["missing"])
+        auto=self.get("/automatic-pricing",target="2027-01",products=[str(sku)]).json()["rows"][0]
+        self.assertIn("não compõem o preço",auto["result"]["note"])
+        saved=self.post("/product-analysis/scenarios",dict(mode="automatic",filters=self.period|{"products":[str(sku)]},
+            premises={"sku":str(sku),"target":"2027-01"},preview_hash=auto["result"]["preview_hash"],request_id=str(uuid4())),201)
+        self.assertTrue(saved["rtc_test_period"])
+        pdf=self.get("/reports/projection/pdf",scenario=saved["id"]).content
+        self.assertIn("não compõem o preço", " ".join(" ".join(p.extract_text() for p in PdfReader(io.BytesIO(pdf)).pages).split()))
+        # Legacy snapshots are never silently rewritten or relabelled as a current quote.
+        from app.core import pack
+        import json
+        old_key=str(uuid4())
+        old={k:v for k,v in saved.items() if k not in ("id","rtc_test_period","rtc_transition","test_highlight_cents")}
+        old["note"]="Simulação anterior"
+        historical=pack(old)
+        with self.core.db.transaction() as c:
+            c.execute("INSERT INTO operations(company_id,scope,key,request_hash,result_json,created_at) VALUES(?,?,?,?,?,?)",
+                (self.a["id"],"product-analysis-scenario-v1",old_key,"legacy",historical,old["created_at"]))
+        self.assertIn("Cenário histórico anterior",self.get("/scenarios/"+old_key).json()["note"])
+        self.assertIn("Cenário histórico anterior",next(r["name"] for r in self.get("/scenarios").json() if r["id"]==old_key))
+        with self.core.db.read() as c:
+            self.assertEqual(old,json.loads(c.execute("SELECT result_json FROM operations WHERE company_id=? AND scope=? AND key=?",
+                (self.a["id"],"product-analysis-scenario-v1",old_key)).fetchone()[0]))
+        with self.core.db.read() as c:
+            after = tuple(c.execute("SELECT COUNT(*) FROM "+t+" WHERE company_id=?", (self.a["id"],)).fetchone()[0] for t in ("documents","journals"))
+        self.assertEqual(before,after)
+
+    def test_supplier_comparison_uses_reviewed_unit_credit_and_unknown(self):
+        sku=self.product("COMPARATIVO")
+        for i,(name,gross,credit) in enumerate([("A zero","110.50","0"),("A parcial","110.50","5"),("A empate","110.50","6.50"),
+            ("A integral","110.50","10.50"),("B","104","0"),("Sem evidência","100",None)]):
+            doc=self.book("COMP"+str(i),"COMPARATIVO",name,"2026-11-01",1,gross,mid=sku)
+            if credit is not None:
+                self.control("evidence",document_id=doc["id"],position=1,document_version=doc["version"],credit=credit)
+        self.book("CV","COMPARATIVO","Cliente","2026-11-02",1,120,"5102",mid=sku)
+        result=self.get("/automatic-pricing",target="2027-03",products=[str(sku)]).json()["rows"][0]
+        vendors={x["name"]:x for x in result["suppliers"]}
+        for name, expected in (("A zero",11050),("A parcial",10550),("A empate",10400),("A integral",10000),("B",10400),("Sem evidência",None)):
+            self.assertEqual(expected,vendors[name]["net_cents"])
+        self.assertIsNone(vendors["Sem evidência"]["credit_cents"])
+        self.assertEqual(650,vendors["A empate"]["credit_cents"])
 
     def test_returns_coverage_and_conflicting_edits(self):
         sku = self.product()

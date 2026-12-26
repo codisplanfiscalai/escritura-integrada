@@ -11,6 +11,7 @@ from .permissions import effect
 from .product_analysis import Analysis, COLUMNS, PURCHASE, REPORTS, params
 from .product_analysis_data import records, save_record
 from .product_pricing import AutomaticPricing
+from .rtc_calendar import rtc_test_only
 from .report_exports import export_report
 
 ROUTINE = "fiscal.product_analysis"
@@ -43,6 +44,15 @@ def scenario_record(conn, cid, key):
     return json.loads(item["result_json"])
 
 
+def scenario_display_note(s):
+    # Historical saved simulations retain their exact original values. A
+    # pre-calendar snapshot must not be mistaken for a current cash price.
+    if rtc_test_only(s.get("premises", {}).get("target"), "cbs") and s.get("rtc_test_period") is not True:
+        return ("Cenário histórico anterior à adequação do calendário: não usar como preço efetivo "
+                "de janeiro/fevereiro de 2027. Recalcule. " + s["note"])
+    return s["note"]
+
+
 def build_export(core, cid, kind, format, raw):
     with core.db.read(snapshot=True) as conn:
         effect(conn, cid, ROUTINE, "read")
@@ -53,7 +63,7 @@ def build_export(core, cid, kind, format, raw):
 
             s = scenario_record(conn, cid, raw.get("scenario", ""))
             rows = s["rows"]
-            note = s["note"]
+            note = scenario_display_note(s)
             f = s["filters"] | {"premissas": s["premises"], "gerado_em": s["created_at"]}
             start, end = s["start"], s["end"]
             name = company_row(conn, cid)["name"]
@@ -332,7 +342,7 @@ def register(app, core, actor):
                 (cid, SCENARIOS),
             )
             return [
-                {"id": r["key"], "name": s["note"], "date": s["created_at"]}
+                {"id": r["key"], "name": scenario_display_note(s), "date": s["created_at"]}
                 for r in entries
                 for s in [json.loads(r["result_json"])]
             ]
@@ -341,7 +351,8 @@ def register(app, core, actor):
     def stored(cid: int, key: str):
         with core.db.read(snapshot=True) as conn:
             effect(conn, cid, ROUTINE, "read")
-            return scenario_record(conn, cid, key)
+            s = scenario_record(conn, cid, key)
+            return s | {"note": scenario_display_note(s)}
 
     @app.get(base + "/automatic-pricing")
     def automatic_pricing(
@@ -373,7 +384,7 @@ def register(app, core, actor):
             raw = query_args(request)
             a = Analysis(conn, cid, params(raw), pricing=True)
             s = a.projection({k: v for k, v in raw.items() if k in SCENARIO_FIELDS})
-            return s | {"preview_hash": digest(s["rows"] + [s["impact_cents"], s["note"]])}
+            return s | {"preview_hash": digest(s)}
 
     @app.post(base + "/scenarios", status_code=201)
     def save_scenario(cid: int, request: Request, payload: dict = Body(...)):
@@ -422,7 +433,7 @@ def register(app, core, actor):
             else:
                 a = Analysis(conn, cid, params(base_filters), pricing=True)
                 s = a.projection(premises)
-                expected = digest(s["rows"] + [s["impact_cents"], s["note"]])
+                expected = digest(s)
             if not expected or payload.get("preview_hash") != expected:
                 raise DomainError("A base mudou. Confira novamente o cenário.", 409)
             s.update(created_at=now(), actor=actor(request), filters=base_filters)
@@ -475,6 +486,7 @@ SCENARIO_FIELDS = {
     "ibs",
     "cbs",
     "expense",
+    "fixed_expense",
     "commission",
     "taxable",
     "basis",

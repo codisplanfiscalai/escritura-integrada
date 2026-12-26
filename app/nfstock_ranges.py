@@ -9,11 +9,11 @@ import secrets
 from threading import Lock
 from urllib.parse import urlencode
 
-from .core import DomainError, audit, now
+from .core import DomainError, audit, digest, now
 from .importers import _xml_tree
 from .intake import queue_original
 from .nfstock_archives import ARCHIVES, MEMBERS, remember_member
-from .nfstock import CONFIG, HOST, NO_XML, PAGE_SIZE, fetch_json, municipal_xml, original, parse_page, record, remember, xml_content
+from .nfstock import HOST, NO_XML, PAGE_SIZE, fetch_json, municipal_xml, original, parse_page, record, remember, xml_content
 
 SCOPE = 'nfstock-range-v1'
 ACTIVE = 'nfstock-range-active:'
@@ -116,8 +116,9 @@ class RangeJobs:
             'SELECT result_json FROM operations WHERE company_id=? AND scope=? ORDER BY key', (cid,SCOPE))]
 
     def lock(self, conn, cid):
-        conn.execute("UPDATE operations SET request_hash=request_hash WHERE company_id=? AND scope=? AND key='integration'",
-                     (cid,CONFIG))
+        # Match the global -> company lock order used by continuous collection
+        # and credential changes; authorization and archive writes are one decision.
+        self.service.lock_company(conn,cid)
 
     def save(self, conn, cid, job):
         remember(conn,cid,SCOPE,job['target'],job)
@@ -164,6 +165,7 @@ class RangeJobs:
                     clear_keys(conn,cid,job)
                     job.update(page=1,pending=[],linked=[],events=[],listed=0,snapshot=None,processed=job.get('before_window',0))
                     job.pop('event_for',None)
+                    job.pop('page_signature',None)
                 job.update(state='queued',uid=uid)
             elif action=='cancel' and job['state'] not in ('completed','cancelled'):
                 from .permissions import require
@@ -226,6 +228,23 @@ class RangeJobs:
                                  lease='',lease_until=0,updated=now())
                     self.save(conn,cid,saved)
 
+    @staticmethod
+    def event_reference(item):
+        event = item.get('evento_cancelamento') if isinstance(item,dict) else None
+        return isinstance(event,dict) and bool(event.get('emissao') or event.get('url_download'))
+
+    @classmethod
+    def signature(cls, items):
+        # A renewal may legitimately change signed URLs. Compare the ordered
+        # document identities and fiscal metadata, not the expiring signatures.
+        def entry(item):
+            if not isinstance(item,dict):
+                return None
+            event = item.get('evento_cancelamento')
+            return [item.get('chave'),item.get('emissao'),item.get('status'),
+                    cls.event_reference(item),event.get('emissao') if isinstance(event,dict) else None]
+        return digest([entry(item) for item in items])
+
     def page_references(self, job, items):
         refs = {}
         for item in items:
@@ -248,7 +267,8 @@ class RangeJobs:
         if refs is None or refresh:
             page = self.service.remote(config,target,lookup=lambda crm,t,token:self.fetch_page(crm,t,token,job))
             total,pages,items = parse_page(page,job['page'])
-            if [total,pages]!=job['snapshot'] or not any(isinstance(i,dict) and i.get('chave')==key for i in items):
+            if ([total,pages]!=job['snapshot'] or self.signature(items)!=job.get('page_signature')
+                    or not any(isinstance(i,dict) and i.get('chave')==key for i in items)):
                 raise DomainError('A listagem do NF-Stock mudou. Retome a janela.',409,'nfstock_range_pagination')
             refs = self.page_references(job,items)
         return refs.get(key,(None,None))[1 if job.get('event_for') else 0]
@@ -261,9 +281,13 @@ class RangeJobs:
             return self.service.remote(config,target,lookup=lambda crm,t,token:self.fetch_page(crm,t,token,job))
         key = job['pending'][0]
         event = bool(job.get('event_for'))
-        if key in job.get('linked',[]) or event:
+        # Revalidate the complete staged page after process restart even when
+        # the original listing used a lookup by key rather than a signed URL.
+        url = self.listed_link(config,target,job,key)
+        if url or key in job.get('linked',[]) or event:
             for refresh in (False,True):
-                url = self.listed_link(config,target,job,key,refresh=refresh)
+                if refresh:
+                    url = self.listed_link(config,target,job,key,refresh=True)
                 if url:
                     try:
                         return self.service.hydrate(config,target,{'chave':key,'modelo':MODELS[job['model']],
@@ -337,11 +361,13 @@ class RangeJobs:
             job['pending'].append(key)
         refs = self.page_references(job,items)
         job['linked'] = [key for key,(url,_) in refs.items() if url]
-        job['events'] = [key for key,(_,event) in refs.items() if event]
+        job['events'] = [item['chave'] for item in items if self.event_reference(item)]
+        job['page_signature'] = self.signature(items)
         job['listed']+=len(items)
 
     def next_page(self, conn, cid, job):
         total,pages=job['snapshot']
+        job.pop('page_signature',None)
         if job['page']<pages:
             job['page']+=1
             return

@@ -5,7 +5,7 @@ from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
 from .core import DomainError, digest, money, period
-from .product_analysis import Analysis, SALES, total
+from .product_analysis import Analysis, SALES, total, PRICING_TEST_NOTE
 from .product_analysis_data import ZERO, cents, month_end
 
 LABELS = {
@@ -18,6 +18,7 @@ LABELS = {
     "cbs": "CBS por fora",
     "taxable": "Parcela tributável",
     "expense": "Despesas variáveis",
+    "fixed_expense": "Despesa fixa por unidade",
     "commission": "Comissão",
     "basis": "Base das despesas",
     "commission_basis": "Base da comissão",
@@ -41,7 +42,11 @@ class AutomaticPricing:
         for (sku, supplier), purchase in self.analysis.replacement_purchases.items():
             if supplier:
                 self.suppliers[sku].append(
-                    {"id": supplier, "name": purchase["partner_name"] or supplier}
+                    {"id": supplier, "name": purchase["partner_name"] or supplier,
+                     "date": purchase["date"],
+                     "gross_cents": cents(purchase["amount"] / purchase["qty"]),
+                     "net_cents": cents(purchase["purchase"] / purchase["qty"]) if purchase["purchase"] is not None else None,
+                     "credit_cents": cents(purchase["amount"] / purchase["qty"]) - cents(purchase["purchase"] / purchase["qty"]) if purchase["purchase"] is not None else None}
                 )
         self.profiles = {}
         for record in self.analysis.rules.values():
@@ -208,7 +213,7 @@ class AutomaticPricing:
                 apply("inside", policy["tax_rate"], "Projeção pela premissa histórica vigente")
             elif tax is not None and 0 <= tax <= revenue:
                 apply("inside", tax * 100 / revenue, "Projeção pela carga observada nas vendas")
-        if "expense" not in ins and Decimal(ins.get("commission", "0")) == 0:
+        if "expense" not in ins and Decimal(ins.get("commission", "0")) == 0 and Decimal(ins.get("fixed_expense", "0")) == 0:
             source = "Despesas variáveis consolidadas da premissa histórica"
             rate = policy.get("expense_rate")
             if rate is None and fees is not None and 0 <= fees <= revenue:
@@ -240,7 +245,7 @@ class AutomaticPricing:
             goal = (revenue - tax - fees) / quantity - base_cost
             apply("target_margin", goal, "Margem de referência estimada ao custo de reposição")
 
-        missing = [label for k, label in LABELS.items() if k not in ins and k != "buyer_credit"]
+        missing = [label for k, label in LABELS.items() if k not in ins and k not in ("buyer_credit", "fixed_expense")]
         result = None
         if not missing:
             try:
@@ -250,6 +255,7 @@ class AutomaticPricing:
         if result:
             result["note"] = (
                 f"{a.names[sku][0]} · {self.target} · {sources['unit_cost']} · {sources['target_margin']}."
+                + (PRICING_TEST_NOTE if result["rtc_test_period"] else "")
             )
             result["sources"] = sources
             result["mode"] = "automatic"

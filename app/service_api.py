@@ -75,6 +75,12 @@ def register(app,core,actor,check_period):
         check_period(request,payload.get('period'))
         return service_accounting.integrate(core,cid,uid(request),actor(request),payload,action=='confirm')
 
+    @app.post(base+'/event-without-movement')
+    def event_without_movement(cid:int,request:Request,payload:dict=Body(...)):
+        from .service_event_review import register as register_event
+        check_period(request,payload.get('period'))
+        return register_event(core,cid,uid(request),actor(request),payload)
+
     @app.post(base+'/correct')
     def correct(cid:int,request:Request,payload:dict=Body(...)):
         check_period(request,str(payload.get('date',''))[:7])
@@ -118,8 +124,17 @@ def register(app,core,actor,check_period):
             keys=[k for k in keys if k!='ref']
             writer=csv.writer(stream,delimiter=';');writer.writerow([LABELS.get(k,k) for k in keys])
             for r in rows:
-                writer.writerow(["'"+v if isinstance(v,str) and v.lstrip().startswith(('=','+','-','@')) else v
-                                 for v in (display(k,r.get(k)) if k.endswith('_cents') else r.get(k) for k in keys)])
+                fields=[]
+                for k in keys:
+                    value=r.get(k)
+                    # Centavos são formatados como número, inclusive no estorno.
+                    # A proteção de planilha vale para os campos de texto.
+                    if k.endswith('_cents'):
+                        value=display(k,value)
+                    elif isinstance(value,str) and value.lstrip().startswith(('=','+','-','@')):
+                        value="'"+value
+                    fields.append(value)
+                writer.writerow(fields)
             raw=stream.getvalue().encode('utf-8-sig');mime='text/csv'
         else:
             from .report_exports import export_report

@@ -1,6 +1,7 @@
 """Native optional export regression; all input is synthetic."""
 import base64
 import unittest
+from hashlib import sha256
 from pathlib import Path
 
 from app.core import DomainError
@@ -36,6 +37,19 @@ def records(payload, code):
     return [line[1:-1].split('|') for line in payload.decode().splitlines() if line.startswith(f'|{code}|')]
 
 
+def with_blank_source_lines(payload):
+    marker = b'|C100|1|0||65|'
+    return b'\r\n' + payload.replace(marker, b' \t\r\n\r\n' + marker)
+
+
+def assert_physical_source_lines(case, payload, trace):
+    lines = payload.decode('utf-8-sig').splitlines()
+    expected = [(i, sha256(line.encode()).hexdigest())
+                for i, line in enumerate(lines, 1) if line.startswith('|C100|1|0||65|')]
+    members = [member for group in trace for member in group['members']]
+    case.assertEqual(expected, [(m['source_line'], m['source_c100_sha256']) for m in members])
+
+
 class NativeExportTests(unittest.TestCase):
     def test_disabled_is_byte_identical_and_default_is_off(self):
         source = native_source()
@@ -60,6 +74,17 @@ class NativeExportTests(unittest.TestCase):
         self.assertFalse(result['official_pva_replacement'])
         self.assertTrue(result['warnings'])
         self.assertIn('NFCE 100 A 101; QTD 2', result['payload'].decode())
+
+    def test_physical_source_lines_not_shifted_when_blank_lines_are_ignored(self):
+        source = native_source()
+        reference = export(source, enabled=True)
+        for newline in (b'\r\n', b'\n', b'\r'):
+            with self.subTest(newline=newline):
+                original = b'\xef\xbb\xbf' + with_blank_source_lines(source).replace(b'\r\n', newline)
+                derived = export(original, enabled=True)
+                self.assertEqual(reference['payload'], derived['payload'])
+                assert_physical_source_lines(self, original, derived['trace'])
+                self.assertEqual(original, export(original, enabled=False)['payload'])
 
     def test_counters_references_and_closures(self):
         result = export(native_source(), enabled=True)['payload']
@@ -90,6 +115,34 @@ class NativeExportTests(unittest.TestCase):
         self.assertEqual(source, result['payload'])
         self.assertIn('filhos ainda', result['warnings'][0])
 
+    def test_native_record_limit_preserves_original_at_first_excess(self):
+        from app.importers import MAX_RECORDS
+
+        source = native_source()
+        visible = len(source.splitlines())
+        within = source + b'\r\n' + b'|9900|C100|2|\r\n'*(MAX_RECORDS-visible)
+        self.assertTrue(export(within, enabled=True)['consolidated'])
+        excess = within + b'|9900|C100|2|\r\n'
+        result = export(excess, enabled=True)
+        self.assertFalse(result['consolidated'])
+        self.assertEqual(excess, result['payload'])
+        self.assertEqual([], result['trace'])
+        self.assertIn(str(MAX_RECORDS), result['warnings'][0])
+        self.assertEqual(excess, export(excess)['payload'])
+
+    def test_native_line_limit_does_not_truncate_original(self):
+        from app.importers import MAX_LINE_CHARS
+
+        source = native_source()
+        # A preserved record, not an eligible NFC-e, still occupies a line.
+        within = source.replace(b'|C990|1|', b'|0450|' + b'x'*(MAX_LINE_CHARS-7) + b'|\r\n|C990|1|')
+        self.assertTrue(export(within, enabled=True)['consolidated'])
+        excess = within.replace(b'|0450|', b'|0450|x')
+        result = export(excess, enabled=True)
+        self.assertFalse(result['consolidated'])
+        self.assertEqual(excess, result['payload'])
+        self.assertIn(str(MAX_LINE_CHARS), result['warnings'][0])
+
     def test_company_period_duplicate_and_non_boolean_options(self):
         source = native_source()
         for payload, changes in [
@@ -103,7 +156,6 @@ class NativeExportTests(unittest.TestCase):
                         'competence': '2026-11', 'enabled': True} | changes))
 
     def test_reference_golden_bytes_for_six_synthetic_cases(self):
-        from hashlib import sha256
         expected = {
             ('consecutive', False): 'bfc854a4dfdf916aedbb8577dbf020dd4839c43e34f56d0f157b1e4e1838ce70',
             ('consecutive', True): 'bfc854a4dfdf916aedbb8577dbf020dd4839c43e34f56d0f157b1e4e1838ce70',
@@ -138,12 +190,30 @@ class NativeExportApiTests(unittest.TestCase):
     create_company = preview_tests.SpedGeneratorApiTests.create_company
     database_hash = preview_tests.SpedGeneratorApiTests.database_hash
 
-    def source_batch(self, raw=None):
+    def source_batch(self, raw=None, *, encoding=None):
         raw = raw if raw is not None else native_source(self.a['tax_id'])
         r = self.client.post(self.scope('/imports/preview'), json={'filename': 'sintetico.efd',
-            'period': '2026-11', 'content_base64': base64.b64encode(raw).decode()})
+            'period': '2026-11', 'content_base64': base64.b64encode(raw).decode(),
+            'options': {'encoding': encoding} if encoding else {}})
         self.assertEqual(200, r.status_code, r.text)
         return r.json(), raw
+
+    def test_http_record_limit_preserves_original_hash_and_state(self):
+        from unittest.mock import patch
+
+        batch, raw = self.source_batch()
+        self.assertTrue(batch['can_confirm'], batch['issues'])
+        before = self.database_hash()
+        with patch('app.sped_generator.native_export.MAX_RECORDS', 3):
+            response = self.client.post(self.scope('/sped-generator/consolidation-export'), json={
+                'period': '2026-11', 'import_id': batch['id'], 'consolidate_nfce': True})
+        self.assertEqual(200, response.status_code, response.text)
+        result = response.json()
+        self.assertFalse(result['consolidated'])
+        self.assertEqual(raw, base64.b64decode(result['content_base64']))
+        self.assertEqual(result['source_sha256'], result['result_sha256'])
+        self.assertIn('excede 3 registros', result['warnings'][0])
+        self.assertEqual(before, self.database_hash())
 
     def test_optional_internal_export_never_changes_import_or_movements(self):
         batch, raw = self.source_batch()
@@ -160,6 +230,56 @@ class NativeExportApiTests(unittest.TestCase):
         self.assertEqual(2, len(enabled.json()['trace'][0]['members']))
         self.assertEqual(before, self.database_hash())
         self.assertEqual([], self.core.documents(self.a['id']))
+
+    def test_export_api_resolves_each_member_to_real_line_of_preserved_original(self):
+        original = with_blank_source_lines(native_source(self.a['tax_id']))
+        batch, _ = self.source_batch(original)
+        self.assertTrue(batch['can_confirm'], batch['issues'])
+        before = self.database_hash()
+        response = self.client.post(self.scope('/sped-generator/consolidation-export'), json={
+            'period': '2026-11', 'import_id': batch['id'], 'consolidate_nfce': True})
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertTrue(response.json()['consolidated'])
+        assert_physical_source_lines(self, original, response.json()['trace'])
+        self.assertEqual(before, self.database_hash())
+
+    def test_source_raw_sha256_resolves_cp1252_and_utf8_bom_in_http(self):
+        text = native_source(self.a['tax_id']).decode().replace('|BETA|', '|BÉTA|')
+        text = text.replace('|C100|1|0||65|', '\r\n \t\r\n|C100|1|0|BÉTA|65|')
+        endpoint = self.scope('/sped-generator/consolidation-export')
+        derived = []
+        for encoding in ('cp1252', 'utf-8-sig'):
+            with self.subTest(encoding=encoding):
+                original = text.encode(encoding)
+                batch, _ = self.source_batch(original, encoding=encoding)
+                self.assertTrue(batch['can_confirm'], batch['issues'])
+                before = self.database_hash()
+                body = {'period': '2026-11', 'import_id': batch['id']}
+                response = self.client.post(endpoint, json=body | {'consolidate_nfce': True})
+                self.assertEqual(200, response.status_code, response.text)
+                result = response.json()
+                self.assertTrue(result['consolidated'])
+                self.assertEqual(sha256(original).hexdigest(), result['source_sha256'])
+                derived.append(base64.b64decode(result['content_base64']))
+                expected = [(number, line) for number, line in enumerate(original.split(b'\r\n'), 1)
+                            if line.startswith(b'|C100|1|0|')]
+                members = [member for group in result['trace'] for member in group['members']]
+                self.assertEqual(2, len(members))
+                self.assertEqual(2, len(expected))
+                codec = 'cp1252' if encoding == 'cp1252' else 'utf-8'
+                for member, (number, line) in zip(members, expected, strict=True):
+                    self.assertEqual(number, member['source_line'])
+                    self.assertEqual(sha256(line).hexdigest(), member['source_c100_raw_sha256'])
+                    self.assertEqual(sha256(line.decode(codec).encode()).hexdigest(), member['source_c100_sha256'])
+                    self.assertEqual(encoding != 'cp1252',
+                                     member['source_c100_raw_sha256'] == member['source_c100_sha256'])
+                disabled = self.client.post(endpoint, json=body)
+                self.assertEqual(200, disabled.status_code, disabled.text)
+                self.assertEqual([], disabled.json()['trace'])
+                self.assertEqual(original, base64.b64decode(disabled.json()['content_base64']))
+                self.assertEqual(before, self.database_hash())
+        self.assertEqual(2, len(derived))
+        self.assertTrue(all(output == derived[0] for output in derived))
 
     def test_export_context_csrf_and_option_guards(self):
         batch, _ = self.source_batch()

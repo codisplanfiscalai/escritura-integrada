@@ -153,6 +153,29 @@ class BusinessTests(unittest.TestCase):
         r=self.post(f"/allocations/{r['allocation_ids'][0]}/reverse",{'reason':'Desvincular'})
         self.assertEqual(settlement['id'],r['settlement_preserved'])
 
+    def test_bank_suggestions_distinguish_individual_and_partial_allocation(self):
+        bank=self.bank()
+        def title(amount):
+            return self.post('/titles',{'kind':'payable','description':'Título fictício','partner_name':'Parceiro fictício','issue_date':'2026-11-06','due_date':'2026-11-10','amount':amount},201)
+        whole,partial,remainder=map(title,('100.00','40.00','60.00'))
+        path=f"/banks/{bank['id']}"
+        def suggest():
+            result=self.client.get(self.scope(path+'/suggestions'))
+            self.assertEqual(200,result.status_code,result.text)
+            return {row['title_id']:row for row in result.json()}
+        initial=suggest()
+        self.assertEqual('individual',initial[whole['id']]['link_mode'])
+        self.assertEqual('allocation',initial[partial['id']]['link_mode'])
+        self.assertEqual([],self.core.banks(self.a['id'])[0]['allocations'])
+        self.post(path+'/allocate',{'reason':'Parcela conferida','idempotency_key':'suggest-first',
+            'allocations':[{'title_id':partial['id'],'amount':'40.00'}]})
+        refreshed=suggest()
+        self.assertNotIn(partial['id'],refreshed)
+        self.assertEqual('allocation',refreshed[remainder['id']]['link_mode'])
+        self.assertEqual(6000,refreshed[remainder['id']]['amount_cents'])
+        self.assertEqual(20000,sum(t['balance_cents'] for t in self.core.titles(self.a['id'])))
+        self.assertEqual([],self.core.journals(self.a['id']))
+
     def test_allocation_excess_rolls_back_earlier_settlement(self):
         b=self.bank();t1=self.title('40.00');t2=self.title('30.00')
         self.post(f"/banks/{b['id']}/allocate",{'reason':'Erro','settle':True,'idempotency_key':'invalid','allocations':[{'title_id':t1['id'],'amount':'40.00'},{'title_id':t2['id'],'amount':'60.00'}]},409)

@@ -11,7 +11,7 @@ import {can,allowedApi,writable} from '../lib/workspace';
 import {navigate} from '../lib/workspace';import {money,date,dateTime,cents,uid} from '../lib/format';
 const importSource = ref('file');
 const fiscalSources = {file:'Arquivo', all:'Todo o acervo', dfe:'DF-e', adn:'NFS-e / ADN',
-  nfstock:'NF-Stock', monitor:'Monitor e ERP', svrs:'NFC-e BA / SVRS'};
+  nfstock:'NF-Stock', agent:'Monitor / Agente', erp:'ERP / API', svrs:'NFC-e BA / SVRS'};
 const operationalSettings=computed(()=>state.session?.operational_settings||{});
 const isFinancial=computed(()=>state.module==='financial');
 const fileAccept=computed(()=>isFinancial.value?'.ofx,.qfx,.qif,.ofc,.csv,.txt,.zip,.7z,.rar':'.xml,.txt,.sped,.efd,.csv,.zip,.7z,.rar');

@@ -29,3 +29,6 @@ export function entriesPayload(entries,amount) {
   return {document_id:e.document_id,rule_id:e.rule_id,effect:e.effect,base:amount(e.base),reason:e.reason.trim(),item_indices:e.item_indices||[]};
  });
 }
+
+// Calendário do comunicado RFB/CGIBS de 23/12/2026; sem inferir regime.
+export const rtcTestOnly=(period,tax)=>['2027-01','2027-02'].includes(period)&&['cbs','ibs'].includes(String(tax).toLowerCase());

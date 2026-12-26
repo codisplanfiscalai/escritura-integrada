@@ -55,7 +55,7 @@ class FiscalReportsMixin:
                 sql='SELECT * FROM documents WHERE '+' AND '.join(predicates)+' ORDER BY posting_date,id'
                 docs=[self._document_values(row,digits) for row in conn.execute(sql,params)]
             query=query.casefold().strip()
-            docs=[d for d in docs if (not status or d['status']==status or status=='cancelled' and d.get('book_cancellation')) and (not cancelled_only or d.get('book_cancellation')) and (not direction or d['direction']==direction) and (not query or query in f"{d['number']} {d['partner_name']} {d['partner_tax_id']} {d['key']}".casefold())]
+            docs=[d for d in docs if (not status or d['status']==status or status=='cancelled' and (d.get('book_cancellation') or d.get('service_event_without_movement'))) and (not cancelled_only or d.get('book_cancellation') or d.get('service_event_without_movement')) and (not direction or d['direction']==direction) and (not query or query in f"{d['number']} {d['partner_name']} {d['partner_tax_id']} {d['key']}".casefold())]
             analytical_book=kind in {'fiscal-entries','fiscal-outputs'}
             docs=[d for d in docs if analytical_book or (not cfop or d['cfop']==cfop or any(i.get('cfop')==cfop for i in d['items'])) and (not ncm or any(i.get('ncm')==ncm for i in d['items']))]
             def document(d):
@@ -65,6 +65,10 @@ class FiscalReportsMixin:
                 'partner_name':d['partner_name'],'partner_tax_id':d['partner_tax_id'],'direction':d['direction'],'cfop':d['cfop'],
                 'total_cents':d['total_cents'],'status':d['status'], 'document_state':d.get('document_state',''), 'cancellation_source':d.get('book_cancellation',{}).get('source',''), 'cancellation_responsible':d.get('book_cancellation',{}).get('responsible',''), 'cancellation_reason':d.get('book_cancellation',{}).get('reason','')}
             rows=[];totals={};note='Relatório auxiliar interno. Valores declarados; campos ausentes permanecem em branco. Não substitui obrigação legal, PVA ou validação da incidência/crédito.'
+            if any(d.get('service_event_without_movement') for d in docs):
+                note+=' NFS-e com evento conferido sem movimento conserva os valores documentais na origem e não integra os totais desta escrituração.'
+                if kind=='fiscal-taxes':
+                    docs=[d for d in docs if not d.get('service_event_without_movement')]
             if any(d.get('book_cancellation') for d in docs):
                 note+=' Canceladas conforme livro validado: datas e classificação atribuídas ao livro; valores zerados, sem efeitos econômicos ou comprovação eletrônica/SEFAZ.'
             if kind in {"fiscal-entries","fiscal-outputs","fiscal-operations","fiscal-items","fiscal-classifications"}:
@@ -112,6 +116,10 @@ class FiscalReportsMixin:
                 if ncm:note+=' O filtro NCM seleciona linhas que contêm esse NCM; cada linha fiscal permanece integral e pode reunir outros NCMs. Não há rateio adicional por NCM.'
             elif kind in {'fiscal-documents','fiscal-taxes'}:
                 rows=[document(d) for d in docs]
+                for r,d in zip(rows,docs):
+                    if d.get('service_event_without_movement'):
+                        r.update(original_document_total_cents=d['total_cents'],total_cents=0,
+                                 cancellation_evidence='service_event_reviewed_no_movement')
                 if kind in {'fiscal-taxes','fiscal-entries','fiscal-outputs'}:
                     reported_taxes=TAXES if kind=='fiscal-taxes' else ['icms','ipi']
                     for r,d in zip(rows,docs):
@@ -121,7 +129,7 @@ class FiscalReportsMixin:
                         for suffix in ['_base_cents','_cents']:totals[tax+suffix]=sum(r[tax+suffix] or 0 for r in rows)
                         totals[tax+'_informed_documents']=sum(r[tax+'_cents'] is not None for r in rows)
                     note+=' Totais tributários abrangem somente valores conhecidos; a quantidade informada indica a cobertura por tributo.'
-                totals.update(documents=len(docs),total_cents=sum(d['total_cents'] for d in docs))
+                totals.update(documents=len(docs),total_cents=sum(r['total_cents'] for r in rows))
             elif kind in {'fiscal-items','fiscal-classifications','fiscal-operations'}:
                 for d in docs:
                     items=d['items']
@@ -180,10 +188,18 @@ class FiscalReportsMixin:
                     'occurrences':len(rows)}
                 note+=' Diagnósticos operacionais para revisão; não constituem conclusão tributária. Uma ocorrência reúne a mesma crítica de um documento e identifica as linhas afetadas. Documento escriturado pode ainda exigir revisão do tratamento fiscal; isso não altera seu estado de escrituração nem presume imposto devido ou crédito.'
             else:
+                from .rtc_calendar import rtc_test_only
+                historical_trial_ids=[]
                 for r in conn.execute('SELECT * FROM tax_ledgers WHERE company_id=? AND period BETWEEN ? AND ? AND reversed_at IS NULL ORDER BY period,tax',(cid,start[:7],end[:7])):
+                    if rtc_test_only(r['period'],r['tax']):
+                        historical_trial_ids.append(r['id'])
+                        continue
                     saved=json.loads(r['snapshot_json']);rows.append({'ledger_id':r['id'],'period':r['period'],'tax':r['tax'].upper(),'assessment_id':r['assessment_id'],
                         'opening_credit_cents':r['opening_credit_cents'],'debit_cents':saved['debit_cents'],'credit_cents':saved['credit_cents'],
                         'payable_cents':r['payable_cents'],'carry_credit_cents':r['carry_credit_cents'],'responsible':r['created_by'],'reason':r['reason']})
                 totals={'finalized_assessments':len(rows)};note='Livro auxiliar de memórias conferidas e finalizadas por tributo. O intervalo considera as competências mensais das datas inicial e final, inclusive. Saldos de tributos diferentes não são somados nem compensados. Cada linha permite consultar a memória de origem.'
+                if historical_trial_ids:
+                    note+=' O livro exclui finalizações históricas de IBS/CBS do bimestre de teste, sem alterar os registros. Consulte suas memórias na rotina de apuração. IDs: '+', '.join(map(str,historical_trial_ids))+'.'
+                    totals['historical_rtc_trials_excluded']=len(historical_trial_ids)
             if (cfop or ncm) and kind not in {'fiscal-items','fiscal-classifications','fiscal-operations','fiscal-entries','fiscal-outputs'}:note+=' CFOP/NCM selecionam documentos que contenham a classificação; os valores documentais permanecem integrais, sem rateio pelos itens selecionados.'
             return {'series_digits':digits,'kind':kind,'title':FISCAL_REPORTS[kind],'company_id':cid,'company_name':company['name'],'company_code':company['prosoft_code'] or company['code'],'company_tax_id':company['tax_id'],'company_ie':company['ie'],'start':start,'end':end,'rows':rows,**({'document_headers':document_headers,'row_scope':'analytical_posting_lines','analytical_version':1} if analytical_book else {}),'totals':totals,'scope_note':note,'filters':{'query':query,'status':'cancelled' if cancelled_only else status,'direction':direction,'cfop':cfop,'ncm':ncm}}

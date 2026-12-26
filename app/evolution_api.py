@@ -21,7 +21,8 @@ def register_evolution_routes(app,core,db,actor,check_period):
     def report_models(cid:int,request:Request):
         from .report_models import CATALOG
         from .permissions import readable
-        with db.read() as conn:return [m for m in CATALOG if readable(conn,cid,'fiscal.reports' if m['kind'].startswith('fiscal-') else 'accounting.reports') and (m['kind']!='bank-movements' or readable(conn,cid,'financial.reconciliation'))]
+        from .accounting_report_models import FINANCIAL_KINDS
+        with db.read() as conn:return [m for m in CATALOG if readable(conn,cid,'fiscal.reports' if m['kind'].startswith('fiscal-') else 'financial.reports' if m['kind'] in FINANCIAL_KINDS else 'accounting.reports') and (m['kind']!='bank-movements' or readable(conn,cid,'financial.reconciliation'))]
 
     @app.get('/api/companies/{cid}/module-imports/layouts')
     def layouts(cid:int,module:str):return [{'id':k,**v} for k,v in LAYOUTS.items() if v['module']==module]

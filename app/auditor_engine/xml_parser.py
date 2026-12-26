@@ -5,6 +5,7 @@ from hashlib import sha256
 import re
 from lxml import etree
 from .catalog import CatalogSnapshot
+from .capital_reduction import capital_evidence
 from .input_validation import CompanyDocumentMismatch,DuplicateItemNumber,InvalidItemNumber
 from .product_reconciliation import item_identity
 NS={'n':'http://www.portalfiscal.inf.br/nfe'}
@@ -184,9 +185,26 @@ def parse_invoice(data:bytes,source_file_id:str,xml_storage_path:str,catalog:Cat
         cbs_rate=_dec(tax,'./n:IBSCBS/n:gIBSCBS/n:gCBS/n:pCBS')
         ibs_xml=_money(_dec(tax,'./n:IBSCBS/n:gIBSCBS/n:vIBS') or (_dec(tax,'./n:IBSCBS/n:gIBSCBS/n:gIBSUF/n:vIBSUF')+_dec(tax,'./n:IBSCBS/n:gIBSCBS/n:gIBSMun/n:vIBSMun')))
         cbs_xml=_money(_dec(tax,'./n:IBSCBS/n:gIBSCBS/n:gCBS/n:vCBS'))
-        special=bool(tax.xpath('.//n:IBSCBS//n:gRed | .//n:IBSCBS//n:gDif | .//n:IBSCBS//n:gDevTrib | .//n:IBSCBS//n:gIBSCBSMono | .//n:IBSCBS//n:gTransfCred',namespaces=NS))
+        capital=capital_evidence(det,_text(inf,'./n:ide/n:mod'),issued_on)
+        capital_special=bool(capital and capital['scope']!='evidence_only')
+        if capital_special and _text(tax,'./n:IBSCBS/n:gIBSCBS/n:vIBS')!='':
+            # Zero declarado não pode ser substituído pela soma de componentes.
+            ibs_xml=_money(_dec(tax,'./n:IBSCBS/n:gIBSCBS/n:vIBS'))
+        special=capital_special or bool(tax.xpath('.//n:IBSCBS//n:gRed | .//n:IBSCBS//n:gDif | .//n:IBSCBS//n:gDevTrib | .//n:IBSCBS//n:gIBSCBSMono | .//n:IBSCBS//n:gTransfCred',namespaces=NS))
         ibs_calc=_money(_money(base_xml*_dec(tax,'./n:IBSCBS/n:gIBSCBS/n:gIBSUF/n:pIBSUF')/100)+_money(base_xml*_dec(tax,'./n:IBSCBS/n:gIBSCBS/n:gIBSMun/n:pIBSMun')/100))
         cbs_calc=_money(base_xml*cbs_rate/Decimal('100'))
+        if capital_special:
+            findings.append(finding('CAPITAL-BASE-EVIDENCE-001','medium','coverage',
+                'Redução de base de bem de capital: conferir aquisição',
+                'Conferência limitada aos valores declarados. Não determina elegibilidade, crédito, alíquota legal ou saldo fiscal.',
+                document_ref,nitem,capital,'Não autoriza benefício ou lançamento.','Conferir DF-e referenciado, valores líquidos, vigência e condição da aquisição.'))
+            if capital.get('issues'):
+                findings.append(finding('CAPITAL-BASE-FIELDS-001','high','coverage','Campos da redução exigem revisão',
+                    '; '.join(capital['issues']),document_ref,nitem,capital))
+            elif any(not v['within_tolerance'] for v in capital.get('comparison',{}).values()):
+                findings.append(finding('CAPITAL-BASE-VALUE-001','high','calculation','Diferença aritmética da redução de base',
+                    'Os valores declarados não correspondem à base reduzida e alíquotas informadas por tributo.',
+                    document_ref,nitem,capital))
         if special:
             findings.append(finding('COVERAGE-IBSCBS-001','medium','coverage','Cenário IBS/CBS requer revisão','Redução, diferimento, devolução ou tributação especial: recálculo não certificado neste cenário.',document_ref,nitem,{'scope':'not_recalculated'},'Revisão fiscal necessária.','Conferir a regra vigente e os grupos especiais do XML.'))
             ibs_calc=ibs_xml;cbs_calc=cbs_xml
@@ -269,6 +287,12 @@ def parse_invoice(data:bytes,source_file_id:str,xml_storage_path:str,catalog:Cat
         }
         item_data={'item_number':nitem,'product_code':product_code,'description':_text(prod,'./n:xProd') or None,'ncm':ncm or None,'ex_code':ex_code,'cfop':_text(prod,'./n:CFOP') or None,'actual_cst':actual_cst,'actual_cclass_trib':actual_cc,'expected_cst':expected_cst,'expected_cclass_trib':expected_cc,'classification_status':class_status,'product_value':str(_money(components['vProd'])),'ibs_cbs_base_xml':str(base_xml),'ibs_cbs_base_recalculated':str(base_calc),'base_difference':str(_money(base_xml-base_calc)),'ibs_xml':str(ibs_xml),'ibs_recalculated':str(ibs_calc),'cbs_xml':str(cbs_xml),'cbs_recalculated':str(cbs_calc),'tax_components':{k:str(v) for k,v in components.items()},'catalog_match':evidence,'details':details,'chassis':chassis,'plate':plate,'used_movable_good':used,'pis_cofins':str(_money(components['vPIS']+components['vCOFINS'])),'pis_cofins_base':str(pis_cofins_base)}
         item_data['calculation_scope']='unsupported_special' if special else 'regular' if has_base_group else 'absent'
+        if capital:
+            details['capital_reduction']=capital
+            if capital_special:
+                # Não apresente a fórmula regular nem valores copiados como recálculo.
+                for field in ('ibs_cbs_base_recalculated','base_difference','ibs_recalculated','cbs_recalculated'):
+                    item_data[field]=None
         details['reconciliation_identity']=item_identity(item_data)
         items.append(item_data)
     total=sum((Decimal(i['product_value']) for i in items),ZERO);base=sum((Decimal(i['ibs_cbs_base_xml']) for i in items),ZERO);ibs=sum((Decimal(i['ibs_xml']) for i in items),ZERO);cbs=sum((Decimal(i['cbs_xml']) for i in items),ZERO)

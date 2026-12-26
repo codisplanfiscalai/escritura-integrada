@@ -17,10 +17,22 @@ from .sql_support import dialect
 
 SVRS_KEYS = 'nfce-ba-keys-v1'
 
+def _received_origin(name):
+    # Fixed internal labels, not caller-provided SQL. Include prior branch
+    # suffixes; an event alone does not establish the origin of the invoice.
+    return ("EXISTS (SELECT 1 FROM evidence e WHERE e.doc=compared.doc "
+            "AND e.kind='xml' AND e.role IN ('emitido','recebido') "
+            f"AND (e.origin='{name}' OR e.origin LIKE '{name} · %'))")
+
+
 ORIGINS = {
     'dfe': 'from_dfe', 'adn': 'from_adn', 'svrs': "length(doc)=44 AND substr(doc,1,2)='29' AND substr(doc,21,2)='65'",
-    'nfstock': "EXISTS (SELECT 1 FROM evidence e WHERE e.doc=compared.doc AND e.kind='xml' AND (e.origin='NF-Stock' OR e.origin LIKE 'NF-Stock · %'))",
-    'monitor': "EXISTS (SELECT 1 FROM evidence e WHERE e.doc=compared.doc AND e.kind='xml' AND e.channel='client' AND e.origin NOT LIKE 'NF-Stock%')",
+    'nfstock': _received_origin('NF-Stock'),
+    'erp': _received_origin('ERP'),
+    'agent': _received_origin('Agente'),
+    # Compatibility with the prior combined Monitor/ERP selector. Direct
+    # legacy ERP XMLs have no intake ticket and must also be discoverable.
+    'monitor': '(' + _received_origin('ERP') + ' OR ' + _received_origin('Agente') + ')',
     'all': '1=1',
 }
 

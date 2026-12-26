@@ -199,7 +199,9 @@ def create_app(data_dir=None, demo=False):
                            " style-src 'self' 'unsafe-inline'; img-src 'self' data:; form-action 'self';")
             response.headers.append("Content-Security-Policy", policy)
             return response
-        if path.startswith("/api/"):
+        # The public readiness probe must reach its own database check even
+        # when session tables cannot be read or a browser sends a stale cookie.
+        if path.startswith("/api/") and not (path == "/api/health" and method == "GET"):
             if mutating:
                 content_length = request.headers.get("content-length")
                 if path.startswith("/api/system/installation-identity/assets/") and method == "POST" and not content_length:
@@ -647,6 +649,8 @@ def create_app(data_dir=None, demo=False):
     register_sped_generator_routes(application, core, check_period)
     from .sped_generator.ecf_references import register_ecf_reference_routes
     register_ecf_reference_routes(application)
+    from .sped_generator.ecf_charts import register_chart_routes
+    register_chart_routes(application)
     from .business_api import register_business_routes
     register_business_routes(application, core, database, actor, check_date, check_period)
     from .management_api import register_management_routes

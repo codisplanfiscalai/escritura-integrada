@@ -310,6 +310,8 @@ def register_batches(app, db, service, bearer):
                 "company_id": cid,
                 "establishment": intake.authorized_unit(conn, cid, cred["id"]),
                 "credential": cred["id"],
+                "default_batch_mode": "documental",
+                "supported_batch_modes": ["documental", "beta-producao", "piloto-producao-restrita"],
             }
 
     @app.post(path, status_code=202)
@@ -317,13 +319,16 @@ def register_batches(app, db, service, bearer):
         cid: int,
         request: Request,
         establishment: str,
-        env: str,
         filename: str,
+        env: str = "documental",
         origin: str = "ERP",
     ):
         token = bearer(request)
         with db.transaction() as conn:
-            service.authenticate(conn, token, cid, "assisted:ingest", limited=True)
+            cred = service.authenticate(conn, token, cid, "assisted:ingest", limited=True)
+            if intake.authorized_unit(conn, cid, cred["id"]) != establishment:
+                raise DomainError("Estabelecimento fora da autorização.", 403)
+            batch_mode = "documental" if env == "documental" else environment(env)
         raw = await bounded(request)
 
         def save():
@@ -334,7 +339,7 @@ def register_batches(app, db, service, bearer):
                     cid,
                     cred["id"],
                     establishment,
-                    environment(env),
+                    batch_mode,
                     origin,
                     filename,
                     raw,
@@ -348,8 +353,11 @@ def register_batches(app, db, service, bearer):
             cred = service.authenticate(
                 conn, bearer(request), cid, "assisted:ingest", limited=True
             )
-            intake.authorized_unit(conn, cid, cred["id"])
-            return intake.status(conn, cid, key, cred["id"])
+            establishment = intake.authorized_unit(conn, cid, cred["id"])
+            result = intake.status(conn, cid, key, cred["id"])
+            if result["establishment"] != establishment:
+                raise DomainError("Protocolo não encontrado.", 404)
+            return result
 
 
 def register_inbox(app, core, actor, check_period):
@@ -358,18 +366,23 @@ def register_inbox(app, core, actor, check_period):
     path = "/api/companies/{cid}/assisted/inbox"
 
     @app.get(path)
-    def inbox(cid: int, env: str, offset: int = 0):
+    def inbox(cid: int, env: str, offset: int = 0, origin: str = "all"):
+        if origin not in ("all", "ERP", "Agente", "NF-Stock"):
+            raise DomainError("Origem da recepção inválida.", 422)
         with core.db.read() as conn:
+            # Preserve the legacy mixed listing, plus a dedicated independent queue.
+            mode = "documental" if env == "documental" else environment(env)
             rows = conn.execute(
-                """SELECT protocol,filename,created,origin,state,establishment
-              FROM intake_batches WHERE company_id=? AND env IN (?,'documental') ORDER BY created DESC,protocol LIMIT 100 OFFSET ?""",
-                (cid, environment(env), max(0, offset)),
+                """SELECT protocol,filename,created,origin,state,establishment,env
+              FROM intake_batches WHERE company_id=? AND env IN (?,'documental')
+                AND (?='all' OR origin=?) ORDER BY created DESC,protocol LIMIT 100 OFFSET ?""",
+                (cid, mode, origin, origin, max(0, offset)),
             )
             return [dict(r) for r in rows]
 
     @app.get(path + "/{key}")
     def files(cid: int, key: str):
-        with core.db.read() as conn:
+        with core.db.read(snapshot=True) as conn:
             return intake.status(conn, cid, key)
 
     @app.get(path + "/{key}/original")

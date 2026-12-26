@@ -3,7 +3,7 @@
 Imports require an empty schema. Restores create an unpredictable NEW schema;
 never overwrite an existing database/schema or activate restored data.
 """
-from contextlib import closing
+from contextlib import closing, contextmanager
 import hashlib
 import json
 import os
@@ -20,6 +20,7 @@ from .migration_checkpoint import copy_consistent, readonly, encode_cell, decode
 
 FORMAT='escritura-postgresql-operational-1'
 MAX_BYTES=512*1024*1024
+EPHEMERAL_AUTH_TABLES = frozenset({"sessions", "session_contexts", "login_attempts"})
 
 
 def native_schema(conn, versions=None, *, plan=None):
@@ -167,6 +168,21 @@ def prepare_container(settings, data):
         OperationalDatabase(settings, data, initialize=True)
 
 
+@contextmanager
+def exclusive_backup_output(path):
+    """Remove only the archive created by this capture, never a prior file."""
+    file = path.open('xb')
+    try:
+        with file:
+            path.chmod(0o600)
+            yield file
+            file.flush()
+            os.fsync(file.fileno())
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+
+
 def capture(database,output,cancelled=lambda:False):
     output=Path(output)
     written=0
@@ -186,12 +202,26 @@ def capture(database,output,cancelled=lambda:False):
                 imported=[]
                 if conn.execute("SELECT to_regclass('_escritura_import') AS name").fetchone()['name']:
                     imported=conn.execute('SELECT source_sha256,imported_at::text FROM _escritura_import').fetchall()
-                with output.open('xb') as file:
-                    output.chmod(0o600)
+                with exclusive_backup_output(output) as file:
+                    # Match the SQLite archive's policy for known private key /
+                    # certificate containers without silently discarding an original.
+                    if conn.execute("""
+                        SELECT 1 FROM stored_files
+                        WHERE lower(filename) ~ '[.](pfx|p12|pem|key|env)$'
+                          OR position(convert_to('PRIVATE KEY-----','UTF8') IN content)>0
+                          OR position(convert_to('CERTIFICATE-----','UTF8') IN content)>0
+                        LIMIT 1
+                    """).fetchone():
+                        raise ValueError('Original contém certificado ou segredo; revisão local necessária.')
                     with ZipFile(file,'w',ZIP_DEFLATED) as archive:
                         for table,model in tables_at(migrations()[-1].version).items():
+                            bounded(b'')
                             with archive.open(table+'.jsonl','w') as dst:
                                 def rows():
+                                    # Preserve the full archive inventory and empty
+                                    # multiset digest for backward-compatible restore.
+                                    if table in EPHEMERAL_AUTH_TABLES:
+                                        return
                                     for row in pg_rows(conn,table,model["columns"]):
                                         dst.write(bounded(canonical([encode_cell(v) for v in row])+b'\n'))
                                         yield row

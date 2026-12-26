@@ -4,7 +4,7 @@ import CompetenceInput from './CompetenceInput.vue';
 import PricingFields from './ProductPricingFields.vue';
 import TableView from './ProductAnalysisTable.vue';
 import { api, scope, can, captureContext, contextMatches, state, useResource } from '../lib/workspace';
-import { uid, money } from '../lib/format';
+import { uid, money, date } from '../lib/format';
 import { query, renderValue, routine } from '../lib/product-analysis';
 
 const props = defineProps({ filters: { type: Object, required: true }, labels: Object, revision: Number });
@@ -94,13 +94,14 @@ const fields = {
   cbs: 'CBS por fora',
   taxable: 'Parcela tributável',
   expense: 'Despesas variáveis',
+  fixed_expense: 'Despesa fixa por unidade',
   commission: 'Comissão',
   buyer_credit: 'Crédito do adquirente',
   basis: 'Base das despesas',
   commission_basis: 'Base da comissão',
 };
 function premiseValue(key, value) {
-  if (['unit_cost', 'current_price', 'target_margin'].includes(key)) return asMoney(value);
+  if (['unit_cost', 'current_price', 'target_margin', 'fixed_expense'].includes(key)) return asMoney(value);
   const options = {
     regular: 'Regime regular',
     das: 'Integral no DAS',
@@ -147,7 +148,7 @@ async function run(save = false) {
     ? manualInputs()
     : { sku: item.value.sku, target: target.value, supplier: item.value.inputs.supplier };
   const missing = form.value
-    ? Object.keys(fields).filter((k) => k !== 'buyer_credit' && (s[k] == null || s[k] === ''))
+    ? Object.keys(fields).filter((k) => !['buyer_credit', 'fixed_expense'].includes(k) && (s[k] == null || s[k] === ''))
     : [];
   if (missing.length) {
     issue.value = 'Confira os campos sem informação. ' + missing.map((k) => fields[k]).join(', ') + '.';
@@ -258,6 +259,15 @@ async function run(save = false) {
           </select></label
         >
         <template v-if="!form">
+          <details v-if="item.suppliers.length">
+            <summary>Comparar últimas compras por fornecedor (valor unitário)</summary>
+            <p class="field-help">Crédito e custo conforme a evidência histórica revisada; não representam crédito de teste ou disponibilidade em caixa.</p>
+            <table><thead><tr><th>Fornecedor</th><th>Compra</th><th>Bruto</th><th>Crédito</th><th>Líquido</th></tr></thead>
+              <tbody><tr v-for="vendor in item.suppliers" :key="vendor.id"><td>{{ vendor.name }}</td><td>{{ date(vendor.date) }}</td>
+                <td>{{ vendor.gross_cents == null ? '—' : money(vendor.gross_cents) }}</td>
+                <td>{{ vendor.credit_cents == null ? '—' : money(vendor.credit_cents) }}</td>
+                <td>{{ vendor.net_cents == null ? '—' : money(vendor.net_cents) }}</td></tr></tbody></table>
+          </details>
           <dl class="values">
             <div v-if="item.result" class="suggested-price">
               <dt>Preço sugerido por unidade</dt>
@@ -318,12 +328,18 @@ async function run(save = false) {
           </footer>
         </form>
         <template v-if="result">
+          <p v-if="result.rtc_test_period" class="message info" role="status">
+            <span>Janeiro e fevereiro de 2027: IBS/CBS apenas em teste, sem acréscimo ao preço nem crédito ao adquirente.
+            Tributos anteriores continuam conforme as premissas. Destaque simulado (manter preço):
+            {{ money(result.test_highlight_cents.keep) }}; preservar margem: {{ money(result.test_highlight_cents.preserve) }}.
+            <a :href="result.rtc_transition.source" target="_blank" rel="noopener noreferrer">Calendário vigente</a>.</span>
+          </p>
           <TableView :rows="result.rows" :labels="labels" />
           <p v-if="result.impact_cents != null">
             Impacto de manter o preço sobre a margem no volume do período
             <strong>{{ renderValue('impact_cents', result.impact_cents) }}</strong>
           </p>
-          <p v-if="result.premises.buyer_credit == null || result.premises.buyer_credit === ''">
+          <p v-if="!result.rtc_test_period && (result.premises.buyer_credit == null || result.premises.buyer_credit === '')">
             Crédito do adquirente pendente de informação.
           </p>
           <footer class="actions">

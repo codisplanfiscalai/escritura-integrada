@@ -14,11 +14,11 @@ LABELS={'bank_id':'Movimento de origem','bank_account':'Conta bancária','refere
 'opening_credit_cents':'Crédito anterior (R$)','debit_cents':'Débitos (R$)','credit_cents':'Créditos (R$)','payable_cents':'A recolher (R$)',
 'carry_credit_cents':'Crédito a transportar (R$)','base_cents':'Base (R$)','result_cents':'Resultado (R$)','rate':'Alíquota (%)',
 'effect':'Natureza','rounding':'Arredondamento','formula':'Fórmula','account_name':'Conta','access_code':'Acesso','classifier':'Classificador',
-'cost_center_name':'Centro de custo','history':'Histórico','amount_cents':'Valor (R$)','paid_cents':'Principal baixado (R$)',
+'cost_center_name':'Centro de custo','cost_center_code':'Código do centro','cost_center_id':'ID do centro','history':'Histórico','amount_cents':'Valor (R$)','paid_cents':'Principal baixado (R$)',
 'balance_cents':'Saldo (R$)','cash_cents':'Caixa (R$)','due_date':'Vencimento','issue_date':'Emissão','kind':'Tipo','opening_cents':'Saldo inicial (R$)','closing_cents':'Saldo final (R$)'}
 for tax in ['icms','ipi','iss','pis','cofins','ibs','cbs']:
     LABELS[tax+'_cents']=tax.upper()+' declarado (R$)';LABELS[tax+'_base_cents']='Base '+tax.upper()+' (R$)';LABELS[tax+'_informed_documents']='Documentos com '+tax.upper()
-VALUES={'incoming':'Entrada','outgoing':'Saída','payable':'A pagar','receivable':'A receber','pending':'Pendente','reviewed':'Conferido','booked':'Escriturado','debit':'Débito','credit':'Crédito','open':'Aberto','partial':'Parcial','settled':'Baixado','cancelled':'Cancelado'}
+VALUES={'incoming':'Entrada','outgoing':'Saída','payable':'A pagar','receivable':'A receber','pending':'Pendente','reviewed':'Conferido','booked':'Escriturado','debit':'Débito','credit':'Crédito','open':'Aberto','partial':'Parcial','settled':'Baixado','cancelled':'Cancelado','renegotiated':'Renegociado'}
 
 def display(key,value):
     if value is None:return ''
@@ -150,4 +150,4 @@ def export_report(result,kind):
         canvas.setFont('EscrituraSans',8);canvas.drawString(30,15,'Escritura Integrada · relatório auxiliar');canvas.drawRightString(pagesize[0]-30,15,f'Página {document.page}')
     doc.build(story,onFirstPage=footer,onLaterPages=footer);return output.getvalue(),'application/pdf'
 
-LABELS.update(document_state='Estado documental', cancellation_source='Fonte do cancelamento', cancellation_responsible='Responsável pelo cancelamento', cancellation_reason='Motivo do cancelamento', book_cancellation='Cancelamento conforme livro validado')
+LABELS.update(settlement_id='Baixa de origem',settlement_ids='Baixas de origem',bank_ids='Movimentos bancários',event='Movimento',consistent='Conciliação consistente',document_state='Estado documental', cancellation_source='Fonte do cancelamento', cancellation_responsible='Responsável pelo cancelamento', cancellation_reason='Motivo do cancelamento', book_cancellation='Cancelamento conforme livro validado')

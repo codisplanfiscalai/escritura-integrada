@@ -20,6 +20,9 @@ CATALOG=[
     'limitations':'Falta exemplar impresso equivalente para certificar aparência Prosoft. Não equivale a livro legal homologado.'}
    for kind,name,source in [
     ('bank-movements','Movimentação bancária','Movimentos importados; estilo contábil nativo'),
+    ('financial','Títulos por vencimento','Títulos e baixas do financeiro; estilo compacto nativo'),
+    ('cash-flow','Caixa realizado','Baixas e estornos por data; estilo compacto nativo'),
+    ('partners','Conciliação de clientes e fornecedores','Títulos, baixas e referências bancárias; estilo compacto nativo'),
     ('diary','Diário Geral','CTB020600 / formulários'),
     ('consolidated-diary','Diário Consolidado','CTB020800 / formulários'),
     ('trial-balance','Balancete','CTB021400 / formulários'),
@@ -106,18 +109,27 @@ def ledger_pdf(result,first_page=1,show_numbers=False):
         for x,label,spacing in [(43,'LCTO',-1.333),(103,'DCTO',-1.333),(160,'DATA',-1.333),(216,'C/PART.',-1.167),(276,'C/C',-1.5),(316,'H I S T Ó R I C O',0),(497,'DÉBITO',0),(590.142,'CRÉDITO',-.429),(702,'SALDO',-1.25)]:draw(x,148,label,True,10,char_space=spacing,word_space=-2.125 if x==316 else 0)
         draw(43,174,'Conta',True,char_space=-.4);draw(75,174,group.get('access_code'),char_space=-.5);draw(120,174,group.get('classifier'),char_space=-.444);draw(206,174,group.get('account_name'),word_space=-.5)
         if continuation:draw(732,174,'(C.)')
+    last_line_top = 1041
+    def slot_top(index):
+        return (560 + index * 40) // 3 + 1
+
     groups=result.get('ledger_groups') or []
     if not groups:groups=[{'account_name':'Sem movimentos no período','rows':[],'opening_cents':0}]
     for group in groups:
         if printed:c.showPage();page+=1
         printed=True;header(group);slot=0
-        def top():return (560+slot*40)//3+1
+        def top():return slot_top(slot)
         draw(316,top(),'SALDO ANTERIOR................',char_space=-.321,word_space=-2.7);balance(top(),group['opening_cents']);slot+=1
         lines=group['rows'];debits=credits=0;closing=group['opening_cents']
         for index,row in enumerate(lines):
             history=textwrap.wrap(str(row.get('history','')),width=32,replace_whitespace=False,drop_whitespace=True) or ['']
+            # Move an intact posting when it fits on a fresh page. A history
+            # taller than one page still flows through normal continuation.
+            if (slot_top(slot + len(history) - 1) > last_line_top
+                    and slot_top(len(history) - 1) <= last_line_top):
+                c.showPage();page+=1;header(group,True);slot=0
             for part,line in enumerate(history):
-                if top()>1041:c.showPage();page+=1;header(group,True);slot=0
+                if top()>last_line_top:c.showPage();page+=1;header(group,True);slot=0
                 y=top()
                 if part==0:
                     if show_numbers:draw(43,y,row.get('number'));draw(103,y,str(row.get('document') or '')[:9])
@@ -129,7 +141,7 @@ def ledger_pdf(result,first_page=1,show_numbers=False):
                     debits+=row['debit_cents'];credits+=row['credit_cents'];closing=row.get('balance_cents',closing+row['debit_cents']-row['credit_cents'])
                     if index==len(lines)-1 or lines[index+1]['date']!=row['date']:balance(y,closing)
                 slot+=1
-        if top()>1041:c.showPage();page+=1;header(group,True);slot=0
+        if top()>last_line_top:c.showPage();page+=1;header(group,True);slot=0
         draw(316,top(),'SALDO FINAL...................',char_space=-.321,word_space=-2.7);draw(debit_right,top(),money(debits),right=True);draw(credit_right,top(),money(credits),right=True);balance(top(),group.get('closing_cents',closing))
         c.setLineWidth(.5);c.line(43,1122-top()-19,790,1122-top()-19)
     c.save();return out.getvalue(),'application/pdf'

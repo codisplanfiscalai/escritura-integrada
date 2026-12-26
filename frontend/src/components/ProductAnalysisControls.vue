@@ -104,6 +104,7 @@ watch(
         'cbs',
         'taxable',
         'expense',
+        'fixed_expense',
         'commission',
         'basis',
         'commission_basis',

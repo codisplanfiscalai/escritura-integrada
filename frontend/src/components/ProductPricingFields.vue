@@ -31,6 +31,7 @@ defineProps({ form: Object });
       placeholder="Sem informação"
     />
   </label>
+  <label>Despesa fixa por unidade (R$)<input v-model="form.fixed_expense" type="number" min="0" step="any" placeholder="Opcional; não repetir despesas variáveis" /></label>
   <label
     v-for="[key, label] in [
       ['basis', 'Base das despesas'],

@@ -80,7 +80,7 @@ class ReportsMixin:
                 groups={}
                 for r in rows:
                     key=(r['cost_center_id'],r['account_id'])
-                    x=groups.setdefault(key,{k:r[k] for k in ['cost_center_id','cost_center_name','account_id','access_code','account_name']}|{'debit_cents':0,'credit_cents':0,'journal_ids':[]})
+                    x=groups.setdefault(key,{k:r[k] for k in ['cost_center_id','cost_center_code','cost_center_name','account_id','access_code','account_name']}|{'debit_cents':0,'credit_cents':0,'journal_ids':[]})
                     x['debit_cents']+=r['debit_cents'];x['credit_cents']+=r['credit_cents']
                     if r['journal_id'] not in x['journal_ids']:x['journal_ids'].append(r['journal_id'])
                 rows=list(groups.values())
@@ -90,7 +90,7 @@ class ReportsMixin:
                 groups={}
                 for r in rows:
                     key=(r['date'],r['account_id'],r['cost_center_id'])
-                    x=groups.setdefault(key,{k:r[k] for k in ['date','account_id','access_code','account_name','cost_center_name']}|{'debit_cents':0,'credit_cents':0,'journal_ids':[]})
+                    x=groups.setdefault(key,{k:r[k] for k in ['date','account_id','access_code','account_name','cost_center_id','cost_center_code','cost_center_name']}|{'debit_cents':0,'credit_cents':0,'journal_ids':[]})
                     x['debit_cents']+=r['debit_cents'];x['credit_cents']+=r['credit_cents']
                     if r['journal_id'] not in x['journal_ids']:x['journal_ids'].append(r['journal_id'])
                 rows=list(groups.values());note='Relatório sintético diário somente leitura: agrupa lançamentos existentes por conta e centro, sem criar ou alterar lançamentos. Não consolida pessoas jurídicas nem elimina operações intercompanhias.'
@@ -105,9 +105,9 @@ class ReportsMixin:
             elif kind in {'financial','cash-flow','partners'}:
                 rows=[]
                 if kind=='partners':
-                    rows=[r for r in self.partner_reconciliation(cid) if start<=r['due_date']<=end]
+                    rows=self._partner_reconciliation(conn,cid,start,end)
                 elif kind=='financial':
-                    rows=[{k:t[k] for k in ['id','kind','description','partner_name','document','document_id','issue_date','due_date','amount_cents','paid_cents','balance_cents','status']} for t in [self._title(conn,cid,x['id']) for x in conn.execute('SELECT id FROM titles WHERE company_id=?',(cid,))] if start<=t['due_date']<=end]
+                    rows=[{k:t[k] for k in ['id','kind','description','partner_name','document','document_id','issue_date','due_date','amount_cents','paid_cents','balance_cents','status']} for t in [self._title(conn,cid,x['id']) for x in conn.execute('SELECT id FROM titles WHERE company_id=? AND due_date BETWEEN ? AND ? ORDER BY due_date,id',(cid,start,end))]]
                     for r in rows:r['title_id']=r.pop('id')
                 else:
                     for s in conn.execute('''SELECT s.*,t.kind,t.description,t.partner_name,t.document FROM settlements s
@@ -119,7 +119,7 @@ class ReportsMixin:
                     rows.sort(key=lambda r:(r['date'],r['settlement_id']))
                 rows=[r for r in rows if (not status or r.get('status')==status) and (not direction or r.get('kind')==direction) and (not query or query in str(r).casefold())]
                 totals={k:sum(r.get(k,0) for r in rows) for k in ['amount_cents','paid_cents','balance_cents','cash_cents'] if any(k in r for r in rows)}
-                note='Vencimentos no período para títulos; caixa realizado pelas datas das baixas e dos estornos. Renegociações preservam os títulos originais encerrados.'
+                note='Vencimentos no intervalo e valores/situação atuais dos títulos, não posição histórica. Totais de títulos somam valores brutos das operações selecionadas; contas a pagar e a receber não se compensam. Renegociações preservam títulos originais encerrados.' if kind!='cash-flow' else 'Caixa realizado pelas datas das baixas e dos estornos, incluindo encargos e descontos; não representa saldo bancário.'
             else:raise DomainError('Relatório não encontrado.',404)
             if kind in {'diary','ledger'}:totals={'debit_cents':sum(r['debit_cents'] for r in rows),'credit_cents':sum(r['credit_cents'] for r in rows)}
             ledger_groups=[]

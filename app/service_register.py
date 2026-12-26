@@ -256,21 +256,32 @@ def collect(core,conn,cid):
         if related: issue='Evento vinculado. Confira o efeito fiscal e contábil da nota.'
         correction=corrections.get(str(doc.get('id')), {})
         if correction: issue=''
+        disposition=doc.get('service_event_without_movement') or {}
+        if disposition:
+            previous=set(disposition.get('related_source_ids') or [e['source_id'] for e in disposition['events']])
+            known_hashes={e['sha256'] for e in disposition['events']}
+            new_evidence=[e for e in related if e['source_id'] not in previous and e['sha256'] not in known_hashes]
+            issue='' if not new_evidence else 'Novo evento ou origem após o registro sem movimento; confira o histórico.'
         row=dict(ref=ref,access_key=key,environment=env,number=s.get('number',doc.get('number','')),series=doc.get('declared_series',doc.get('series','')),
                  direction=s.get('direction',doc.get('direction','review')),target=s.get('target',service.get('target','')),
                  period=doc.get('period') or (s.get('declared_competence') or s.get('period',''))[:7],
                  received_period=s.get('period'),posting_date=doc.get('posting_date'),issue_date=s.get('issue_date',doc.get('issue_date')),
                  declared_competence=s.get('declared_competence',doc.get('declared_competence')),
                  partner=s.get('partner',doc.get('partner_name','')),issuer=s.get('issuer',doc.get('issuer',{})),
-                 recipient=s.get('recipient',doc.get('recipient',{})),service=service,source=s.get('source_id'),assisted_pending=s.get('assisted_pending'),
+                 recipient=s.get('recipient',doc.get('recipient',{})),service=service,source=s.get('source_id'),assisted_pending=None if disposition else s.get('assisted_pending'),
                  sources=[{k:x[k] for k in ('channel','reference','source_id','file_id','sha256')} for x in sources],
-                 versions=versions,events=[{k:e.get(k) for k in ('source_id','event_kind','event_code','event_sequence','replacement','file_id','event_date')} for e in related],
+                 versions=versions,events=[{k:e.get(k) for k in ('source_id','event_kind','event_code','event_sequence','replacement','file_id','event_date')}
+                          | {'eligible_without_movement':not e.get('problem') and e.get('event_kind') in ('cancelled','substituted')
+                             and (not e.get('target') or e['target']==s.get('target',service.get('target','')))} for e in related],
                  situation=situation,problem=issue,document_id=doc.get('id'),version=doc.get('version'),
                  booking=doc.get('status','received'),journal_id=doc.get('journal_id'),correction=correction,
-                 accounting='reversed' if correction.get('reversal_id') else 'integrated' if doc.get('journal_id') else 'pending',
+                 accounting='not_applicable' if disposition else 'reversed' if correction.get('reversal_id') else 'integrated' if doc.get('journal_id') else 'pending',
+                 event_without_movement=disposition,
                  fiscal_values=doc.get('service_bookkeeping',{}).get('values',{}),manual=bool(doc.get('service_bookkeeping',{}).get('manual')))
-        row['financial_pending']=payment_status(service.get('declared',{}).get('net'),paid.get(doc.get('id'))) if doc.get('status')=='booked' and not correction else ''
-        row['revision']=digest([ref,versions,selection,row['events'],row['version'],correction])
+        row['financial_pending']=payment_status(service.get('declared',{}).get('net'),paid.get(doc.get('id'))) if doc.get('status')=='booked' and not correction and not disposition else ''
+        from .service_event_review import eligible as event_eligible
+        row['can_register_without_movement']=event_eligible(row,s,eligible,selection,related)
+        row['revision']=digest([ref,versions,selection,row['events'],row['version'],correction,disposition])
         results.append(row)
     for event_list in events.values():
         for e in event_list:

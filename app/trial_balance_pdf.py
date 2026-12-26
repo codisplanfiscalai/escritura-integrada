@@ -8,7 +8,7 @@ from .core import DomainError
 def trial_balance_pdf(result, first_page=1):
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle
-    from reportlab.platypus import SimpleDocTemplate, LongTable, TableStyle, Paragraph, Spacer
+    from reportlab.platypus import SimpleDocTemplate, LongTable, TableStyle, Paragraph, Spacer, PageBreak
     from .accounting_report_models import validate_first_page
     validate_first_page(first_page)
     out=BytesIO(); width,height=A4; margin=20; usable=width-2*margin
@@ -24,13 +24,19 @@ def trial_balance_pdf(result, first_page=1):
     headers=['Acesso','Classificador','Nome da conta','Saldo inicial','Mov. débito','Mov. crédito','Saldo final']
     widths=[32,77,164,70,70,70,72]; factor=usable/sum(widths);widths=[w*factor for w in widths]
     data=[[p(x,bold) for x in headers]];commands=[('VALIGN',(0,0),(-1,-1),'TOP'),('LINEABOVE',(0,0),(-1,0),.5,'black'),('LINEBELOW',(0,0),(-1,0),.5,'black'),('LEFTPADDING',(0,0),(-1,-1),2),('RIGHTPADDING',(0,0),(-1,-1),2),('TOPPADDING',(0,0),(-1,-1),2),('BOTTOMPADDING',(0,0),(-1,-1),2),('ALIGN',(3,1),(-1,-1),'RIGHT'),('FONTNAME',(0,0),(-1,-1),'Courier'),('FONTSIZE',(0,0),(-1,-1),7)]
-    for index,row in enumerate(result['rows'],1):
+    rows=result['rows']
+    row_commands={}
+    keep_with_next=set()
+    for index,row in enumerate(rows,1):
         synthetic=row.get('analytical') is False
         style=ParagraphStyle('row'+str(index),parent=bold if synthetic else normal,leftIndent=min(row.get('depth',0),8)*4)
         data.append([p(row.get('access_code')),p(row.get('classifier')),p(row.get('account_name'),style),amount(row.get('opening_cents')),movement(row.get('debit_cents')),movement(row.get('credit_cents')),amount(row.get('closing_cents'))])
         if synthetic:
-            commands.extend([('FONTNAME',(0,index),(-1,index),'Courier-Bold'),('TOPPADDING',(0,index),(-1,index),5)])
-            if index<len(result['rows']): commands.append(('NOSPLIT',(0,index),(-1,index+1)))
+            row_commands[index]=[('FONTNAME',(0,index),(-1,index),'Courier-Bold'),('TOPPADDING',(0,index),(-1,index),5)]
+            # Consecutive synthetic siblings are not an indivisible group.
+            if index<len(rows) and rows[index].get('depth',0)>row.get('depth',0):
+                keep_with_next.add(index)
+                row_commands[index].append(('NOSPLIT',(0,index),(-1,index+1)))
     selection=result.get('filters',{}).get('account_selection',[])
     story=[p('Contas selecionadas: '+'; '.join(selection)),Spacer(1,8)] if selection else []
     if result['rows']:
@@ -38,16 +44,24 @@ def trial_balance_pdf(result, first_page=1):
         offset=1
         while offset<len(data):
             end=min(offset+200,len(data))
-            while end<len(data) and end>offset+1 and result['rows'][end-2].get('analytical') is False:
-                end-=1
+            # Prefer not to cut between an actual parent and its next child.
+            # Bound the retreat: a long nested sequence must still paginate.
+            cut=end
+            while cut<len(data) and cut>offset+1 and (cut-1) in keep_with_next:
+                cut-=1
+            if cut>offset+1:
+                end=cut
+            # A new table repeats its header; begin it on a new sheet to avoid
+            # an extra column header in the middle of the current sheet.
+            if offset>1: story.append(PageBreak())
             chunk=[data[0]]+data[offset:end]
-            local=[('ALIGN',(3,1),(-1,-1),'RIGHT')]
-            for command in commands:
-                if command[1][1] <= 0:
-                    local.append(command)
-                elif offset<=command[1][1]<end:
-                    last=min(command[2][1],end-1) if command[2][1]>=0 else command[2][1]
-                    local.append((command[0],(command[1][0],command[1][1]-offset+1),(command[2][0],last-offset+1 if last>=0 else last),*command[3:]))
+            local=list(commands)
+            for index in range(offset,end):
+                for command in row_commands.get(index,()):
+                    if command[0]=='NOSPLIT' and index+1==end:
+                        continue
+                    local.append((command[0],(command[1][0],index-offset+1),
+                                  (command[2][0],command[2][1]-offset+1),*command[3:]))
             table=LongTable(chunk,colWidths=widths,repeatRows=1,hAlign='LEFT',splitByRow=1,splitInRow=1)
             table.setStyle(TableStyle(local));story.append(table)
             offset=end

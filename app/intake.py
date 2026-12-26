@@ -362,13 +362,35 @@ def status(conn, cid, key, credential=None):
     )
     items = [dict(f) for f in files]
     import json
+    from collections import defaultdict
 
+    # The received batch mode is not an assertion of fiscal environment. The
+    # processed XML projection already validated environment, content and role.
+    # Use exact hashes in this company's evidence; never choose a calculation
+    # from arbitrary BETA/PILOTO rows with the same hash.
+    environments = defaultdict(set)
+    for evidence in conn.execute(
+        """SELECT DISTINCT f.sha,r.env FROM intake_files f JOIN rtc_files r
+        ON r.company_id=? AND r.hash=f.sha AND r.kind='xml' AND r.env IN (?,?)
+        WHERE f.protocol=?""", (cid, BETA, PILOT, key)):
+        environments[evidence["sha"]].add(evidence["env"])
+    evaluations = {(e["sha"], e["env"]): e["result"] for e in conn.execute(
+        """SELECT DISTINCT f.sha,e.env,e.result FROM intake_files f JOIN intake_evaluations e
+        ON e.company_id=? AND e.sha=f.sha WHERE f.protocol=?""", (cid, key))}
     for f in items:
-        e = conn.execute(
-            "SELECT result FROM intake_evaluations WHERE company_id=? AND (env=? OR ?='documental') AND sha=?",
-            (cid, row["env"], row["env"], f["sha"]),
-        ).fetchone()
-        f["calculated"] = json.loads(e[0]) if e else None
+        known = environments[f["sha"]]
+        # A pending/rejected file may share bytes with a previously accepted
+        # protocol; never treat that as acceptance in the current receipt.
+        verified = f["layout"] in VERSIONS and f["state"] in ("disponivel","evento")
+        actual = next(iter(known)) if verified and len(known)==1 else None
+        if row["env"] != "documental" and actual != row["env"]:
+            actual = None
+        f["document_environment"] = actual
+        f["preparation_allowed"] = (row["env"] in (BETA, "documental")
+            and f["state"] == "disponivel" and (actual == BETA or
+                f["layout"] == "EFD" or f["layout"].startswith("TXT/")))
+        e = evaluations.get((f["sha"], actual))
+        f["calculated"] = json.loads(e) if e is not None else None
         if credential is None and f["layout"] in ('nfeProc', 'NFSe'):
             from .reception_posting import client_reference, job_status
             f["automatic_posting"] = job_status(conn, cid, client_reference(key, f["position"]))
@@ -397,9 +419,6 @@ def preview_source(core, cid, uid, key, positions, competence):
             row = conn.execute(
                 "SELECT * FROM intake_files WHERE protocol=? AND position=?", (key, pos)
             ).fetchone()
-            if row and batch["env"] == "documental" and row["layout"] in VERSIONS:
-                if xml_environment(_xml_tree(bytes(row["raw"]))) != BETA:
-                    raise DomainError("XML de teste não pode ser escriturado.", 409)
             if (
                 not row
                 or row["state"] != "disponivel"
@@ -407,6 +426,15 @@ def preview_source(core, cid, uid, key, positions, competence):
             ):
                 raise DomainError("Arquivo indisponível ou de outra competência.", 409)
             raw, sha = bytes(row["raw"]), row["sha"]
+            if digest(raw) != sha:
+                raise DomainError("Integridade do original comprometida.", 409, "file_integrity")
+            if batch["env"] == "documental" and row["layout"] in VERSIONS:
+                try:
+                    doc_env = xml_environment(_xml_tree(raw))
+                except ValueError:
+                    doc_env = None
+                if doc_env != BETA:
+                    raise DomainError("XML de teste ou ambiente não comprovado não pode ser escriturado.", 409)
             if row["doc"]:
                 cancelled = conn.execute("""SELECT 1 FROM rtc_rows r JOIN rtc_files f ON f.id=r.file_id
                     WHERE f.company_id=? AND f.env=? AND r.doc=? AND r.role='cancelamento' LIMIT 1""",
