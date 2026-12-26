@@ -11,6 +11,7 @@ def plan(core,conn,cid,doc):
     from .account_refs import resolve_account
     if doc['model']!='NFSE' or doc['status']!='booked':
         raise DomainError('Escriture a NFS-e antes da integração.')
+    if doc.get('service_event_without_movement'): raise DomainError('Evento registrado sem movimento; não há lançamento a gerar.')
     if doc['journal_id']: raise DomainError('Já existe um lançamento vinculado.')
     assert_bookable(conn,cid,doc)
     ensure_sales_open(conn,cid,doc['period'],'accounting')
@@ -118,6 +119,7 @@ def correct(core,cid,uid,actor,body):
         require(conn,uid,cid,'fiscal.documents','book')
         require(conn,uid,cid,'fiscal.documents','edit')
         doc=core._document(conn,cid,body.get('document_id'))
+        if doc.get('service_event_without_movement'): raise DomainError('Evento registrado sem movimento; não há escrituração econômica a corrigir.',409,'service_event_no_movement')
         if doc['model']!='NFSE' or doc['status']!='booked': raise DomainError('Selecione a NFS-e escriturada.')
         previous=records(conn,cid,CORRECTION).get(str(doc['id']))
         if previous: return dict(previous,duplicate=True)

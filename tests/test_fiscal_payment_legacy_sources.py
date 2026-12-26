@@ -49,6 +49,12 @@ class LegacyPaymentSourcesTests(unittest.TestCase):
         hashes={hashlib.sha256(raw).hexdigest() for raw in raws};docs=[]
         for doc in self.core.documents(cid):
             if doc['source_hash'] not in hashes:continue
+            if doc['direction'] == 'incoming':
+                edit = self.client.put(self.scope(f"/documents/{doc['id']}", cid),
+                    json={'version': doc['version'], 'reason': 'CFOP sintético conferido',
+                          'items': [item | {'cfop': '1102'} for item in doc['items']]})
+                self.assertEqual(200, edit.status_code, edit.text)
+                doc = edit.json()
             doc=self.post(f"/documents/{doc['id']}/review",{'version':doc['version'],'reason':'Revisão sintética anterior preservada'},cid=cid)
             doc=self.post(f"/documents/{doc['id']}/book",{'version':doc['version'],'reason':'Escrituração sintética anterior'},cid=cid)['document']
             with self.core.db.transaction() as conn:
@@ -75,6 +81,40 @@ class LegacyPaymentSourcesTests(unittest.TestCase):
         self.assertTrue(all(s['payment_snapshot']['evidence_origin']=='retained_xml' for s in result['sources']))
         before=self.snapshot();self.assertTrue(self.post(ROOT+'/generate',payload)['duplicate']);self.assertEqual(before,self.snapshot())
         skipped=self.post(ROOT+'/generate',self.payload(docs,'new-key'));self.assertEqual((0,2),(skipped['created_count'],len(skipped['skipped'])))
+
+    def test_incoming_fallback_reads_original_purchase_without_creating_entries(self):
+        raw = ET.fromstring(self.xml(payments=(('01', '100.00'), ('15', '165.75'))))
+        info = raw.find('.//' + NS + 'infNFe')
+        info.find(NS + 'emit/' + NS + 'CNPJ').text = self.b['tax_id']
+        dest = info.find(NS + 'dest')
+        if dest is None:
+            dest = ET.SubElement(info, NS + 'dest')
+        cpf = dest.find(NS + 'CPF')
+        if cpf is not None:
+            dest.remove(cpf)
+        cnpj = dest.find(NS + 'CNPJ')
+        if cnpj is None:
+            cnpj = ET.SubElement(dest, NS + 'CNPJ')
+        cnpj.text = self.a['tax_id']
+        old_key = info.get('Id')[3:]
+        key = old_key[:20] + '55' + old_key[22:]
+        info.set('Id', 'NFe' + key)
+        raw.find('.//' + NS + 'chNFe').text = key
+        info.find(NS + 'ide/' + NS + 'mod').text = '55'
+        for detail, term in zip(info.findall(NS + 'pag/' + NS + 'detPag'), ['0', '1']):
+            ET.SubElement(detail, NS + 'indPag').text = term
+        docs, _, _ = self.legacy([ET.tostring(raw, encoding='utf-8')])
+        doc, = docs
+        self.assertEqual('incoming', doc['direction'])
+        self.assertNotIn('declared_document_fields', doc)
+        before = self.snapshot()
+        evidence = self.post('/fiscal-purchases-accounting/payments',
+            {'entries': [{'document_id': doc['id'], 'version': doc['version']}]})['documents'][0]
+        self.assertEqual('', evidence['issue'])
+        self.assertEqual('retained_xml', evidence['evidence_origin'])
+        self.assertEqual(doc['source_hash'], evidence['source_hash'])
+        self.assertEqual(['0', '1'], [p['declared_ind_pag'] for p in evidence['payments']])
+        self.assertEqual(before, self.snapshot())
 
     def test_plain_xml_change_and_individual_mode(self):
         docs,_,_=self.legacy([self.xml(payments=(('01','103.00'),('03','165.75')),change='3.00')],archive=False)

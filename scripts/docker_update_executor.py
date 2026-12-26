@@ -223,8 +223,15 @@ class Executor:
                 CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, idem TEXT UNIQUE, plan_id TEXT UNIQUE,
                     actor TEXT, created REAL, updated REAL, state TEXT, payload TEXT, error TEXT);
                 CREATE UNIQUE INDEX IF NOT EXISTS one_active ON jobs((1)) WHERE state IN ('queued','pulling','validating');''')
-            db.execute("UPDATE jobs SET state='interrupted', error=?, updated=? WHERE state IN ('queued','pulling','validating')",
-                       ('Executor reiniciado. Nenhum corte foi feito; confira o cache antes de preparar novamente.', time.time()))
+            for jid, state, payload in db.execute(
+                    "SELECT id,state,payload FROM jobs WHERE state IN ('queued','pulling','validating')"
+            ).fetchall():
+                plan = json.loads(payload)
+                if state in ('pulling', 'validating'):
+                    plan['pull_outcome_uncertain'] = True
+                db.execute("UPDATE jobs SET state='interrupted',error=?,updated=?,payload=? WHERE id=?",
+                           ('Executor reiniciado. Nenhum corte foi feito; confira o cache antes de preparar novamente.',
+                            time.time(), packed(plan), jid))
 
     @contextmanager
     def db(self):
@@ -303,6 +310,15 @@ class Executor:
             plan = json.loads(row[0]) if row else {}
             if plan.get('expires_at', 0) < time.time():
                 raise Refusal('Consulta vencida ou inválida; consulte novamente.', 'stale_plan')
+            # A fresh consultation does not settle a previous daemon-side pull.
+            platform_digest = plan['target']['platform_digest']
+            for (payload,) in db.execute("SELECT payload FROM jobs WHERE state IN ('failed','interrupted')"):
+                previous = json.loads(payload)
+                if (previous.get('pull_outcome_uncertain') is True
+                        and previous.get('target', {}).get('platform_digest') == platform_digest):
+                    raise Refusal('O resultado de um download anterior desta imagem não foi confirmado. '
+                                  'Confira o cache no host; a interface não iniciará outro download desse alvo.',
+                                  'pull_outcome_unknown')
             jid, stamp = uuid.uuid4().hex, time.time()
             db.execute('INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?)',
                        (jid, idempotency_key, plan_id, actor, stamp, stamp, 'queued', packed(plan), None))
@@ -316,6 +332,7 @@ class Executor:
                        (state, time.time(), packed(plan) if plan else None, error, jid))
 
     def work(self, jid, plan):
+        in_pull = False
         try:
             if self.docker.installed() != plan['installed']:
                 raise Refusal('Instalação/configuração mudou desde a consulta. Consulte novamente.', 'installed_changed')
@@ -325,17 +342,21 @@ class Executor:
                 raise Refusal('O canal mudou desde a consulta. Consulte e confirme o novo digest.', 'target_changed')
             self.docker.space()
             self.transition(jid, 'pulling')
+            in_pull = True
             receipt = self.docker.pull(plan['target'], plan['channel'])
+            in_pull = False
             self.transition(jid, 'validating')
             if self.docker.installed() != plan['installed']:
                 raise Refusal('Instalação mudou durante o download. Imagem em cache; corte não autorizado.', 'installed_changed')
             plan = {**plan, 'target': {**plan['target'], **receipt}}
             self.transition(jid, 'prepared', plan)
         except Refusal as exc:
-            self.transition(jid, 'failed', error=exc.detail)
+            uncertain = {**plan, 'pull_outcome_uncertain': True} if in_pull and exc.code == 'docker_timeout' else None
+            self.transition(jid, 'failed', uncertain, error=exc.detail)
         except Exception:
             # No daemon stderr, env, filesystem paths or tracebacks in public jobs.
-            self.transition(jid, 'failed', error='Preparação não confirmada. Administrador deve conferir Docker e cache; nenhum corte foi executado.')
+            uncertain = {**plan, 'pull_outcome_uncertain': True} if in_pull else None
+            self.transition(jid, 'failed', uncertain, error='Preparação não confirmada. Administrador deve conferir Docker e cache; nenhum corte foi executado.')
 
     def dispatch(self, payload):
         if type(payload) is not dict:

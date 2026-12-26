@@ -160,7 +160,7 @@ const labels={continuing:'Em andamento',completed:'Concluída',partial:'Parcial'
             <option v-for="cnpj in config.targets" :key="cnpj" :value="cnpj">{{ taxId(cnpj) }}</option>
           </select></label>
           <label>Sincronizar<select v-model="searchMode" :disabled="busy">
-            <option value="full">Todo o acervo da empresa</option><option value="incremental">Novidades desde o último NSU</option><option value="dates">Período de emissão</option><option value="nsu">Intervalo de NSU</option>
+            <option value="full">Lote recente de todos os CNPJs</option><option value="incremental">Novidades desde o último NSU</option><option value="dates">Período de emissão</option><option value="nsu">Intervalo de NSU</option>
           </select></label>
           <div v-if="searchMode==='incremental'"><small>Último NSU confirmado</small><strong>{{ config.states[target]?.cursor_text || '0' }}</strong></div>
           <template v-else-if="searchMode==='dates'">
@@ -171,10 +171,10 @@ const labels={continuing:'Em andamento',completed:'Concluída',partial:'Parcial'
             <label>NSU final<input v-model.trim="rangeEnd" inputmode="numeric" pattern="[0-9]{1,19}" required></label></template>
           <div class="actions" v-if="runAllowed && config.company_enabled && (!config.global_mode || config.global_enabled)">
             <button v-if="searchMode!=='full'" type="button" class="button" :disabled="busy || !target" @click="request('check',{target})">Testar conexão</button>
-            <button class="button primary" :disabled="busy || !target || (['dates','nsu'].includes(searchMode) && unfinished)">{{searchMode==='full'?'Sincronizar todo o acervo':searchMode==='incremental'?'Sincronizar novidades':'Sincronizar intervalo'}}</button>
+            <button class="button primary" :disabled="busy || !target || (['dates','nsu'].includes(searchMode) && unfinished)">{{searchMode==='full'?'Reconsultar lote recente':searchMode==='incremental'?'Sincronizar novidades':'Sincronizar intervalo'}}</button>
           </div>
         </form>
-        <p v-if="searchMode==='full'" class="hint">Busca desde o primeiro NSU nos estabelecimentos vinculados e grava os XMLs no Escritura. Se o agendamento estiver ativo, as próximas consultas buscam as novidades.</p>
+        <p v-if="searchMode==='full'" class="hint">Reconsulta a API de novidades com NSU zero em todos os estabelecimentos vinculados. O NF-Stock limita esse endpoint aos últimos 90 dias. Para documentos mais antigos, selecione Período de emissão ou Intervalo de NSU.</p>
         <div v-if="progress.length && ['full','incremental'].includes(searchMode)" class="table-scroll"><table>
           <thead><tr><th>Estabelecimento</th><th>Situação</th><th>Registros conferidos no NF-Stock</th><th>XMLs recebidos</th></tr></thead>
           <tbody><tr v-for="[cnpj,item] in progress" :key="cnpj"><td>{{taxId(cnpj)}}</td>
@@ -195,7 +195,8 @@ const labels={continuing:'Em andamento',completed:'Concluída',partial:'Parcial'
             <button class="button" :disabled="busy" @click="request('ranges/'+selectedJob.id+'/cancel',{target})">Cancelar busca</button>
           </div>
         </section>
-        <p v-if="['dates','nsu'].includes(searchMode)" class="hint">O Escritura inclui as duas pontas do intervalo e recebe os XMLs em segundo plano.</p>
+        <p v-if="searchMode==='incremental'" class="hint">A API de novidades tem cobertura de até 90 dias. Para recuperar períodos anteriores, use a busca histórica, sem alterar o último NSU confirmado.</p>
+        <p v-if="['dates','nsu'].includes(searchMode)" class="hint">O Escritura inclui as duas pontas do intervalo e recebe os XMLs em segundo plano, conforme a disponibilidade da conta. A busca por datas aceita vários exercícios.</p>
         <button v-if="can('fiscal.imports','read')" class="button" @click="tab='originals'">Ver XMLs recebidos</button>
       </section>
       <NFStockOriginals v-else-if="tab==='originals'" :key="state.companyId"/>

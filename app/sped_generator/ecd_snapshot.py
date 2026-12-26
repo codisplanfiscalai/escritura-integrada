@@ -216,12 +216,50 @@ def _snapshot(conn, cid, start, end, *, include_balances=True):
     return result
 
 
-def accounting_snapshot(core, cid, start, end):
+def fiscal_trace(conn, cid, snapshot):
+    """Historical audit links, not fiscal payloads or an assertion of completeness."""
+    from ..fiscal_sales_accounting import SOURCE, REVERSAL
+    journal_ids = {j['id'] for j in snapshot['journals'] + snapshot['opening_history']['journals']}
+    events = []
+    for row in conn.execute("""SELECT id,entity_id,action,details_json FROM audit
+        WHERE company_id=? AND entity='document' AND action IN (?,?) ORDER BY id""",
+        (cid, SOURCE, REVERSAL)):
+        try:
+            data = json.loads(row['details_json'])
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        jid = data.get('journal_id')
+        if type(jid) is not int or jid not in journal_ids:
+            continue
+        did, total = data.get('document_id'), data.get('total_cents')
+        if type(did) is not int or did <= 0 or str(did) != row['entity_id'] or type(total) is not int or total < 0:
+            continue
+        event = {'audit_id': row['id'], 'document_id': did, 'journal_id': jid,
+                 'relationship': 'source' if row['action'] == SOURCE else 'compensation',
+                 'recorded_total': amount(total)}
+        if row['action'] == REVERSAL:
+            source = data.get('source_journal_id')
+            event['source_journal_id'] = source if type(source) is int and source in journal_ids else None
+        events.append(event)
+    return {'basis': 'recorded_fiscal_accounting_audit_links_only',
+            'complete_history_attested': False, 'events': events}
+
+
+def accounting_snapshot(core, cid, start, end, *, include_fiscal_trace=False, include_opening_trace=False):
     start, end = bounds(start, end)
     with core.db.read(snapshot=True) as conn:
         for routine, action in [('accounting.journals', 'read'), ('accounting.journals', 'export'), ('accounting.accounts', 'read')]:
             effect(conn, cid, routine, action)
+        if include_fiscal_trace:
+            effect(conn, cid, 'fiscal.documents', 'read')
         snapshot = _snapshot(conn, cid, start, end)
+        if include_fiscal_trace:
+            snapshot['fiscal_accounting_trace'] = fiscal_trace(conn, cid, snapshot)
+        if include_opening_trace:
+            from .ecd_opening_trace import opening_continuity
+            snapshot['opening_continuity_trace'] = opening_continuity(conn, cid, snapshot)
         from ..accounting_responsibility import responsibility_snapshot
         responsibility = responsibility_snapshot(conn, cid)
         if responsibility:
@@ -234,7 +272,7 @@ def accounting_snapshot(core, cid, start, end):
 
 def register_ecd_snapshot_routes(app, core, check_period):
     @app.get('/api/companies/{cid}/sped-generator/accounting-snapshot')
-    def ecd_snapshot(cid: int, request: Request, start: str, end: str):
+    def ecd_snapshot(cid: int, request: Request, start: str, end: str, include_fiscal_trace: bool = False, include_opening_trace: bool = False):
         start, end = bounds(start, end)
         check_period(request, start[:7])
         session = request.state.session
@@ -243,7 +281,7 @@ def register_ecd_snapshot_routes(app, core, check_period):
         for header, expected in [('x-company-id', str(cid)), ('x-year', start[:4]), ('x-module', 'accounting')]:
             if request.headers.get(header) and request.headers[header] != expected:
                 raise DomainError('O contexto mudou. Reabra o snapshot na empresa, exercício e módulo selecionados.', 409, 'stale_context')
-        result = accounting_snapshot(core, cid, start, end)
+        result = accounting_snapshot(core, cid, start, end, include_fiscal_trace=include_fiscal_trace, include_opening_trace=include_opening_trace)
         return Response(pack(result) + '\n', media_type='application/json', headers={
             'Content-Disposition': f'attachment; filename="ecd-preparacao-{cid}-{start}-{end}.json"',
             'Cache-Control': 'no-store', 'X-Snapshot-SHA256': result['snapshot_sha256']})

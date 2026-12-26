@@ -73,3 +73,12 @@ test('movimentos bancários distinguem fluxo de saldo e não expõem origem brut
  assert.deepEqual(reportColumns(result),['bank_id','date','bank_account','reference','description','incoming_cents','outgoing_cents']);
  assert.equal(reportLabel('net_movement_cents'),'Movimento líquido');
 });
+
+test('Diário Consolidado e Movimentos por Centro distinguem centros homônimos',()=>{
+ for(const kind of ['consolidated-diary','cost-centers']){
+  const rows=[{cost_center_id:10,cost_center_code:'001',cost_center_name:'Administrativo'},
+   {cost_center_id:20,cost_center_code:'002',cost_center_name:'Administrativo'}];
+  assert.deepEqual(reportColumns({kind,rows}),['cost_center_code','cost_center_name']);
+  assert.deepEqual(rows.map(r=>formatReportValue('cost_center_code',r.cost_center_code)),['001','002']);
+ }
+});

@@ -149,6 +149,32 @@ class FiscalPaymentAllocationTests(unittest.TestCase):
         self.core.save_account(self.a['id'],account|{'active':False},'synthetic',account['id'])
         before=self.snapshot();self.post(ROOT+'/generate',payload,400);self.assertEqual(before,self.snapshot())
 
+    def test_incoming_declared_terms_are_read_only_not_settlement_or_rateio(self):
+        raw = ('<infNFe><pag><detPag><indPag>0</indPag><tPag>01</tPag><vPag>25.00</vPag></detPag>'
+               '<detPag><indPag>1</indPag><tPag>15</tPag><vPag>50.00</vPag></detPag>'
+               '<detPag><tPag>03</tPag><vPag>25.00</vPag></detPag></pag></infNFe>')
+        doc = self.purchase(declared_document_fields=_xml_snapshot(fromstring(raw)))
+        endpoint = '/fiscal-purchases-accounting/payments'
+        selection = {'entries': [{'document_id': doc['id'], 'version': doc['version']}]}
+        before = self.snapshot()
+        row = self.post(endpoint, selection)['documents'][0]
+        self.assertEqual('', row['issue'])
+        self.assertEqual('incoming', row['direction'])
+        self.assertFalse(row['settlement_verified'])
+        self.assertEqual([('01', 2500, '0'), ('15', 5000, '1'), ('03', 2500, None)],
+                         [(p['method'], p['amount_cents'], p['declared_ind_pag']) for p in row['payments']])
+        self.assertTrue(self.post(ROOT + '/payments', selection)['documents'][0]['issue'])
+        self.post(endpoint, {'entries': [selection['entries'][0] | {'version': doc['version'] - 1}]}, 409)
+        self.post('/fiscal-purchases-accounting/generate', self.payload([doc]), 400)
+        self.assertEqual(before, self.snapshot())
+        client, _ = self.operator({'fiscal.documents': ['read'], 'accounting.accounts': ['read']})
+        try:
+            self.assertEqual(200, client.post(self.scope(endpoint), json=selection).status_code)
+            self.assertEqual(403, client.post(self.scope('/fiscal-purchases-accounting/generate'),
+                                              json=self.payload([doc])).status_code)
+        finally:
+            client.close()
+
     def test_missing_evidence_does_not_change_single_account_flow(self):
         doc=self.sale();details=self.post(ROOT+'/payments',{'entries':[{'document_id':doc['id'],'version':doc['version']}]})
         self.assertTrue(details['documents'][0]['issue'])

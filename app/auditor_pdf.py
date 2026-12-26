@@ -110,6 +110,20 @@ def build_pdf(job):
     if legacy_rows:
         story.append(p('Conferência aritmética de PIS e Cofins',sub))
         story.append(table(['NF / item','Tributo','Base','Alíquota (%)','XML','Recálculo','Cobertura'],legacy_rows,[80,90,120,110,120,120,130]))
+    capital_rows=[]
+    for d in docs:
+        for i in d.get('items',[]):
+            cap=i.get('details',{}).get('capital_reduction')
+            if not cap:continue
+            declared=cap.get('declared',{});bases=cap.get('effective_bases',{})
+            capital_rows.append([str(d.get('number'))+'/'+str(i['item_number']),cap.get('operation'),
+                str(declared.get('vRedBCIBS') if declared.get('vRedBCIBS') is not None else 'Omitido'),
+                str(declared.get('vRedBCCBS') if declared.get('vRedBCCBS') is not None else 'Omitido'),
+                amount(bases.get('IBS')),amount(bases.get('CBS')),
+                'Aritmética declarada' if cap['scope']=='declared_arithmetic_only' else 'Evidência sem recálculo'])
+    if capital_rows:
+        story.append(p('Bem móvel usado e redução de base: benefício não validado',sub))
+        story.append(table(['NF / item','Operação','Redução IBS XML','Redução CBS XML','Base IBS','Base CBS','Cobertura'],capital_rows,[65,180,105,105,95,95,125]))
     chapter('8. Fontes, método, qualidade e histórico')
     story.append(table(['Referência','Versão / uso'],[['Empresa',snapshot['company']['name']],['Motor / catálogo',result['engine']+' / '+(catalog.get('name') or 'Sem catálogo')],['Retrato SHA-256',result['snapshot_sha256']],['Catálogo SHA-256',result.get('catalog_sha256') or 'Não informado'],['Fonte primária','XML preservado; PDF auxiliar não participa dos cálculos.'],['Limitações','; '.join(snapshot['coverage']['limitations'])]],[190,580]))
     story.append(p('Arquivos, recusados e duplicidades',sub))

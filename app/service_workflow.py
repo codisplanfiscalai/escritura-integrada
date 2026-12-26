@@ -138,7 +138,7 @@ def adjustment(core,cid,uid,actor,body):
         if doc['period']!=body.get('period'): raise DomainError('Competência divergente.')
         ensure_sales_open(conn,cid,doc['period'],'fiscal')
         ensure_unfinalized(conn,cid,doc['period'])
-        if doc['model']!='NFSE' or doc['journal_id']:
+        if doc['model']!='NFSE' or doc['journal_id'] or doc.get('service_event_without_movement'):
             raise DomainError('Ajuste disponível para serviço antes da integração contábil.')
         reason=text(body.get('reason'),'Justificativa',True,1000)
         field=body.get('field')

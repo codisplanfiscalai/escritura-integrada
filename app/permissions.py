@@ -158,7 +158,7 @@ def route_policy(path, method, query, payload, session):
         return 'lookup', 'read', False
     if path == '/api/templates':
         return 'fiscal.parameters', action, False
-    if path == '/api/sped/ecf-references' and method == 'GET':
+    if path in {'/api/sped/ecf-references', '/api/sped/ecf-reference-rows'} and method == 'GET':
         # Global public-source metadata; session authentication still applies.
         return None, None, False
     tail = re.sub(r'^/api/companies/\d+', '', path)
@@ -176,7 +176,7 @@ def route_policy(path, method, query, payload, session):
             return 'system.integrations', 'delete', False
         return 'system.integrations', action, False
     if root in {'fiscal-sales-accounting', 'fiscal-purchases-accounting'}:
-        if root == 'fiscal-sales-accounting' and tail.endswith('/payments'):
+        if method == 'POST' and tail == f'/{root}/payments':
             return 'accounting.accounts', 'read', False
         if tail.endswith('/settings'):
             return 'accounting.accounts', 'edit' if write else 'read', False

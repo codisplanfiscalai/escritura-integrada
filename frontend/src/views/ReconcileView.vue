@@ -1,6 +1,7 @@
 <script setup>
 import {useSuggestedCompetence} from '../lib/context-preferences.js';
 import { ref, computed, watch, onUnmounted } from 'vue';
+import {bankCanLinkIndividually, suggestedBankAllocation} from '../lib/bank-link.js';
 import BankAllocation from '../components/BankAllocation.vue';
 import Icon from '../components/Icon.vue';
 import BaseModal from '../components/BaseModal.vue';
@@ -41,7 +42,7 @@ const isDirty = computed(() => show.value && baseline !== JSON.stringify(form.va
 const compatibleTitles = computed(() => {
   if (!transaction.value) return [];
   const kind = transaction.value.amount_cents > 0 ? 'receivable' : 'payable';
-  return titleOptions.value.filter(t => !t.cancelled && !t.allocations?.length && t.kind === kind && t.amount_cents === Math.abs(transaction.value.amount_cents));
+  return titleOptions.value.filter(t => !t.cancelled && !t.allocations?.length && !(t.settlements||[]).some(s=>!s.reversed_at&&s.cash_cents>0) && t.kind === kind && t.amount_cents === Math.abs(transaction.value.amount_cents));
 });
 const chosenTitle = computed(() => compatibleTitles.value.find(t => t.id === Number(form.value.title_id)));
 const periodLabel = p => String(p || '').split('-').reverse().join('/');
@@ -68,10 +69,16 @@ async function loadSuggestions() {
     if (alive && sequence === suggestionSequence) suggestionBusy.value = false;
   }
 }
-watch(() => [selected.value?.id, selected.value?.reconciled, contextKey.value, state.refresh], loadSuggestions, {immediate:true});
+watch(() => [selected.value?.id, selected.value?.remaining_cents, selected.value?.reconciled, contextKey.value, state.refresh], loadSuggestions, {immediate:true});
+
+function openAllocation(candidate = null) {
+  if (loading.value || !selected.value || selected.value.reconciled || state.editor) return;
+  allocationBank.value={...selected.value, suggested: suggestedBankAllocation(selected.value,candidate)};
+}
 
 async function openLink(candidate = null) {
-  if (loading.value || !selected.value || selected.value.reconciled || state.editor) return;
+  if (loading.value || !bankCanLinkIndividually(selected.value) || state.editor ||
+      (candidate && candidate.link_mode !== 'individual')) return;
   const sequence = ++modalSequence;
   mode.value = 'link';
   transaction.value = {...selected.value};
@@ -178,7 +185,7 @@ onUnmounted(() => { alive = false; suggestionSequence++; modalSequence++; if (sh
             <div v-if="selected.source?.file" class="reconcile-source"><Icon name="file" :size="14"/><span>{{selected.source.file}}<template v-if="selected.source.line"> · linha {{selected.source.line}}</template></span></div>
           </div>
 
-          <div class="reconcile-detail"><p v-if="selected.allocated_cents">Valor conciliado: {{money(selected.allocated_cents)}} · disponível: {{money(selected.remaining_cents)}}</p><p v-for="a in selected.allocations" :key="a.id">#{{a.title_id}} {{a.title_description}} · {{money(a.amount_cents)}} <button class="text-button" v-allow="['financial.reconciliation','reverse']" @click="undoAllocation(a)">Desfazer vínculo</button><small v-if="a.settlement_id"> · baixa #{{a.settlement_id}}</small></p><button v-if="!selected.reconciled" class="button primary" v-allow="['financial.reconciliation','edit']" @click="allocationBank={...selected}">Conciliar por rateio / agrupamento</button></div><template v-if="selected.reconciled&&selected.reconciliation">
+          <div class="reconcile-detail"><p v-if="selected.allocated_cents">Valor conciliado: {{money(selected.allocated_cents)}} · disponível: {{money(selected.remaining_cents)}}</p><p v-for="a in selected.allocations" :key="a.id">#{{a.title_id}} {{a.title_description}} · {{money(a.amount_cents)}} <button class="text-button" v-allow="['financial.reconciliation','reverse']" @click="undoAllocation(a)">Desfazer vínculo</button><small v-if="a.settlement_id"> · baixa #{{a.settlement_id}}</small></p><button v-if="!selected.reconciled" class="button primary" v-allow="['financial.reconciliation','edit']" @click="openAllocation()" :disabled="loading || !!state.editor">Conciliar por rateio / agrupamento</button></div><template v-if="selected.reconciled&&selected.reconciliation">
             <div class="reconcile-linked">
               <div class="reconcile-linked-heading"><Icon name="checks"/><div><h3>Vínculo registrado</h3><p>{{selected.reconciliation?.title_description||`Título ${selected.reconciliation?.title_id}`}}</p></div></div>
               <dl class="reconcile-facts"><div><dt>Responsável</dt><dd>{{selected.reconciliation?.created_by||'—'}}</dd></div><div><dt>Registrado em</dt><dd>{{dateTime(selected.reconciliation?.created_at)}}</dd></div></dl>
@@ -187,17 +194,17 @@ onUnmounted(() => { alive = false; suggestionSequence++; modalSequence++; if (sh
             </div>
           </template>
           <template v-else-if="!selected.reconciled">
-            <div class="panel-heading reconcile-candidates-heading"><div><h2>Títulos sugeridos</h2><p>Mesmo sentido e vencimento próximo; confira valor e referência.</p></div><span class="count">{{suggestions.length}}</span></div>
+            <div class="panel-heading reconcile-candidates-heading"><div><h2>Títulos sugeridos</h2><p>Mesmo sentido e data próxima: título ou caixa de baixa existente. Confira valor e referência.</p></div><span class="count">{{suggestions.length}}</span></div>
             <div v-if="suggestionBusy" class="loading-line"><Icon name="loading"/>Buscando títulos compatíveis...</div>
             <div v-else-if="suggestionError" class="message error" role="alert">{{suggestionError}} <button class="text-button" @click="loadSuggestions">Tentar novamente</button></div>
             <div v-else-if="suggestions.length" class="reconcile-candidates">
-              <article v-for="candidate in suggestions" :key="candidate.title_id" class="reconcile-candidate">
+              <article v-for="candidate in suggestions" :key="`${candidate.title_id}:${candidate.settlement_id||0}`" class="reconcile-candidate">
                 <div class="reconcile-candidate-main"><strong>{{candidate.description}}</strong><span class="money">{{money(candidate.amount_cents)}}</span></div>
-                <div class="reconcile-candidate-meta"><span>Vencimento {{date(candidate.date)}} · {{candidate.difference_days===0?'mesma data':`${candidate.difference_days} dia(s) de diferença`}}</span><button class="button small outline" v-allow="['financial.reconciliation','edit']" @click="openLink(candidate)" :disabled="loading"><Icon name="link" :size="14"/>Conferir vínculo</button></div>
+                <div class="reconcile-candidate-meta"><span>{{candidate.link_mode==='settlement'?'Baixa':'Vencimento'}} {{date(candidate.date)}} · {{candidate.difference_days===0?'mesma data':`${candidate.difference_days} dia(s) de diferença`}}</span><button class="button small outline" v-allow="['financial.reconciliation','edit']" @click="candidate.link_mode==='individual' ? openLink(candidate) : openAllocation(candidate)" :disabled="loading || !!state.editor"><Icon name="link" :size="14"/>{{candidate.link_mode==='individual'?'Conferir vínculo':candidate.link_mode==='settlement'?'Vincular baixa existente':'Conferir rateio'}}</button></div>
               </article>
             </div>
-            <EmptyState v-else title="Nenhum título sugerido" text="Você pode procurar outro título de mesmo valor e sentido, ou cadastrá-lo no Financeiro." icon="reconcile"/>
-            <div class="reconcile-manual"><button class="button outline" v-allow="['financial.reconciliation','edit']" @click="openLink()" :disabled="loading"><Icon name="search" :size="16"/>Escolher outro título</button><small>Uma sugestão nunca confirma o vínculo automaticamente.</small></div>
+            <EmptyState v-else title="Nenhum título sugerido" text="Confira os títulos disponíveis para este movimento ou cadastre o título no Financeiro." icon="reconcile"/>
+            <div class="reconcile-manual"><button v-if="bankCanLinkIndividually(selected)" class="button outline" v-allow="['financial.reconciliation','edit']" @click="openLink()" :disabled="loading"><Icon name="search" :size="16"/>Escolher outro título</button><small>Uma sugestão nunca confirma o vínculo automaticamente.</small></div>
           </template>
         </template>
         <EmptyState v-else title="Selecione um movimento" text="Escolha uma linha do extrato para conferir sua origem e os títulos relacionados." icon="reconcile"/>

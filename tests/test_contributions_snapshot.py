@@ -83,6 +83,45 @@ class ContributionsSnapshotApiTests(unittest.TestCase):
         response = self.client.post(self.scope(f"/imports/{batch['id']}/confirm"), json={'preview_hash': batch['preview_hash']})
         self.assertEqual(200, response.status_code, response.text)
 
+    def test_homologated_calendar_is_informational_and_scoped_to_affected_periods(self):
+        self.assertNotIn('RTC_2027_PRIOR_REGIME_CONTINUES',
+                         {w['code'] for w in self.get().json()['snapshot']['warnings']})
+        self.core.create_exercise(self.a['id'], {'module': 'fiscal', 'year': 2027,
+                                  'reason': 'Exercício sintético'}, 'teste')
+        for month in ('01', '02', '03'):
+            with self.subTest(month=month):
+                competence = '2027-' + month
+                self.activate(self.a['id'], period=competence)
+                before = self.database_hash()
+                response = self.get(period=competence)
+                self.assertEqual(200, response.status_code, response.text)
+                snapshot = response.json()['snapshot']
+                self.assertEqual(before, self.database_hash())
+                self.assertEqual(digest(snapshot), response.headers['X-Snapshot-SHA256'])
+                warnings = {w['code']: w for w in snapshot['warnings']}
+                calendar = warnings.get('RTC_2027_PRIOR_REGIME_CONTINUES')
+                if month == '03':
+                    self.assertIsNone(calendar)
+                else:
+                    self.assertIn('PIS/Pasep e Cofins', calendar['message'])
+                    self.assertIn('F150', calendar['message'])
+                    self.assertFalse(calendar['blocking_export'])
+                    self.assertEqual(['8053', '8071'], calendar['reference']['adis'])
+                    self.assertEqual('2026-12-21', calendar['reference']['decision_date'])
+                    self.assertEqual('2027-03-01', calendar['reference']['new_collection_start'])
+                    self.assertTrue(calendar['reference']['subject_to_plenary_referendum'])
+                    bulletin = calendar['reference']['bulletin']
+                    self.assertEqual('2026-12-23', bulletin['bulletin_date'])
+                    self.assertEqual({'cbs':'10.40','ibs':'0.10'}, bulletin['standard_document_test_rates_percent'])
+                    self.assertTrue(bulletin['apply_applicable_reductions'])
+                    self.assertFalse(bulletin['simples_non_regular_highlight_required'])
+                    self.assertTrue(bulletin['pis_cofins_credit_transition_pending_regulation'])
+                    self.assertIsNone(snapshot['opening_stock_reference']['filing_receipt'])
+                self.assertIn('TRANSITION_2027_NOT_IMPLEMENTED', warnings)
+                self.assertTrue(all(v is None for v in snapshot['unattested'].values()))
+                self.assertFalse(snapshot['generates_efd'])
+                self.assertFalse(snapshot['official_program_validated'])
+
     def test_real_xml_parser_to_stored_evidence_keeps_issuer_cst_and_source_blobs(self):
         huge = '9999999999999.12345678901234567890'
         xml = (Path(__file__).parent / 'fixtures/nfe_ficticia.xml').read_text().replace('12345678000195', self.a['tax_id'])
@@ -145,6 +184,40 @@ class ContributionsSnapshotApiTests(unittest.TestCase):
         response = self.get(period='2027-01'); self.assertEqual(200, response.status_code)
         warnings = {w['code'] for w in response.json()['snapshot']['warnings']}
         self.assertTrue({'PERIOD_OUTSIDE_REVIEWED_SLICE', 'TRANSITION_2027_NOT_IMPLEMENTED'} <= warnings)
+
+    def test_opening_stock_nt13_reference_does_not_become_credit_evidence(self):
+        self.assertNotIn('opening_stock_reference', self.get().json()['snapshot'])
+        self.core.create_exercise(self.a['id'], {'module': 'fiscal', 'year': 2027,
+                                  'reason': 'Exercício sintético'}, 'teste')
+        for month, in_window in [('01', True), ('06', True), ('07', False)]:
+            competence = '2027-' + month
+            self.activate(self.a['id'], period=competence)
+            before = self.database_hash()
+            response = self.get(period=competence)
+            self.assertEqual(200, response.status_code, response.text)
+            self.assertEqual(before, self.database_hash())
+            payload = response.json()
+            snapshot = payload['snapshot']
+            self.assertEqual(digest(snapshot), response.headers['X-Snapshot-SHA256'])
+            ref = snapshot['opening_stock_reference']
+            self.assertEqual('reference_only', ref['status'])
+            self.assertIs(in_window, ref['period_in_documented_window'])
+            self.assertEqual('2027-06-30', ref['filing_deadline_in_reference'])
+            self.assertEqual([9, 10, 13, 14], ref['source']['pages_reviewed'])
+            original = next(src for src in REFERENCE['sources'] if src['id'] == 'nt13-2026')
+            self.assertEqual(original['sha256'], ref['source']['sha256'])
+            self.assertEqual([1], original['pages_reviewed'])
+            self.assertEqual({'record': 'F150', 'field': '04', 'field_name': 'EST_IMP'},
+                             ref['before_transmission_return'])
+            self.assertEqual({'record': '1980', 'nature': '18', 'generated_by_pge': True},
+                             ref['pge_summary'])
+            for key in ('company_eligibility', 'opening_stock_base', 'credit_amount',
+                        'filing_receipt', 'credit_observed_in_assisted_assessment'):
+                self.assertIsNone(ref[key])
+            self.assertFalse(ref['pge_support_verified'])
+            self.assertFalse(snapshot['generates_efd'])
+            self.assertIn('TRANSITION_2027_NOT_IMPLEMENTED', {w['code'] for w in snapshot['warnings']})
+            self.assertIsNone(snapshot['unattested']['credit_1100_1500_history'])
 
     def test_closed_open_and_reopened_competences_read_identically_without_mutation(self):
         self.import_xmls(1, book=True)

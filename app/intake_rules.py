@@ -129,6 +129,9 @@ def evaluate(conn, cid, env, sha, root, role):
         if tax_group is not None:
             fields = {node.tag.rsplit("}", 1)[-1] for node in tax_group.iter()}
             extra_fields = sorted(fields - REGULAR_XML_FIELDS)
+        used_flags = item.findall("{*}prod/{*}indBemMovelUsado")
+        if used_flags and (len(used_flags) != 1 or used_flags[0].text != "1"):
+            extra_fields = sorted(set(extra_fields) | {"indBemMovelUsado"})
         for tax in ("CBS", "IBS"):
             candidates = []
             for origin, r in selected:

@@ -70,6 +70,45 @@ class LedgerGeometryTest(unittest.TestCase):
                 if count == 403:
                     self.assertEqual(len(pdf.pages), 7)
 
+    def render_with_boundary_entry(self, words, first_page=60):
+        rows = [dict(date='2026-01-02', history='Earlier', debit_cents=0, credit_cents=0)
+                for _ in range(63)]
+        rows.append(dict(date='2026-01-03', number='99581', document='DOCX',
+                         history=' '.join(words), debit_cents=48271, credit_cents=0))
+        result = dict(kind='ledger', company_name='Synthetic Company',
+                      start='2026-01-01', end='2026-01-31', ledger_groups=[
+                          dict(account_name='Synthetic account', opening_cents=0, rows=rows)])
+        raw, _ = ledger_pdf(result, first_page=first_page, show_numbers=True)
+        return [[run[0] for run in self.runs(page)] for page in PdfReader(BytesIO(raw)).pages]
+
+    def test_posting_at_page_boundary_preserves_document_and_amount_together(self):
+        words = ['HistoricoInicio' * 2, 'HistoricoFinal' * 2]
+        page1, page2 = self.render_with_boundary_entry(words)
+        self.assertEqual(page1.count('Earlier'), 63)
+        self.assertIn('00060', page1)
+        self.assertIn('00061', page2)
+        self.assertIn('(C.)', page2)
+        for value in ('99581', 'DOCX', *words):
+            self.assertNotIn(value, page1)
+            self.assertEqual(page2.count(value), 1)
+        self.assertEqual(page2.count('482,71'), 4)  # debit and balance, movement and final
+
+    def test_posting_that_fits_one_exact_remaining_slot_stays(self):
+        page1, page2 = self.render_with_boundary_entry(['HistoricoCompleto'])
+        self.assertIn('99581', page1)
+        self.assertIn('482,71', page1)
+        self.assertNotIn('99581', page2)
+        self.assertEqual(page2.count('482,71'), 2)
+
+    def test_large_posting_can_split_without_duplicate_amounts_or_text(self):
+        words = [f'LINHA{i:03d}' + 'X' * 24 for i in range(140)]
+        pages = self.render_with_boundary_entry(words)
+        all_runs = [value for page in pages for value in page]
+        self.assertCountEqual([value for value in all_runs if value.startswith('LINHA')], words)
+        self.assertEqual(all_runs.count('99581'), 1)
+        self.assertEqual(all_runs.count('482,71'), 4)
+        self.assertGreaterEqual(len(pages), 3)
+
     def test_credit_opening_keeps_nature(self):
         runs = list(self.runs(self.render(opening=-123456).pages[0]))
         opening = next(r for r in runs if r[0] == '1.234,56')

@@ -155,6 +155,91 @@ class NFStockTests(unittest.TestCase):
         r=self.sync.collect(self.cid,self.uid,self.target)
         self.assertEqual(('partial','nfstock_pagination',0),(r['state'],r['error'],self.cursor()))
 
+
+    def test_novidades_rejects_confirmed_nsu_and_restarts_without_skipping(self):
+        self.responses.append(self.page(1,1,1,7))
+        self.assertEqual('completed',self.sync.collect(self.cid,self.uid,self.target)['state'])
+        self.responses.append(self.page(1,1,2,7,8))
+        rejected=self.sync.collect(self.cid,self.uid,self.target)
+        self.assertEqual(('failed','nfstock_pagination',7,0),
+                         (rejected['state'],rejected['error'],self.cursor(),rejected['queued']))
+        self.responses.append(self.page(1,1,1,8))
+        self.assertEqual('completed',self.sync.collect(self.cid,self.uid,self.target)['state'])
+        self.assertEqual(8,self.cursor())
+        self.assertEqual([(0,1,True),(7,1,True),(7,1,True)],self.calls)
+
+    def test_historical_restart_detects_changed_page_with_same_count_and_pending_key(self):
+        import re
+        from app.nfstock_ranges import RangeJobs
+        url=self.scope('/integrations/nfstock/ranges')
+        key=re.search(rb'Id="NFe([^"]+)"',self.raw)[1].decode()
+        other=key[:-1]+('1' if key[-1]!='1' else '2')
+        changed=key[:-1]+('3' if key[-1]!='3' else '4')
+        keys=[key,other]
+        def listing(crm,target,token,job):
+            items=[{'chave':k,'emissao':'2026-01-01','status':'Autorizada'} for k in keys] if job['model']==0 else []
+            return dict(total=len(items),paginas=int(bool(items)),pagina=1,documentos=items)
+        refs=[]
+        def detail(crm,target,token,ref):
+            refs.append(ref)
+            return dict(chave=ref,modelo='55',xml=self.raw.replace(key.encode(),ref.encode()).decode())
+        self.responses.append(self.page(1,1,1,7))
+        self.sync.collect(self.cid,self.uid,self.target)
+        job=self.client.post(url,json=dict(target=self.target,mode='dates',start='2026-01-01',end='2026-01-31')).json()
+        ranges=self.sync.ranges
+        ranges.fetch_page,ranges.fetch_key=listing,detail
+        ranges.step(self.cid,self.target)
+        ranges.step(self.cid,self.target)
+        self.assertEqual([key],refs)
+        # A fresh worker finds an altered first item, although count and pending
+        # key still appear to match. Do not download or mark the window done.
+        keys[0]=changed
+        resumed=RangeJobs(self.sync)
+        self.sync.ranges=resumed
+        resumed.fetch_page,resumed.fetch_key=listing,detail
+        resumed.step(self.cid,self.target)
+        blocked=self.client.get(url).json()[0]
+        self.assertEqual(('paused',1,7),(blocked['state'],blocked['archive_count'],self.cursor()))
+        self.assertEqual([key],refs)
+        self.assertEqual(404,self.client.get(url+'/'+job['id']+'/originals.zip').status_code)
+        self.assertEqual(200,self.client.post(url+'/'+job['id']+'/resume',json={'target':self.target}).status_code)
+        for _ in range(8):
+            resumed.step(self.cid,self.target)
+        done=self.client.get(url).json()[0]
+        self.assertEqual(('completed',3,7),(done['state'],done['archive_count'],self.cursor()))
+        self.assertEqual([key,changed,other],refs)
+
+    def test_cancellation_reference_without_link_pauses_before_completion_and_recovers(self):
+        import re
+        from app.nfstock_ranges import MODELS
+        raw=synthetic_xml('auditor_cte',self.target)
+        key=re.search(rb'Id="CTe([^"]+)"',raw)[1].decode()
+        event=('<procEventoCTe xmlns="http://www.portalfiscal.inf.br/cte"><eventoCTe><infEvento>'
+               f'<chCTe>{key}</chCTe><tpEvento>110111</tpEvento></infEvento></eventoCTe></procEventoCTe>').encode()
+        link='https://storage.example/'
+        published=False
+        def listing(crm,t,token,job):
+            reference={'emissao':'2026-01-02'}
+            if published: reference['url_download']=link+'event'
+            items=[{'chave':key,'emissao':job['position'],'url_download':link+'note',
+                    'status':'Cancelado','evento_cancelamento':reference}] if MODELS[job['model']]=='cte' else []
+            return dict(total=len(items),pagina=1,paginas=int(bool(items)),documentos=items)
+        self.sync.ranges.fetch_page=listing
+        self.sync.fetch_xml=lambda uri,*args:{link+'note':raw,link+'event':event}[uri]
+        url=self.scope('/integrations/nfstock/ranges')
+        job=self.client.post(url,json=dict(target=self.target,mode='dates',start='2026-01-01',end='2026-01-31')).json()
+        for _ in range(5): self.sync.ranges.step(self.cid,self.target)
+        pending=self.client.get(url).json()[0]
+        self.assertEqual(('paused',1,0),(pending['state'],pending['archive_count'],self.cursor()))
+        self.assertEqual(404,self.client.get(url+'/'+job['id']+'/originals.zip').status_code)
+        published=True
+        self.assertEqual(200,self.client.post(url+'/'+job['id']+'/resume',json={'target':self.target}).status_code)
+        for _ in range(3): self.sync.ranges.step(self.cid,self.target)
+        done=self.client.get(url).json()[0]
+        self.assertEqual(('completed',2,0),(done['state'],done['archive_count'],self.cursor()))
+        with self.core.db.read() as conn:
+            self.assertEqual({raw,event},{bytes(r[0]) for r in conn.execute("SELECT raw FROM intake_batches WHERE origin='NF-Stock'")})
+
     def test_historical_dates_cross_year_rate_limit_restart_and_cursor(self):
         import re
         from datetime import date, timedelta
@@ -165,7 +250,7 @@ class NFStockTests(unittest.TestCase):
         windows=[]
         def listing(crm,target,token,job):
             windows.append((job['position'],window_end(job['position'],job['end']),MODELS[job['model']]))
-            items=[{'chave':key,'emissao':job['position']}] if len(windows)==1 else []
+            items=[{'chave':key,'emissao':job['position']}] if (job['position'],job['model'])==('2025-12-15',0) else []
             return {'total':len(items),'paginas':len(items),'pagina':1,'documentos':items}
         attempts=[]
         def detail(crm,target,token,ref):
@@ -200,7 +285,7 @@ class NFStockTests(unittest.TestCase):
         self.assertEqual(('completed',1,7),(final['state'],final['processed'],self.cursor()))
         self.assertEqual([key,key],attempts)
         for model in MODELS:
-            spans=[(a,b) for a,b,m in windows if m==model]
+            spans=list(dict.fromkeys((a,b) for a,b,m in windows if m==model))
             self.assertEqual((body['start'],body['end']),(spans[0][0],spans[-1][1]))
             for i,(a,b) in enumerate(spans):
                 self.assertLess((date.fromisoformat(b)-date.fromisoformat(a)).days,90)

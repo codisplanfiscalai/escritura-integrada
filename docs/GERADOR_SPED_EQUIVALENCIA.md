@@ -230,3 +230,20 @@ por empresa ou a consolidação no ato da importação XML. RECORD_LIMIT e
 SPED_FIELD_COUNT nativo permanecem não resolvidos. Contrato, comparação delimitada
 com o exportador anterior, fontes por período, testes e matriz das demais
 obrigações estão em [GERADOR_SPED_CONSOLIDACAO_ESCRITURACAO.md](GERADOR_SPED_CONSOLIDACAO_ESCRITURACAO.md).
+
+### Rastreabilidade do C100 no arquivo original
+
+Na consolidação opcional, `trace[].members[].source_line` indica a linha física
+(começando em 1) do C100 no EFD fornecido, mesmo quando há linhas vazias no
+original. O hash existente continua sendo o SHA-256 do texto da linha em UTF-8,
+sem a quebra de linha. Esta referência não altera os bytes do original, o arquivo
+derivado, os documentos escriturados nem o formato aceito pelo PVA.
+
+O campo adicional `source_c100_raw_sha256` é o SHA-256 dos bytes da linha
+original, entre delimitadores de linha CRLF, LF ou CR, sem o terminador.
+Permite conferir a origem em Windows-1252 ou UTF-8 sem transcodificar o
+arquivo. O hash UTF-8 anterior mantém seu significado.
+
+### Preservação de datas e situação no agrupamento operacional
+
+A representação opcional de NFC-e mantém DT_DOC, DT_E_S (inclusive ausência) e COD_SIT próprios da origem. O agrupamento é por data de emissão, série, data de saída declarada e situação; segmentação por lacunas continua opcional dentro desse recorte. A trilha identifica data de saída e situação do grupo, inclusive quando a data é desconhecida. Este ajuste deliberadamente diverge da normalização da referência antiga (DT_E_S = DT_DOC e COD_SIT = 00), que podia apagar a data de movimento ou a condição registrada. O original e a exportação individual continuam inalterados; data impossível faz retornar o original com aviso. A representação continua exclusivamente operacional, sem declaração de conformidade PVA.

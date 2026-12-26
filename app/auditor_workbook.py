@@ -1,6 +1,7 @@
 """Planilhas operacionais equivalentes às seções do Auditor original, com células numéricas."""
 from decimal import Decimal
 import json
+import re
 from .auditor_results import analytics
 
 
@@ -27,6 +28,25 @@ def enrich_workbook(wb,job):
     table('Tributos',['NF','Item','NCM','CST ICMS','ICMS','PIS','COFINS','FCP','II','ISSQN'],[[d['number'],i['item_number'],i.get('ncm'),i.get('details',{}).get('icms_cst'),*[number(i.get('tax_components',{}).get(k)) for k in ('vICMS','vPIS','vCOFINS','vFCP','vII','vISSQN')]] for d,i in pairs])
     table('IBS e CBS',['NF','Item','NCM','CST','cClassTrib','Base XML','Base assistida','IBS XML','IBS recálculo','CBS XML','CBS recálculo','Cobertura'],[[d['number'],i['item_number'],i.get('ncm'),i.get('actual_cst'),i.get('actual_cclass_trib'),number(i.get('ibs_cbs_base_xml')),calc(i,'ibs_cbs_base_recalculated'),number(i.get('ibs_xml')),calc(i,'ibs_recalculated'),number(i.get('cbs_xml')),calc(i,'cbs_recalculated'),i.get('calculation_scope','legacy')] for d,i in pairs])
     table('Memória de Cálculo',['NF','Item',*components,'Base XML','Base assistida UB16-10','Arredondamento','Cobertura'],[[d['number'],i['item_number'],*[number(i.get('tax_components',{}).get(k)) for k in components],number(i.get('ibs_cbs_base_xml')),calc(i,'ibs_cbs_base_recalculated'),'ROUND_HALF_UP por componente; 2 casas',i.get('calculation_scope','legacy')] for d,i in pairs])
+    def declared_number(v):
+        return number(v) if v is not None and re.fullmatch(r"\d{1,13}(?:\.\d{1,2})?", v) else v
+    capital_rows=[]
+    for d,i in pairs:
+        cap=i.get('details',{}).get('capital_reduction')
+        if not cap:continue
+        declared=cap.get('declared',{})
+        bases=cap.get('effective_bases',{})
+        for tag in ('vIBSUF','vIBSMun','vIBS','vCBS'):
+            compare=cap.get('comparison',{}).get(tag,{})
+            capital_rows.append([d['number'],i['item_number'],cap['indBemMovelUsado'],cap['operation'],
+                declared_number(declared.get('vBC')),declared_number(declared.get('vRedBCIBS')),declared_number(declared.get('vRedBCCBS')),
+                number(bases.get('CBS' if tag=='vCBS' else 'IBS')),tag,
+                number(compare.get('original')),number(compare.get('recalculated')),number(compare.get('difference')),
+                cap['scope'],'Não','; '.join(cap.get('issues',[])),json.dumps(cap['references'],ensure_ascii=False)])
+    if capital_rows:
+        table('Redução de base IBS CBS',['NF','Item','Indicador XML','Operação','Base XML','Redução IBS XML',
+            'Redução CBS XML','Base após redução','Tributo','Valor XML','Recálculo aritmético','Diferença',
+            'Cobertura','Benefício validado','Diagnóstico','DF-e referenciado'],capital_rows)
     memory=[]
     for d,i in pairs:
         for tax,m in i.get('details',{}).get('calculation_memory',{}).items():
@@ -75,6 +95,7 @@ def style_workbook(wb,job):
     append_columns('Memória de Cálculo',['Diferença base'],[[difference(i,'ibs_cbs_base_xml','ibs_cbs_base_recalculated')] for d,i in pairs])
     append_columns('Notas - Sintético',['Elegível nos totais'],[['Sim' if eligible(d) else 'Não'] for d in docs])
     operational=['Resumo Executivo','Notas - Sintético','Itens - Analítico','Tributos','IBS e CBS','Memória de Cálculo','Memória PIS Cofins','Entradas x Saídas','Inconsistências','Auditoria NCM-ClassTrib','Duplicidades e Eventos','Qualidade Parametrização','Parametrização Utilizada','Arquivos processados','Fontes e Método']
+    if 'Redução de base IBS CBS' in wb.sheetnames:operational.insert(6,'Redução de base IBS CBS')
     for name in reversed(operational):wb.move_sheet(wb[name],offset=-wb.index(wb[name]))
     navy='12324A';teal='225F57';light='EDF3F6';grid=Side(style='thin',color='D8E1E7')
     for index,ws in enumerate(wb):

@@ -26,9 +26,11 @@ import {readAssistedOverview} from '../lib/assisted-overview';
 import { dateTime as time } from '../lib/assisted-presentation';
 import '../styles/assisted.css';
 import { useSuggestedCompetence } from '../lib/context-preferences.js';
+import { rtcTestOnly } from '../lib/assessment-preparation.js';
 
 const period = ref(state.period);
 useSuggestedCompetence(state, period);
+const transitionPeriod=computed(()=>rtcTestOnly(period.value,'cbs'));
 const env = ref('beta-producao'),
   source = ref('api'),
   channel = ref('all'),
@@ -37,7 +39,7 @@ const filtersOpen = ref(true);
 const originLabels = {all:'Todas as origens', dfe:'DF-e', adn:'NFS-e Nacional · ADN', client:'Integração do cliente'};
 const filterSummary = computed(() => [
   period.value ? period.value.split('-').reverse().join('/') : 'Sem competência',
-  tab.value !== 'books' && (env.value === 'beta-producao' ? 'Produção' : 'Homologação'),
+  tab.value !== 'books' && (transitionPeriod.value ? (env.value === 'beta-producao' ? 'BETA · teste' : 'PILOTO · simulação') : (env.value === 'beta-producao' ? 'Produção' : 'Homologação')),
   comparisonTab.value && (source.value === 'api' ? 'API oficial' : 'API e extratos'),
   comparisonTab.value && originLabels[channel.value],
 ].filter(Boolean).join(' · '));
@@ -325,8 +327,8 @@ const titles = {
       <label>Competência<input type="month" v-model="period" /></label>
       <label v-if="tab !== 'books'">Ambiente
         <select v-model="env" aria-label="Ambiente">
-          <option value="beta-producao">Produção · CBS</option>
-          <option value="piloto-producao-restrita">Homologação</option>
+          <option value="beta-producao">{{transitionPeriod?'BETA · documentos reais (teste)':'Produção · CBS'}}</option>
+          <option value="piloto-producao-restrita">{{transitionPeriod?'PILOTO · documentos simulados':'Homologação'}}</option>
         </select>
       </label>
       <template v-if="comparisonTab">
@@ -351,6 +353,7 @@ const titles = {
       </div>
       </div>
     </section>
+    <p v-if="transitionPeriod" class="message warning" role="status">Janeiro e fevereiro de 2027: retornos e cálculos de IBS/CBS são de teste, sem recolhimento. BETA utiliza documentos reais para conferência; PILOTO utiliza documentos simulados. Prazos e disponibilidade das APIs seguem os comunicados oficiais. PIS/Cofins e demais obrigações anteriores permanecem conforme o regime.</p>
     <p v-if="error && (comparisonTab || tab === 'sync')" class="message error" role="alert">{{ error }}</p>
     <template v-if="comparisonTab">
       <div v-if="!company" class="panel rtc-empty">

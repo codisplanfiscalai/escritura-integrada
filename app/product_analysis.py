@@ -6,6 +6,7 @@ from datetime import date
 from decimal import Decimal, ROUND_CEILING
 
 from .core import DomainError, company_row, iso_date, period
+from .rtc_calendar import rtc_test_only, transition_reference
 from .product_analysis_data import (
     ONE,
     ZERO,
@@ -16,6 +17,10 @@ from .product_analysis_data import (
     records,
     source_rows,
 )
+
+PRICING_TEST_NOTE = (" Janeiro e fevereiro de 2027: IBS/CBS de teste não compõem o preço, "
+                     "não geram cobrança ou crédito do adquirente. Tributos anteriores seguem as premissas revisadas. "
+                     "Calendário sujeito ao referendo do STF.")
 
 LABELS = {
     "purchase": "Compra",
@@ -936,7 +941,12 @@ class Analysis:
         expense = rate("expense")
         commission = rate("commission")
         # The user supplies the taxable share of the operation for the target period.
-        multiplier = ONE + (ibs + cbs) * rate("taxable")
+        taxable = rate("taxable")
+        test_only = rtc_test_only(target, "cbs")
+        stated_multiplier = ONE + (ibs + cbs) * taxable
+        # A rate used for documentary testing does not increase the customer
+        # total, reduce the contribution margin, or establish buyer credit.
+        multiplier = ONE if test_only else stated_multiplier
         basis = s.get("basis")
         cb = s.get("commission_basis")
         regime = s.get("regime", "regular")
@@ -954,7 +964,10 @@ class Analysis:
         divisor = ONE - inside - fee
         if divisor <= 0:
             raise DomainError("As despesas e os tributos consumiriam todo o preço.")
-        if cost + goal < 0:
+        fixed_expense = (number(s["fixed_expense"], "Despesa fixa por unidade")
+                         if s.get("fixed_expense") not in (None, "") else ZERO)
+        fixed_cents = cents(fixed_expense)
+        if cost + fixed_expense + goal < 0:
             raise DomainError("A margem-alvo produziria preço negativo.")
         buyer = rate("buyer_credit") if s.get("buyer_credit") not in (None, "") else None
         cost_cents, goal_cents = cents(cost), cents(goal)
@@ -966,13 +979,13 @@ class Analysis:
             outside = billed - operation_cents
             invoice = Decimal(billed) / 100
             tax = cents(operation * inside)
-            fees = cents(
+            fees = fixed_cents + cents(
                 (invoice if basis == "total" else operation) * expense
                 + (invoice if cb == "total" else operation) * commission
             )
             margin = operation_cents - cost_cents - tax - fees
             credit_base = operation if regime == "das" else Decimal(outside) / 100
-            credit = cents(credit_base * buyer) if buyer is not None else None
+            credit = 0 if test_only else cents(credit_base * buyer) if buyer is not None else None
             return {
                 "Valor da operação": operation_cents,
                 "IBS e CBS por fora": outside,
@@ -986,19 +999,29 @@ class Analysis:
             }
 
         keep = quote(cents(current / multiplier), fixed_total=cents(current))
-        unit_base = cents((cost + goal) / divisor)
+        unit_base = cents((cost + fixed_expense + goal) / divisor)
         preserve = quote(unit_base)
         if preserve["Margem por unidade"] < goal_cents:
             preserve = quote(unit_base + 1)
         if preserve["Margem por unidade"] < goal_cents:
             # At most half a cent each for inside tax, total-based fees and fee rounding.
-            upper = (Decimal(cost_cents + goal_cents) + Decimal("1.5")) / divisor
+            upper = (Decimal(cost_cents + fixed_cents + goal_cents) + Decimal("1.5")) / divisor
             preserve = quote(int(upper.to_integral_value(rounding=ROUND_CEILING)))
+        note = f"{self.names[sku][0]} · {target} · {origin} · Volume histórico {q} {self.names[sku][1]}."
+        if test_only:
+            note += PRICING_TEST_NOTE
         return {
             "rows": [
                 dict(component=k, keep_cents=v, preserve_cents=preserve[k]) for k, v in keep.items()
             ],
-            "note": f"{self.names[sku][0]} · {target} · {origin} · Volume histórico {q} {self.names[sku][1]}.",
+            "note": note,
+            "rtc_test_period": test_only,
+            **({"rtc_transition": transition_reference(),
+                "test_highlight_cents": {
+                    "keep": cents(Decimal(keep["Valor da operação"]) / 100 * (stated_multiplier - ONE)),
+                    "preserve": cents(Decimal(preserve["Valor da operação"]) / 100 * (stated_multiplier - ONE)),
+                }} if test_only else {}),
+            "fixed_expense_cents": fixed_cents,
             "impact_cents": (
                 cents((keep["Margem por unidade"] - goal_cents) * q / 100) if q > 0 else None
             ),

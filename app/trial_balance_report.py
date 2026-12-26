@@ -14,10 +14,14 @@ def classifier_path(value, mask=None):
         return tuple(parts)
     if mask and text.isdigit():
         sizes=[len(part) for part in mask.split('.')]
-        if len(text)>=sum(sizes) and not text[sum(sizes):].strip('0'):
-            parts=[];position=0
-            for size in sizes:
-                parts.append(text[position:position+size]);position+=size
+        parts=[];position=0
+        for size in sizes:
+            if position+size>len(text):
+                break
+            parts.append(text[position:position+size]);position+=size
+        # Compact synthetic accounts may stop at any complete mask segment.
+        # Only a full classifier can have extra legacy zero padding.
+        if position==len(text) or (len(parts)==len(sizes) and not text[position:].strip('0')):
             while parts and set(parts[-1])=={'0'}:parts.pop()
             return tuple(parts)
     # Without an explicit mask, do not invent dotted segment boundaries.

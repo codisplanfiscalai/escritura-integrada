@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import Icon from './Icon.vue';
+import { rtcTestOnly } from '../lib/assessment-preparation.js';
 import { dateTime, value } from '../lib/assisted-presentation';
 
 const props = defineProps({ period: String, rows: Array, loading: Boolean, error: String });
@@ -13,6 +14,9 @@ const summaries = computed(() => taxes.map(tax => {
   return { tax, count: rows.length, review: rows.filter(row => row.stale).length };
 }));
 const fields = [['debit_cents','Débitos'], ['credit_cents','Créditos'], ['payable_cents','A recolher'], ['carry_credit_cents','A transportar']];
+const isTrial=row=>rtcTestOnly(props.period,row.tax);
+const fieldsFor=row=>isTrial(row)?[['debit_cents','Débitos (teste)'],['credit_cents','Créditos (teste)'],['payable_cents','Exigível'],['carry_credit_cents','Transportável']]:fields;
+const amountFor=(row,key)=>isTrial(row)&&['payable_cents','carry_credit_cents'].includes(key)?0:row.snapshot[key];
 </script>
 
 <template>
@@ -35,7 +39,7 @@ const fields = [['debit_cents','Débitos'], ['credit_cents','Créditos'], ['paya
     <p v-else-if="!rows.length" class="rtc-empty">Nenhuma memória de CBS, IBS ou ISS nesta competência.</p>
     <article v-for="row in rows" :key="row.id" class="rtc-flow-row">
       <div class="rtc-panel-heading">
-        <div><h3>{{ row.tax.toUpperCase() }} · Memória #{{ row.id }}</h3><p v-if="row.created_at" class="rtc-note">{{ dateTime(row.created_at) }}</p></div>
+        <div><h3>{{ row.tax.toUpperCase() }} · {{isTrial(row)?'Memória de teste':'Memória'}} #{{ row.id }}</h3><p v-if="row.created_at" class="rtc-note">{{ dateTime(row.created_at) }}</p></div>
         <div class="rtc-inline-actions">
           <span class="badge rtc-status" :data-tone="row.stale ? 'difference' : 'matching'">{{ row.stale ? 'Origem alterada · revisar' : 'Origem preservada' }}</span>
           <button type="button" class="button small" :aria-expanded="expanded === row.id" @click="expanded = expanded === row.id ? null : row.id">
@@ -44,8 +48,9 @@ const fields = [['debit_cents','Débitos'], ['credit_cents','Créditos'], ['paya
         </div>
       </div>
       <dl class="rtc-flow-values">
-        <div v-for="[key, label] in fields" :key="key"><dt>{{ label }}</dt><dd>{{ value(row.snapshot[key]) }}</dd></div>
+        <div v-for="[key, label] in fieldsFor(row)" :key="key"><dt>{{ label }}</dt><dd>{{ value(amountFor(row,key)) }}</dd></div>
       </dl>
+      <p v-if="isTrial(row)" class="rtc-note">Somente teste, sem saldo exigível ou transportável.<span v-if="!row.snapshot.rtc_transition?.simulation_only"> Memória histórica anterior ao calendário; revisar.</span></p>
       <section v-if="expanded === row.id" class="rtc-row-detail" :aria-label="'Memória #' + row.id">
         <p v-if="row.source">{{ row.source }}</p>
         <p v-if="row.responsible" class="rtc-note">Conferência por {{ row.responsible }}</p>

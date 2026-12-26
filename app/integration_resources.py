@@ -136,6 +136,9 @@ def page(conn, cid, name, after=None, limit=100, period=None, item=None):
         where.append(f'substr(r.{spec.period},1,7)=?')
         args.append(period)
     rows = [dict(r) for r in conn.execute(f'SELECT {key} AS id,{fields} FROM {spec.table} r WHERE '+ ' AND '.join(where)+f' ORDER BY {key} LIMIT ?', (*args,limit))]
+    if name == 'tax-ledgers':
+        from .rtc_calendar import project_test_ledger
+        rows = [project_test_ledger(row) for row in rows]
     return {'version':'1','resource':name,'items':rows,'next_cursor':rows[-1]['id'] if rows else after}
 
 

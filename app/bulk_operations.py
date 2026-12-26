@@ -195,6 +195,8 @@ class BulkOperations:
             if row['period'] != req['period'] and row['id'] in original_id_set and not selected_documents and req.get('scope') != 'company_selection':
                 block('period_mismatch', 'Registro fora da competência explicitamente selecionada.', rid)
             if kind == 'documents':
+                if json.loads(row['extra_json']).get('service_event_without_movement'):
+                    block('service_event_no_movement','Registro eletrônico de evento sem movimento: preserve a origem e confira pelo livro de serviços.',rid)
                 if row['journal_id'] and action != 'review' and not req.get('include_linked_journals'):
                     block('linked_journal', f"Documento vinculado ao lançamento #{row['journal_id']}; esta operação não remove efeitos contábeis implicitamente.", rid)
                 if action == 'review':

@@ -36,7 +36,7 @@ class GeneratedConsolidationTests(unittest.TestCase):
         row, = base.records(result, 'C100')
         self.assertEqual(30, len(row))  # Native representation, not the official C100.
         self.assertEqual(['1', base.access_key(1)], row[7:9])
-        self.assertEqual(['05112026', '05112026', '200,00'], row[9:12])
+        self.assertEqual(['05112026', '06112026', '200,00'], row[9:12])
         self.assertEqual('36,00', base.records(result, 'C190')[0][6])
         self.assertEqual(['C990', '5'], base.records(result, 'C990')[0])
         self.assertEqual(20000, result['summary']['total_cents'])
@@ -147,7 +147,7 @@ class GeneratedConsolidationTests(unittest.TestCase):
         self.assertEqual('2026-11', result['period'])
         self.assertEqual('2026-10-31', result['trace'][0]['issue_date'])
         self.assertEqual('2026-11-06', result['trace'][0]['posting_date'])
-        self.assertEqual('31102026', base.records(result, 'C100')[0][9])
+        self.assertEqual(['31102026', '06112026'], base.records(result, 'C100')[0][9:11])
 
     def test_deterministic_order_and_no_grid_truncation(self):
         rows = [base.document(n) for n in range(1, 5002)]

@@ -1,5 +1,6 @@
 """Authorization for instance-wide administration tools."""
 import json
+import re
 
 from .core import DomainError, audit, pack
 from .permissions import company_access, require
@@ -24,6 +25,8 @@ def workspace_tools(db, demo, admin, grants):
 
 
 def read_only_route(path, method):
+    if method == 'POST' and re.fullmatch(r'/api/companies/[0-9]+/fiscal-purchases-accounting/payments', path):
+        return True
     parts = path.strip('/').split('/')
     return method == 'POST' and len(parts) == 3 and parts[2] in READS.get(parts[1], ())
 

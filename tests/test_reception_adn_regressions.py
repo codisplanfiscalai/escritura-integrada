@@ -1,4 +1,5 @@
 """ADN timing and national issuer regressions; synthetic data, no fiscal network."""
+import hashlib
 import json
 import unittest
 
@@ -68,6 +69,39 @@ class AdnTimingRegressionTests(unittest.TestCase):
         self.assertEqual('000000000000003', self.state()['cursor'])
         self.assertEqual(3, len(self.transport.plans))
 
+
+    def test_rejected_or_unparsed_page_honors_remote_pause_without_advancing(self):
+        self.query('seed-before-pause')
+        rejected = {'TipoAmbiente': 'HOMOLOGACAO', 'StatusProcessamento': 'REJEICAO',
+                    'Erros': [{'Codigo': 'E2245'}]}
+        cases = [
+            (403, json.dumps(rejected).encode(), 'authorization_pending'),
+            (404, b'not an ADN envelope', 'unparsed_rejection'),
+            (200, json.dumps(adn.page([])).encode(), 'received_unparsed'),
+        ]
+        for index, (status, body, code) in enumerate(cases):
+            with self.subTest(http=status):
+                cursor = self.state()['cursor']
+                key = f'remote-pause-{index}'
+                self.transport.reply = RemoteReply(status, body, 37)
+                result = self.query(key)
+                self.assertEqual(code, result['state'])
+                self.assertFalse(result['cursor_advanced'])
+                self.assertFalse(result['authorization_verified'])
+                self.assertEqual(cursor, self.state()['cursor'])
+                self.assertEqual(hashlib.sha256(body).hexdigest(), result['sha256'])
+                self.assertEqual(self.clock[0] + 37, self.state()['next_allowed_at'])
+                attempts = len(self.transport.plans)
+                self.assertTrue(self.query(key)['duplicate'])
+                self.clock[0] += 36
+                self.query(key + '-early', status=429)
+                self.assertEqual(attempts, len(self.transport.plans))
+                self.clock[0] += 1
+                self.transport.reply = RemoteReply(200, json.dumps(adn.page([adn.packet(3 + index)])).encode())
+                self.assertTrue(self.query(key + '-resume')['cursor_advanced'])
+                self.assertIn('/DFe/' + cursor, self.transport.plans[-1]['url'])
+                self.assertEqual(self.clock[0], self.state()['next_allowed_at'])
+        self.assertEqual([], self.core.documents(self.a['id']))
 
     def test_historical_and_current_event_record_names_preserve_mixed_batch(self):
         # The archive intentionally does not infer cancellation from event XML.

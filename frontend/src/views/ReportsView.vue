@@ -13,7 +13,7 @@ const routine=computed(()=>props.area+'.reports');
 const catalogOpen=ref(false);
 let reportController;
 const preview=ref(false), requests=latestRequest(), origins=latestRequest(), rowDetails=ref(null);
-const preferredModel=kind=>({'ledger':'prosoft-ledger-v1','fiscal-entries':'reference-entries-p1a-v1','fiscal-outputs':'reference-outputs-p2a-v1'}[kind]||(['financial','cash-flow','partners','fiscal-book'].includes(kind)?'internal':'internal-'+kind));
+const preferredModel=kind=>({'ledger':'prosoft-ledger-v1','fiscal-entries':'reference-entries-p1a-v1','fiscal-outputs':'reference-outputs-p2a-v1'}[kind]||(kind==='fiscal-book'?'internal':'internal-'+kind));
 const bankAccount=ref(''),activity=ref('active');
 const cfop=ref(''),ncm=ref(''),model=ref('internal'),firstPage=ref(1),showNumbers=ref(false);
 const {data:models}=useResource(()=>state.companyId?api(scope('/report-models?module='+props.area)):Promise.resolve([]));

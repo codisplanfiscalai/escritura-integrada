@@ -546,6 +546,10 @@ class NFStock:
                     raise DomainError('A paginação mudou. A coleta será reconferida desde o NSU confirmado.',502,'nfstock_pagination')
                 prefix = progress.get('prefix',[])
                 nsus = [item.get('nsu') if isinstance(item,dict) else None for item in items]
+                # /novos is exclusive. A repeated starting NSU is not proof of a new
+                # document and must not be counted or move the confirmed checkpoint.
+                if any(type(nsu) is not int or not progress['start'] < nsu < 2**63 for nsu in nsus):
+                    raise DomainError('O NF-Stock retornou NSU fora da consulta de novidades. A coleta será reconferida.',502,'nfstock_pagination')
                 if nsus[:len(prefix)] != prefix:
                     raise DomainError('A página mudou durante o download dos XMLs.',502,'nfstock_pagination')
                 for prepared in self.page_segments(config,target,items[len(prefix):],progress['start']):

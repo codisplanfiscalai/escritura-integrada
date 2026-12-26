@@ -197,29 +197,32 @@ class ReceptionService:
                                  'reported_last_nsu':proposed},cursor,3600
             return metadata|{'state':'rejected','status_code':response['status_code']},cursor,max(3600,response['cooldown_seconds'])
         if provider == 'nfse_adn':
+            # A rejected or unreadable body does not invalidate the HTTP wait.
+            # With no server wait, do not add an interval to these ADN replies.
+            server_wait = max(0, reply.retry_after)
             try:
                 payload = load_adn_json(reply.body)
                 absence=read_adn_absence(payload,reply.status,environment)
                 if absence is not None:
-                    return metadata|absence,cursor,max(ADN_EMPTY_COOLDOWN_SECONDS,reply.retry_after)
+                    return metadata|absence,cursor,max(ADN_EMPTY_COOLDOWN_SECONDS,server_wait)
                 # Rejection defaults are never proof of authorization, even if
                 # accompanied by an inconsistent success status/HTTP 200.
                 if isinstance(payload,dict) and payload.get('Erros'):
                     rejection = adn_rejection(payload,cursor)
-                    return metadata|{'state':rejection['state'],'error_codes':rejection['error_codes']},cursor,fallback
+                    return metadata|{'state':rejection['state'],'error_codes':rejection['error_codes']},cursor,server_wait
                 if isinstance(payload,dict) and payload.get('StatusProcessamento') == 'REJEICAO':
                     if payload.get('TipoAmbiente') != {'production':'PRODUCAO','restricted_production':'HOMOLOGACAO'}[environment]:
                         raise ImportProblem('ADN_ENVIRONMENT_MISMATCH','Ambiente ADN divergente.')
                     return metadata|{'state':'rejected','code':'ADN_REJECTION_WITHOUT_DETAILS',
-                                     'review_pending':True},cursor,max(fallback,reply.retry_after)
+                                     'review_pending':True},cursor,server_wait
                 if reply.status != 200:
                     raise ImportProblem('ADN_RESPONSE_UNSUPPORTED','Retorno ADN pendente.')
                 response = read_adn_distribution(payload,cursor,environment,expected_mode)
                 proposed = response.pop('reported_last_nsu')
-                return metadata|response|{'state':'received'},proposed,max(0,reply.retry_after)
+                return metadata|response|{'state':'received'},proposed,server_wait
             except (ValueError,UnicodeError,RecursionError) as error:
                 return metadata|{'state':'received_unparsed' if reply.status == 200 else 'unparsed_rejection',
-                                 'code':getattr(error,'code','ADN_RESPONSE_INVALID'),'review_pending':True},cursor,fallback
+                                 'code':getattr(error,'code','ADN_RESPONSE_INVALID'),'review_pending':True},cursor,server_wait
         return metadata|{'state':'rejected'},cursor,fallback
 
     def _finish(self,cid,uid,actor,key,identity,state_key,lease,target,competence,result,proposed,cooldown,raw):

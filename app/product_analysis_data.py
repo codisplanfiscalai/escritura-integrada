@@ -234,6 +234,8 @@ def save_record(conn, cid, kind, payload, actor):
             raw = payload.get(field)
             if raw not in (None, ""):
                 value[field] = str(number(raw, field, "100"))
+        if payload.get("fixed_expense") not in (None, ""):
+            value["fixed_expense"] = str(number(payload["fixed_expense"], "Despesa fixa por unidade"))
         if value.get("regime") == "das" and any(Decimal(value.get(k, "0")) for k in ("ibs", "cbs")):
             raise DomainError("No cenário integral no DAS, IBS e CBS por fora devem ser zero.")
         key = f"pricing:{mid}:{start}"

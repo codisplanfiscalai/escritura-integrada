@@ -6,7 +6,7 @@ across databases or infer a grant from a matching tax identifier.
 from .sql_support import insert_id, has_table
 import json
 
-from .cadastros import tax_identity
+from .cadastros import profile_values, tax_identity
 from .core import DomainError, audit, boolean, check_version, company_row, integer, now, pack, text
 from .permissions import effect, readable, require
 from .db import request_context
@@ -113,6 +113,21 @@ class SharedRegistrationsMixin:
                 raise DomainError('Dados cadastrais inválidos.')
             fields = (*FIELDS,'email','phone') if kind=='third-party' else ('crc','crc_state','category','email','phone','ibge')
             data = {k:text(raw.get(k),k,k in {'crc','crc_state','category'},500) for k in fields}
+            if kind == 'third-party':
+                # Only explicitly maintained common IE data is shared. Imported
+                # or locally reviewed profiles (notes, contacts, history) stay local.
+                # Old clients that omit the optional profile must not erase it.
+                if 'profile' in raw:
+                    profile = raw['profile']
+                    if not isinstance(profile, dict):
+                        raise DomainError('Perfil de inscrições estaduais inválido.')
+                    previous = (old or {}).get('data', {}).get('profile', {})
+                    allowed = ('ie_status', 'state_registrations')
+                    reviewed = profile_values({k: profile[k] for k in allowed if k in profile},
+                                              {k: previous[k] for k in allowed if k in previous})
+                    data['profile'] = {k: reviewed[k] for k in allowed}
+                elif old and 'profile' in old['data']:
+                    data['profile'] = old['data']['profile']
             if kind=='accountant':
                 if len(tax_id)!=11:
                     raise DomainError('Informe o CPF do contador.')

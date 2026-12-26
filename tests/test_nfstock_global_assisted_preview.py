@@ -82,6 +82,34 @@ class NFStockGlobalTests(unittest.TestCase):
         self.assertEqual([],self.sync.due())
         self.assertEqual(7,self.cursor())
 
+    def test_historical_fetch_does_not_archive_after_global_pause_and_resumes(self):
+        self.global_settings()
+        self.link()
+        self.responses.append(self.page(1,1,1,7))
+        self.sync.collect(self.cid,self.uid,self.target)
+        url=self.scope('/integrations/nfstock/ranges')
+        job=self.client.post(url,json=dict(target=self.target,mode='nsu',start='8',end='8')).json()
+        calls=[]
+        def lookup(crm,target,token,ref):
+            calls.append(ref)
+            if len(calls)==1:
+                self.global_settings(token='',enabled=False)
+            return dict(nsu=int(ref),modelo='55',
+                        xml=self.raw.decode().replace('</nfeProc>','<!-- historical -->'+'</nfeProc>'))
+        self.sync.ranges.fetch_nsu=lookup
+        self.sync.ranges.step(self.cid,self.target)
+        blocked=self.client.get(url).json()[0]
+        self.assertEqual(('paused',0,'8',7),
+                         (blocked['state'],blocked['archive_count'],blocked['position'],self.cursor()))
+        with self.core.db.read() as conn:
+            self.assertEqual(1,conn.execute("SELECT count(*) FROM intake_batches WHERE origin='NF-Stock'").fetchone()[0])
+        self.global_settings(token='',enabled=True)
+        self.assertEqual(200,self.client.post(url+'/'+job['id']+'/resume',json={'target':self.target}).status_code)
+        self.sync.ranges.step(self.cid,self.target)
+        done=self.client.get(url).json()[0]
+        self.assertEqual(('completed',1,7),(done['state'],done['archive_count'],self.cursor()))
+        self.assertEqual(['8','8'],calls)
+
     def test_global_cadence_and_account_backoff(self):
         self.global_settings()
         self.link()

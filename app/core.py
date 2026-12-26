@@ -965,8 +965,9 @@ class Core:
         if values["document_id"] is not None:
             integer(values["document_id"], "Documento fiscal")
             doc = select_one(conn, "documents", cid, values["document_id"])
-            if json.loads(doc['extra_json']).get('book_cancellation'):
-                raise DomainError('Documento cancelado não pode receber título financeiro.')
+            if (json.loads(doc['extra_json']).get('book_cancellation') or
+                    json.loads(doc['extra_json']).get('service_event_without_movement')):
+                raise DomainError('Documento cancelado ou registrado sem movimento não pode receber título financeiro.')
             expected = "payable" if doc["direction"] == "incoming" else "receivable"
             if kind != expected:
                 raise DomainError("O sentido do título não corresponde ao documento fiscal vinculado.")
@@ -1071,6 +1072,11 @@ class Core:
             title = self._title(conn, cid, title_id)
             if title.get('cancelled') or bank.get('allocations') or title.get('allocations'):
                 raise DomainError('Título cancelado ou com rateio existente. Confira os vínculos.',409)
+            active_settlements = [s for s in title['settlements'] if not s.get('reversed_at')]
+            if active_settlements and (len(active_settlements) != 1 or
+                    active_settlements[0]['amount_cents'] != title['amount_cents'] or
+                    active_settlements[0].get('cash_cents', active_settlements[0]['amount_cents']) != title['amount_cents']):
+                raise DomainError('O título tem baixa parcial ou encargos/desconto. Vincule o caixa da baixa pelo rateio.', 409, 'settlement_link_required')
             expected = "receivable" if bank["amount_cents"] > 0 else "payable"
             if title["kind"] != expected or title["amount_cents"] != abs(bank["amount_cents"]):
                 raise DomainError("Conciliação individual exige mesmo valor total e sentido. Use o rateio para conciliar valores parciais ou agrupados.")

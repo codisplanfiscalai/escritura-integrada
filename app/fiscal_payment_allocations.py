@@ -30,8 +30,10 @@ def cents(value):
     return int(Decimal(value) * 100)
 
 
-def payment_evidence(doc, *, retained=None):
-    if doc['direction'] != 'outgoing' or doc['model'] not in {'55', '65'}:
+def payment_evidence(doc, *, retained=None, direction='outgoing'):
+    if direction not in {'incoming', 'outgoing'} or doc['direction'] != direction or doc['model'] not in {'55', '65'}:
+        if direction == 'incoming':
+            raise DomainError('A consulta aceita somente entradas NF-e/NFC-e com pagamentos declarados.')
         raise DomainError('Rateio por pagamento aceita somente saídas NF-e/NFC-e com pagamentos declarados.')
     fields = doc.get('declared_document_fields')
     recovered = fields is None and retained is not None
@@ -50,6 +52,11 @@ def payment_evidence(doc, *, retained=None):
             raise DomainError('O rateio exige meio de pagamento identificado e valor maior que zero.')
         payments.append(dict(index=index, method=method, amount_cents=amount,
                              description=leaf(row, 'xPag', optional=True)))
+        if direction == 'incoming':
+            indicator = leaf(row, 'indPag', optional=True)
+            if indicator is not None and indicator not in {'0', '1'}:
+                raise DomainError('Confira o indicador indPag declarado no XML de origem.')
+            payments[-1]['declared_ind_pag'] = indicator
     declared_change = leaf(groups[0], 'vTroco', optional=True)
     change = cents('0.00' if declared_change is None else declared_change)
     if sum(p['amount_cents'] for p in payments) - change != doc['total_cents']:

@@ -94,7 +94,7 @@ class FiscalSalesAccountingMixin:
             audit(conn, cid, actor, 'configure', SCOPE, cid, {'before': old, 'after': saved})
             return saved | {'notice': NOTICE}
 
-    def fiscal_accounting_payments(self, cid, payload):
+    def fiscal_accounting_payments(self, cid, payload, *, direction='outgoing'):
         from .fiscal_payment_allocations import payment_evidence
         entries = payload.get('entries')
         if set(payload) != {'entries'} or not isinstance(entries, list) or not 1 <= len(entries) <= 1000:
@@ -114,7 +114,9 @@ class FiscalSalesAccountingMixin:
                 if ctx.get('year') and doc['period'][:4] != ctx['year']:
                     raise DomainError('Selecione o exercício da escrituração.', 409, 'stale_context')
                 try:
-                    evidence = payment_evidence(doc, retained=retained)
+                    evidence = payment_evidence(doc, retained=retained, direction=direction)
+                    if direction == 'incoming':
+                        evidence.update(direction=direction, settlement_verified=False)
                     result.append({'document_id': doc['id'], 'version': doc['version'], **evidence, 'issue': ''})
                 except DomainError as exc:
                     result.append({'document_id': doc['id'], 'version': doc['version'], 'payments': [], 'issue': str(exc)})
@@ -341,6 +343,10 @@ def register(app, core, actor):
     @app.post(root + '/preview')
     def preview_sales(cid: int, payload: dict = Body(...)):
         return core.preview_fiscal_accounting(cid, payload)
+
+    @app.post('/api/companies/{cid}/fiscal-purchases-accounting/payments')
+    def purchase_payments(cid: int, payload: dict = Body(...)):
+        return core.fiscal_accounting_payments(cid, payload, direction='incoming')
 
     @app.post('/api/companies/{cid}/fiscal-purchases-accounting/preview')
     def preview_purchases(cid: int, payload: dict = Body(...)):
