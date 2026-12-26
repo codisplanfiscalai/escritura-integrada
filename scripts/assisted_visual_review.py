@@ -47,17 +47,18 @@ def bind_fixtures(page):
         ],
         totals={direction:service["values"] | dict(documents=1) for direction in ("outgoing", "incoming")},
     )))
-    batch = dict(protocol="lote-visual-0308", origin="ERP autorizado", filename="movimento-novembro.zip",
+    batch = dict(protocol="lote-visual-0308", origin="ERP", env="beta-producao", filename="movimento-novembro.zip",
                  created=when, establishment="Matriz · demonstração", state="erro")
     page.route("**/assisted/inbox?*", lambda route: route.fulfill(json=[
-        batch, batch | dict(protocol="lote-visual-0307", origin="Sincronizador", state="disponivel", filename="nf-e-0307.xml"),
+        batch, batch | dict(protocol="lote-visual-0307", origin="Agente", state="disponivel", filename="nf-e-0307.xml"),
     ]))
     page.route("**/assisted/inbox/lote-visual-*", lambda route: route.fulfill(json=batch | dict(
         detail="Um arquivo está sem leiaute reconhecido.",
         files=[
             dict(position=1, filename="servicos-01.xml", layout="NFSe", version="1.01", competence="2026-11",
-                 state="disponivel", calculated=None),
+                 state="disponivel", document_environment="beta-producao", preparation_allowed=True, calculated=None),
             dict(position=2, filename="lancamentos.txt", layout="", state="rejeitado",
+                 document_environment=None, preparation_allowed=False,
                  detail="O cabeçalho informado não corresponde a um leiaute cadastrado."),
         ],
     )))
@@ -141,7 +142,11 @@ def check_visual_review(page):
         panel.get_by_role("button", name=re.compile("^movimento-novembro.zip")).click()
         expect(panel.get_by_text("Um arquivo está sem leiaute reconhecido.")).to_be_visible()
         expect(panel.get_by_role("button", name="Preparar prévia")).to_be_disabled()
-        panel.get_by_role("checkbox", name="servicos-01.xml").check()
+        eligible = panel.get_by_role("checkbox", name="servicos-01.xml", exact=True)
+        expect(eligible).to_be_enabled()
+        expect(panel.get_by_role("checkbox", name="lancamentos.txt", exact=True)).to_be_disabled()
+        eligible.check()
+        expect(eligible).to_be_checked()
         expect(panel.get_by_role("button", name="Preparar prévia")).to_be_enabled()
         shot("05-recepcao-integracoes")
         if mode == "celular":

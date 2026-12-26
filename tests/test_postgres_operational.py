@@ -284,5 +284,6 @@ class PostgresVaultTests(PostgresFixture,_vault.VaultTests): pass
 del _CoreApiTests
 
 if __name__=='__main__':
+    from test_postgres_backup_privacy import BackupPrivacyTests
     from test_service_register_postgres import ServiceRegisterTests, ServiceCursorTests, ServiceGoodsTests, ServiceMigrationTests
     unittest.main()

@@ -10,7 +10,6 @@ from app.api import create_app
 from app.core import cnpj_digits
 from tests.test_postgres_operational import DSN, PostgresFixture
 from app.migration_checkpoint import canonical, encode_cell
-from app.postgres_transfer import capture, restore_new, pg_rows, data_digest
 
 
 @unittest.skipUnless(DSN, 'Requires disposable PostgreSQL 17')
@@ -46,6 +45,8 @@ class BackupPrivacyTests(PostgresFixture, unittest.TestCase):
                          (self.a['id'], name, hashlib.sha256(content).hexdigest(), content))
 
     def test_capture_excludes_authentication_preserves_originals_and_live_session(self):
+        from app.postgres_transfer import capture, data_digest, restore_new
+
         self.store('invoice.xml', b'<fixture>original</fixture>')
         with self.core.db.transaction() as conn:
             conn.execute("INSERT INTO login_attempts VALUES('synthetic-attempt',1,0)")
@@ -68,6 +69,8 @@ class BackupPrivacyTests(PostgresFixture, unittest.TestCase):
         self.assertEqual(200,self.client.get('/api/session').status_code)
 
     def test_secret_originals_fail_closed_and_preserve_source(self):
+        from app.postgres_transfer import capture
+
         for name, content in [('fixture.PFX', b'fake-container'),('fixture.txt', b'-----BEGIN PRIVATE KEY-----'),('certificate.xml', b'-----BEGIN CERTIFICATE-----')]:
             with self.subTest(name=name):
                 self.store(name,content)
@@ -80,6 +83,8 @@ class BackupPrivacyTests(PostgresFixture, unittest.TestCase):
                     conn.execute('DELETE FROM stored_files WHERE filename=?',(name,))
 
     def test_partial_capture_removed_but_existing_file_untouched(self):
+        from app.postgres_transfer import capture
+
         path=Path(self.tmp.name)/'cancel.zip'
         calls=0
         def cancel():
@@ -98,6 +103,8 @@ class BackupPrivacyTests(PostgresFixture, unittest.TestCase):
         from dataclasses import replace
         from psycopg import sql
         from app.postgres_operational import OperationalDatabase
+        from app.postgres_transfer import capture, data_digest, pg_rows, restore_new
+
         path=Path(self.tmp.name)/'new.zip'
         manifest=capture(self.core.db,path)
         old=Path(self.tmp.name)/'old.zip'
