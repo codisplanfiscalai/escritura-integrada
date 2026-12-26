@@ -40,8 +40,7 @@ Não aceita wildcard. Todas as leituras/entregas reavaliam usuário ativo,
 permissões atuais (incluindo `system.integrations:create`), escopo, validade e
 revogação. O token não herda a empresa ativa da sessão. O banco guarda somente
 SHA-256 do token aleatório de 256 bits. O token é devolvido uma única vez.
-Validade: 60 segundos a 30 dias; padrão um dia. Máximo 50 credenciais ativas por
-empresa. Rotação: emitir outra, atualizar o cliente e revogar a anterior.
+Por padrão, a credencial fica ativa até revogação. Em Cadastros → Empresas → Integrações, o administrador pode definir uma data e uma cota por minuto ou remover esses limites de uma credencial ativa. A API aceita `expires_in` (segundos) e `requests_per_minute` na emissão e em `POST /api/companies/{cid}/integrations/credentials/{id}/policy`. No ajuste, um campo omitido conserva o valor e `null` remove o limite correspondente. Credenciais antigas conservam o vencimento gravado. Uma chave vencida ou revogada requer nova emissão.
 
 O modelo existente não tem uma entidade organização: a instalação/banco é a
 fronteira organizacional. Empresas são isoladas dentro dela; credenciais de uma
@@ -110,8 +109,7 @@ Authorization: Bearer <token>
 Resposta: `{"version":"1","items":[{"id":1,"code":"CC-SINTETICO","name":"Centro fictício","active":1,"version":1}],"next_cursor":1}`.
 `after` é o último ID recebido; `limit` é 1..100. Uma página vazia encerra a
 varredura. É paginação por chave, não snapshot multirrequisição. Os dados podem
-mudar entre páginas. HTTP externo é limitado a 120 requisições/minuto por
-credencial, incluindo autenticação inicial WebSocket. Excesso retorna 429;
+mudar entre páginas. Uma cota configurada por credencial inclui a autenticação inicial do WebSocket. Quando atingida, a API retorna 429 e o
 cliente deve aguardar próximo minuto com jitter. Falta de credencial/escopo,
 revogação, expiração e outra empresa retornam 401; ACL removida retorna 403.
 A sessão/cookie não substitui Bearer. Respostas de dados usam `Cache-Control: no-store`.

@@ -1,10 +1,10 @@
-> **Docker/PostgreSQL operacional (PR draft):** consulte [o procedimento explícito de inicialização, migração e restauração](docs/POSTGRES_OPERACIONAL.md). As instruções SQLite históricas abaixo não descrevem o Compose desta branch.
-
 # Escritura Integrada
 
 Aplicação única de escrituração fiscal, contábil e financeira para o escritório. Empresa ativa e exercício por módulo acompanham documentos, partidas, títulos, conciliação e relatórios. A competência é escolhida na operação. Bloqueios mensais e demais restrições operacionais são opcionais por empresa e começam desativados.
 
 [Releases estáveis](https://github.com/codisplanfiscalai/escritura-integrada/releases/latest) · [Pré-release contínua](https://github.com/codisplanfiscalai/escritura-integrada/releases/tag/develop) · [Builds](https://github.com/codisplanfiscalai/escritura-integrada/actions) · [Documentação de deploy](docs/DEPLOY.md)
+
+[Auditoria do escritório: escrituração, paridade com os livros de origem, Federal, Social e agente IA](docs/AUDITORIA_ESCRITORIO.md)
 
 ## DF-e e NFS-e Nacional
 
@@ -21,14 +21,14 @@ A [escrituração em lote a partir da recepção](docs/ESCRITURACAO_RECEPCAO_SPE
 
 ## Instalar no Windows ou macOS
 
-Na [pré-release de desenvolvimento](https://github.com/codisplanfiscalai/escritura-integrada/releases/tag/develop), a linha 0.7 preserva os instaladores introduzidos na 0.6:
+Os instaladores desktop constam nos assets da [release estável](https://github.com/codisplanfiscalai/escritura-integrada/releases/latest) e da [pré-release de desenvolvimento](https://github.com/codisplanfiscalai/escritura-integrada/releases/tag/develop). A política atual publica binários Windows/macOS, pacotes Docker e imagens GHCR também em `develop`, após os testes completos:
 
 - Windows x64: `EscrituraIntegrada-<versão>-windows-x64-setup.exe`, com atualização da mesma instalação, backup e migração da distribuição portátil. O ZIP continua disponível.
 - macOS 15 ou posterior: `EscrituraIntegrada-<versão>-macos-arm64.pkg` para Apple Silicon e `...-macos-x64.pkg` para Intel, construídos e testados separadamente.
 
 O aplicativo inclui Python, Qt/WebEngine, frontend e dependências; o uso normal dispensa terminal ou serviço Windows. Programa e dados ficam separados. A desinstalação preserva os dados. Encerre pelo menu **Sair** no tray/barra de menus antes de atualizar. **Abrir, Iniciar, Parar, Reiniciar, Configurações** e iniciar minimizado permanecem disponíveis.
 
-Consulte [instalação, atualização e recuperação](docs/DISTRIBUICAO_DESKTOP.md). Os pacotes ainda não possuem Authenticode/Developer ID/notarização; os testes nativos não certificam Gatekeeper/SmartScreen. A release estável 0.4.1 conserva sua distribuição anterior.
+Consulte [instalação, atualização e recuperação](docs/DISTRIBUICAO_DESKTOP.md). Os pacotes ainda não possuem Authenticode/Developer ID/notarização; os testes nativos não certificam Gatekeeper/SmartScreen. Confira os assets da tag escolhida: releases históricas conservam a distribuição de sua época.
 
 ## Executar com Docker
 
@@ -37,15 +37,11 @@ Use o pacote de deploy da release correspondente. Os ambientes ficam em diretór
 - `deploy/production/`: produção, com imagem de release estável.
 - `deploy/develop/`: homologação, com imagem da pré-release.
 
-O pacote gerado contém `compose.yaml` e `.env`; no repositório, `.env.example` documenta as opções. Os serviços são consumidos como **imagens GHCR**, sem build ou montagem das fontes da aplicação no destino. A ferramenta administrativa de preparação/migração requer Python 3.10+ no host; o aplicativo continua executando na imagem.
+O pacote gerado contém `compose.yaml` e `.env`; no repositório, `.env.example` documenta as opções. Os serviços são consumidos como **imagens GHCR**, sem build ou montagem das fontes no servidor. A operação normal usa somente Compose, `.env` e armazenamento persistente; os comandos de inicialização e migração estão na imagem.
 
-Os dados ficam em `./data/<COMPOSE_PROJECT_NAME>/app`, `redis`, `postgres`, `mysql` e `minio`, junto à stack. **Stack existente com volumes nomeados:** não troque os mounts por pastas vazias; siga a [migração verificada de volumes para diretórios](docs/DOCKER_STORAGE.md) antes de aplicar o novo Compose.
+Preserve o `COMPOSE_PROJECT_NAME`, os caminhos e os volumes de uma instalação existente. Se o app já usa `./data/app:/data`, mantenha `ESCRITURA_APP_DATA_BIND=./data/app`; não troque o bind por um volume vazio. Sem caminho configurado, instalações novas usam `app_data` e `postgres_data`. O cofre A1 e o agente têm volumes privados próprios, que também devem ser preservados.
 
-Se a stack já usa `./data/app:/data`, preserve esse caminho e o Compose instalado. O [override de compatibilidade](deploy/compose.existing-bind.yaml) é explícito e mantém essa pasta; não inicialize outra pasta nem recopie o volume de backup. Consulte a [rota para bind existente](docs/DOCKER_STORAGE.md#stack-já-usando-dataappdata).
-
-Antes de atualizar, execute `python3 deploy_storage.py prepare-app --project <projeto-atual> --helper-image <imagem-local-do-app>` no diretório do ZIP (no checkout, `scripts/deploy_storage.py`). Ele detecta o bind existente plano ou por projeto, valida acesso com o USER real e grava a escolha no `.env`, preservando credenciais. Campo vazio bloqueia o Compose; ele não consegue selecionar diretórios sozinho. Dois caminhos, banco ausente e permissões incorretas são recusados, sem criar/copiar dados. Veja o [fluxo de preparação](docs/DOCKER_STORAGE.md#resolver-o-bind-antes-de-atualizar). `init` prepara e registra o namespace somente para instalações novas. Após subir, confira health/API e dados na interface.
-
-Instalação nova: no diretório do ZIP, prepare as pastas com `python3 deploy_storage.py init --project <nome-exato-do-.env> --helper-image <imagem-local-do-app>`, após baixar/carregar a imagem. No checkout, o helper está em `scripts/deploy_storage.py`. O Compose recusa diretórios ausentes e a ferramenta recusa destinos existentes. Depois:
+Na instalação nova, o app inicializa um schema PostgreSQL vazio. Se houver uma origem SQLite anterior, siga [o procedimento de migração](docs/POSTGRES_OPERACIONAL.md#primeiro-deploy-no-dockge-com-dados-anteriores) antes de continuar; não inicialize outra base nem reimporte dados por tentativa. Para iniciar ou atualizar uma stack já configurada:
 
 ```bash
 docker compose pull
@@ -59,7 +55,7 @@ O app usa `pull_policy: always` nos templates online da raiz e dos dois ambiente
 
 **Apenas a porta da aplicação é publicada.** O endereço e a porta são configuráveis; o padrão de acesso é local. Os ambientes usam projetos e diretórios de dados separados. A interface, API e arquivos estáticos são atendidos na mesma origem.
 
-O backend atual utiliza SQLite em diretório local persistente (`./data/<projeto>/app`). As imagens de Redis, PostgreSQL, MySQL e MinIO são disponibilizadas em perfis opcionais de infraestrutura, conectadas somente à rede interna. Ativar um perfil não altera o backend da aplicação nem transforma esses serviços em integrações já implementadas. Não são abertas portas de banco, Redis ou console MinIO.
+O Compose atual exige **PostgreSQL** e não recorre a SQLite quando a conexão ou o schema falha. Desktop mantém SQLite por padrão. Redis, MySQL e MinIO seguem os perfis e integrações documentados; ativar um serviço não troca o backend. Os bancos permanecem na rede interna. Consulte [inicialização, migração e restauração PostgreSQL](docs/POSTGRES_OPERACIONAL.md); preserve os volumes, o cofre e as credenciais da instalação.
 
 O pacote de imagens `EscrituraIntegrada-<versão>-linux-amd64-images.tar.gz` permite carregar aplicação, base e recursos da infraestrutura sem baixar as imagens no servidor de destino:
 
@@ -80,7 +76,7 @@ A visibilidade de um pacote GHCR é independente da visibilidade do repositório
 
 Exemplo: com `main` em `0.4.0`, desenvolvimento publica `0.4.1-dev.N`. Ao promover `0.4.1` para a linha estável, desenvolvimento avança para pelo menos `0.4.2-dev.N`.
 
-O pipeline calcula a versão, sincroniza os manifests, testa o núcleo e a interface, constrói os pacotes Windows/macOS e as imagens, executa os respectivos smokes e publica assets com manifestos e SHA-256. A pré-release atualiza o mesmo marcador; releases estáveis não são reescritas. Uma publicação estável sincroniza a versão de desenvolvimento e solicita explicitamente seu novo workflow.
+O pipeline calcula a versão, sincroniza os manifests, testa o núcleo e a interface, constrói os pacotes Windows/macOS e as imagens conforme a [política de entrega versionada](scripts/ci/delivery_policy.py), executa os respectivos smokes e publica assets com manifestos e SHA-256. A pré-release atualiza o mesmo marcador; releases estáveis não são reescritas. Uma publicação estável sincroniza a versão de desenvolvimento e solicita explicitamente seu novo workflow.
 
 Workflows:
 
@@ -89,6 +85,42 @@ Workflows:
 - `cache-cleanup.yml`: manutenção agendada ou manual dos caches do Actions, sem excluir releases estáveis.
 
 Versionamento, concorrência, recuperação de falhas, caches e comandos de manutenção estão em [CI_CD.md](docs/CI_CD.md). O resultado de uma distribuição é comprovado pelo run e pelos assets publicados, não apenas pela presença de um workflow neste repositório.
+
+## Agente integrado
+
+Em **Sistema → Assistente · IA**, o administrador configura a chave da API e escolhe os modelos de conversa e transcrição em listas consultadas com essa credencial. A busca filtra a lista; **Atualizar lista de modelos** consulta novamente; salvar aplica a escolha. Os modelos retornados pela API podem ter capacidades diferentes, e a seleção não é substituída silenciosamente.
+
+- Configuração exclusiva do administrador, na área de Sistema e protegida também na API. O chat não oferece parâmetros nem atalho de configuração.
+- Respostas voltadas ao resultado, sem citações automáticas de manuais nem objetos JSON. Dados nativos aparecem em resumos e tabelas; ausência de registros é explícita.
+- Arquivos prontos exibem nome, formato, tamanho e botão de download, inclusive durante o envio de outra mensagem. Falha no download permite nova tentativa.
+- Interface neutra, sem marca do fornecedor, com o modelo selecionado no cabeçalho.
+- Mensagens aparecem imediatamente, com estado e tempo de envio; a resposta acompanha a conversa aberta.
+- Anexos exibem progresso real da transferência, confirmação e erro, mantendo os originais na aplicação.
+- A gravação mostra estado e duração. Concluir inicia automaticamente a transcrição e acrescenta o texto ao rascunho; revise e envie. Cancelar descarta a captura.
+- Operações respeitam empresa, contexto, permissões e confirmação nativos. Compartilhar resultados e análises exige autorização do usuário.
+
+O motor admite adaptadores de provedores; a interface é neutra e o adaptador atualmente implementado permanece no backend. Isso não significa que qualquer API já seja compatível. [Parâmetros, cobertura e provas](docs/assistant/PARAMETROS-E-TEMPO-REAL.md).
+
+### Atualizar o conjunto do agente
+
+A ordem de entrega é **Core primeiro → integração no Escritura/PIGE360 → publicação → atualização da instalação**. Atualize os READMEs dos três projetos junto com cada mudança. O [manifesto](deploy/assistant-image.lock.json) mantém SDK, revisão e digest de referência para a validação e o pacote offline.
+
+A imagem do agente é configurada no `.env`, como as outras dependências, tanto em desenvolvimento quanto em produção:
+
+```dotenv
+ASSISTANT_CORE_IMAGE=ghcr.io/wkarts/argws-assistant-core:latest
+```
+
+O serviço usa `image: ${ASSISTANT_CORE_IMAGE:-ghcr.io/wkarts/argws-assistant-core:latest}` e `pull_policy: always`. Toda release estável do Core publica `latest`; atualizar a stack consulta o registro. Para fixar uma versão ou digest, altere somente essa variável. A interface acompanha o SDK da aplicação e a integração informa incompatibilidade de versões; atualize aplicação e agente em conjunto.
+
+**Stacks antigas:** substitua uma vez o digest literal em `services.assistant-core.image` pela expressão acima, configure `pull_policy: always` e acrescente a variável ao `.env`. Preserve nome do projeto, credenciais e volumes. Depois use Atualizar/Implantar no Dockge ou execute no diretório da stack:
+
+```sh
+docker compose pull app assistant-core
+docker compose up -d app assistant-core
+```
+
+Recarregue o navegador e confira o modelo, envio, anexos e gravação. Reiniciar um contêiner não baixa uma imagem nova. A publicação no GitHub não atualiza automaticamente a instalação. Consulte o [procedimento completo de atualização](docs/DEPLOY.md), incluindo os demais serviços da stack.
 
 ## Recursos do aplicativo
 
@@ -138,9 +170,9 @@ A API externa oferece projeções de leitura de 37 recursos e eventos de 35 recu
 - XML, bancos e leiautes reais exigem homologação. O código recuperado das referências não foi tratado como fonte original completa ou regra fiscal comprovada.
 - O Razão possui modelo baseado no PDF fornecido, com comparação numérica e visual parcial. Os outros 16 modelos específicos são auxiliares, baseados nos campos e sem homologação visual Prosoft. [Cobertura, operação e lacunas](docs/RELATORIOS_E_MODELOS.md). ECD/ECF, livros legais, encerramento anual e consolidação entre empresas não estão implementados. Balanço/DRE exigem classificação explícita do plano; não presumem o encerramento do resultado.
 - CTBLCTOS segue o PDF fornecido com LC1/LC2 e CTA opcional para contas movimentadas ausentes no destino. A nova API fiscal exporta parcialmente notas 55/65 já escrituradas em registros de entrada/saída de 2340/2611 posições; campos não cobertos ficam em branco com avisos. Plano 050 é o padrão de conferência, podendo ser escolhido outro plano e mapeamentos por empresa na chamada. A interface permite escolher entradas, saídas ou ambas e lançamentos com ou sem CTA, salvando mapeamentos separados por empresa/área. O [TRC PJ mínimo](docs/PROSOFT_TRC_PJ.md) é opcional para terceiros movimentados declarados ausentes; PF/livre, SLD e itens/faturas/demais registros fiscais permanecem pendentes. Não há homologação de importação no Prosoft nem escrita em sua base; não é geração de EFD oficial ou transmissão. [Contrato do exportador](docs/EXPORTACAO_PROSOFT_INCREMENTO.md) e [interface, inventário de layouts, testes e lacunas](docs/PROSOFT_INTERFACE_E_MAPEAMENTOS.md).
-- Perfis são por empresa, sem permissões por campo. A restauração por empresa/exercício isolado e os adaptadores PostgreSQL/MySQL/Redis/MinIO continuam pendentes. O backup e a restauração implementados abrangem o banco integral e seus originais.
+- Perfis são por empresa, sem permissões por campo. A restauração por empresa/exercício isolado permanece pendente. PostgreSQL está integrado ao Compose; backup e restauração seguem o backend da instalação e abrangem o banco integral e seus originais. Consulte o procedimento de PostgreSQL antes de migrar ou restaurar.
 - Consultas dependem da cobertura e disponibilidade dos provedores. Ausência de IE não significa isenção. CNPJ alfanumérico é cadastrado manualmente; consulta externa numérica não certifica regime tributário.
-- O banco SQLite deve permanecer em disco local, com uma instância gravadora por instalação. Bases Windows e Docker diferentes não se sincronizam automaticamente.
+- No perfil desktop SQLite, o banco deve permanecer em disco local, com uma instância gravadora por instalação. Bases Windows e Docker diferentes não se sincronizam automaticamente.
 
 Detalhamento de origem, cobertura, decisões de persistência e pendências da etapa: [EVOLUCAO_0_7.md](docs/EVOLUCAO_0_7.md).
 
@@ -182,3 +214,9 @@ python -m uvicorn app.api:app --host 127.0.0.1 --port 8765
 A [expansão 0.6](docs/EXPANSAO_0_6.md) documenta a precedência de permissões, a apuração revisada, a matriz de implementação/validação e as limitações concretas.
 
 Os cenários e os limites dos testes estão em [VALIDACAO_0_6.md](docs/VALIDACAO_0_6.md).
+
+### Cadastro e escrituração pelo assistente
+
+O administrador pode pedir o cadastro de uma empresa, conferir código, razão social, CNPJ e regime e aprovar a proposta. No cartão da empresa, **Configurar certificado A1** abre o formulário protegido para o arquivo PFX/P12, a senha e os ambientes autorizados. O comprovante do cofre pode ser consultado pelo assistente.
+
+Para escriturar o exercício, informe a empresa e o ano. A proposta percorre o acervo sincronizado e os documentos já importados da matriz e das filiais ativas da empresa. Quando o pedido informa o CNPJ de um estabelecimento, a seleção abrange apenas esse estabelecimento. Após a aprovação, o resultado mostra janeiro a dezembro, os documentos escriturados e as pendências de revisão. Meses vazios também aparecem.

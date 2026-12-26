@@ -4,46 +4,81 @@ import {version as applicationVersion} from '../package.json';
 import PwaInstall from './components/PwaInstall.vue';
 import AccountMfa from './components/AccountMfa.vue';
 import InstallationBrand from './components/InstallationBrand.vue';
-import InstallationIdentityView from './views/InstallationIdentityView.vue';
+import AssistantLauncher from './components/AssistantLauncher.vue';
+import AssistantLoadError from './components/AssistantLoadError.vue';
+
 import {identity,loadIdentity} from './lib/installation-identity.js';
 import WorkspaceTabs from './components/WorkspaceTabs.vue';
 import WorkspaceContext from './components/WorkspaceContext.vue';
 import {OVERVIEW_TAB_ID,removeWorkspaceTab} from './lib/workspace-tabs.js';
 import Icon from './components/Icon.vue';import BaseModal from './components/BaseModal.vue';import EmptyState from './components/EmptyState.vue';
-import AssessmentsView from './views/AssessmentsView.vue';import ProsoftView from './views/ProsoftView.vue';import UsersView from './views/UsersView.vue';
-import AssistedView from './views/AssistedView.vue';
-import StorageView from './views/StorageView.vue';
-import BackupsView from './views/BackupsView.vue';
-import DownloadsView from './views/DownloadsView.vue';
+
+import {prepareAssistedOverview} from './lib/assisted-overview';
+
 import {needsCertificateAttention} from './lib/certificates';
-import DockerUpdatesView from './views/DockerUpdatesView.vue';
-import GlobalPlansView from './views/GlobalPlansView.vue';
-import AccountingOfficesView from './views/AccountingOfficesView.vue';
-import CfopView from './views/CfopView.vue';
-import AuditorView from './views/AuditorView.vue';
-import ModuleImportView from './views/ModuleImportView.vue';
-import DfeView from './views/DfeView.vue';
-import SpedWorkspaceView from './views/SpedWorkspaceView.vue';
-import NfseNationalView from './views/NfseNationalView.vue';
-import GroupsView from './views/GroupsView.vue';
-import MastersView from './views/MastersView.vue';
-import SharedRegistrationsView from './views/SharedRegistrationsView.vue';
-import DashboardView from './views/DashboardView.vue';import CompaniesView from './views/CompaniesView.vue';import JournalView from './views/JournalView.vue';
-import FiscalSalesAccountingView from './views/FiscalSalesAccountingView.vue';
-import DocumentsView from './views/DocumentsView.vue';import FinanceView from './views/FinanceView.vue';import ImportView from './views/ImportView.vue';import ReconcileView from './views/ReconcileView.vue';import ReportsView from './views/ReportsView.vue';import SettingsView from './views/SettingsView.vue';import PeriodsView from './views/PeriodsView.vue';
+
+import DashboardView from './views/DashboardView.vue';
+
 import {state,company,api,refreshSession,activate,notify,answer,ask,can,moduleNames} from './lib/workspace';import {taxId,normalized} from './lib/format';
+const AssistantCorePanel = defineAsyncComponent({loader:()=>import('./components/AssistantOperatorPanel.vue'),errorComponent:AssistantLoadError,timeout:30000});
+const AssistantSettingsView = defineAsyncComponent(() => import('./views/AssistantSettingsView.vue'));
+const assistantOpen = ref(false), workspaceContext = ref(null);
+const assistantLocked = computed(() => !!state.editor || !!state.confirm || state.contextBusy);
+const assistantAvailable = computed(() => Boolean(state.companyId));
+watch([() => state.session?.user?.id, () => state.companyId, () => state.period, () => state.module, () => state.contextPreferences.month, assistantLocked], () => { assistantOpen.value = false; });
+async function chooseAssistantContext() {
+  assistantOpen.value = false;
+  await nextTick();
+  workspaceContext.value?.open();
+}
+
+const InstallationIdentityView = defineAsyncComponent(() => import('./views/InstallationIdentityView.vue'));
+const AssessmentsView = defineAsyncComponent(() => import('./views/AssessmentsView.vue'));
+const ProsoftView = defineAsyncComponent(() => import('./views/ProsoftView.vue'));
+const UsersView = defineAsyncComponent(() => import('./views/UsersView.vue'));
+const AssistedView = defineAsyncComponent(() => import('./views/AssistedView.vue'));
+const StorageView = defineAsyncComponent(() => import('./views/StorageView.vue'));
+const BackupsView = defineAsyncComponent(() => import('./views/BackupsView.vue'));
+const DownloadsView = defineAsyncComponent(() => import('./views/DownloadsView.vue'));
+const DockerUpdatesView = defineAsyncComponent(() => import('./views/DockerUpdatesView.vue'));
+const GlobalPlansView = defineAsyncComponent(() => import('./views/GlobalPlansView.vue'));
+const AccountingOfficesView = defineAsyncComponent(() => import('./views/AccountingOfficesView.vue'));
+const CfopView = defineAsyncComponent(() => import('./views/CfopView.vue'));
+const AuditorView = defineAsyncComponent(() => import('./views/AuditorView.vue'));
+const ModuleImportView = defineAsyncComponent(() => import('./views/ModuleImportView.vue'));
+const DfeView = defineAsyncComponent(() => import('./views/DfeView.vue'));
+const SpedWorkspaceView = defineAsyncComponent(() => import('./views/SpedWorkspaceView.vue'));
+const NfseNationalView = defineAsyncComponent(() => import('./views/NfseNationalView.vue'));
+const GroupsView = defineAsyncComponent(() => import('./views/GroupsView.vue'));
+const MastersView = defineAsyncComponent(() => import('./views/MastersView.vue'));
+const SharedRegistrationsView = defineAsyncComponent(() => import('./views/SharedRegistrationsView.vue'));
+const CompaniesView = defineAsyncComponent(() => import('./views/CompaniesView.vue'));
+const JournalView = defineAsyncComponent(() => import('./views/JournalView.vue'));
+const FiscalSalesAccountingView = defineAsyncComponent(() => import('./views/FiscalSalesAccountingView.vue'));
+const DocumentsView = defineAsyncComponent(() => import('./views/DocumentsView.vue'));
+const FinanceView = defineAsyncComponent(() => import('./views/FinanceView.vue'));
+const ImportView = defineAsyncComponent(() => import('./views/ImportView.vue'));
+const ReconcileView = defineAsyncComponent(() => import('./views/ReconcileView.vue'));
+const ProductAnalysisView = defineAsyncComponent(() => import('./views/ProductAnalysisView.vue'));
+const ReportsView = defineAsyncComponent(() => import('./views/ReportsView.vue'));
+const SettingsView = defineAsyncComponent(() => import('./views/SettingsView.vue'));
+const PeriodsView = defineAsyncComponent(() => import('./views/PeriodsView.vue'));
 const PostgresManagerView = defineAsyncComponent(() => import('./views/PostgresManagerView.vue'));
 const MinioAdministrationView = defineAsyncComponent(() => import('./views/MinioAdministrationView.vue'));
 const SqliteManagerView = defineAsyncComponent(() => import('./views/SqliteManagerView.vue'));
 const LocalStorageManagerView = defineAsyncComponent(() => import('./views/LocalStorageManagerView.vue'));
+const NfceBahiaView = defineAsyncComponent(() => import('./views/NfceBahiaView.vue'));
 const NFStockView = defineAsyncComponent(() => import('./views/NFStockView.vue'));
 const CertificatesView = defineAsyncComponent(() => import('./views/CertificatesView.vue'));
+const FederalView = defineAsyncComponent(() => import('./views/FederalView.vue'));
+
 const menus=[
 {id:'dashboard',label:'Visão geral',icon:'dashboard',component:DashboardView,module:null},
 {id:'documents',label:'Escrituração e documentos',icon:'documents',component:DocumentsView,module:'fiscal',routine:'fiscal.documents'},
 {id:'sales-accounting',label:'Integração Contábil',icon:'journal',component:FiscalSalesAccountingView,module:'fiscal',routine:'fiscal.documents'},
 {id:'nfstock',label:'NF-Stock',icon:'download',component:NFStockView,module:'integrations',routine:'system.integrations'},
 {id:'dfe',label:'DF-e',icon:'download',component:DfeView,module:'fiscal',routine:'fiscal.imports'},
+{id:'nfce-ba',label:'NFC-e BA / SVRS',icon:'download',component:NfceBahiaView,module:'fiscal',routine:'fiscal.imports'},
 {id:'nfse-national',label:'NFS-e Nacional',icon:'download',component:NfseNationalView,module:'fiscal',routine:'fiscal.imports'},
 {id:'sped-generator',label:'SPED',icon:'book',component:SpedWorkspaceView,module:'fiscal',routine:'fiscal.documents',props:{area:'fiscal'}},
 {id:'imports',label:'Importações fiscais',icon:'import',component:ImportView,module:'fiscal',routine:'fiscal.imports'},
@@ -56,8 +91,19 @@ const menus=[
 {id:'catalogs',label:'Classificações fiscais',icon:'book',component:SettingsView,module:'fiscal',routine:'fiscal.masters',props:{initialSection:'catalogs'}},
 {id:'cfop',label:'CFOP e associações',icon:'book',component:CfopView,module:'fiscal',routine:'fiscal.masters'},
 {id:'settings',label:'Parametrizações fiscais',icon:'settings',component:SettingsView,module:'fiscal',routine:'fiscal.parameters',props:{initialSection:'rules'}},
+{id:'federal-services',label:'Guias e certidões',icon:'filecheck',component:FederalView,module:'fiscal',group:'federal',routine:'fiscal.assessments'},
 {id:'assisted',label:'Apuração assistida',icon:'reports',component:AssistedView,module:'fiscal',routine:'fiscal.assessments'},
 {id:'assessments',label:'Apurações e ajustes',icon:'reports',component:AssessmentsView,module:'fiscal',routine:'fiscal.assessments'},
+{id:'product-analysis',label:'Painel de precificação',icon:'dashboard',component:ProductAnalysisView,module:'fiscal',group:'pricing',routine:'fiscal.product_analysis',props:{section:'dashboard'}},
+{id:'pricing-purchases',label:'Compras e vendas',icon:'basket',component:ProductAnalysisView,module:'fiscal',group:'pricing',routine:'fiscal.product_analysis',props:{section:'purchases'}},
+{id:'pricing-margins',label:'Margens por produto',icon:'percent',component:ProductAnalysisView,module:'fiscal',group:'pricing',routine:'fiscal.product_analysis',props:{section:'margins'}},
+{id:'pricing-projection',label:'Formação de preço',icon:'calculator',component:ProductAnalysisView,module:'fiscal',group:'pricing',routine:'fiscal.product_analysis',props:{section:'projection'}},
+{id:'pricing-curve',label:'Curva ABCD de margem',icon:'reports',component:ProductAnalysisView,module:'fiscal',group:'pricing',routine:'fiscal.product_analysis',props:{section:'margin-curve'}},
+{id:'pricing-reports',label:'Relatórios de precificação',icon:'print',component:ProductAnalysisView,module:'fiscal',group:'pricing',routine:'fiscal.product_analysis',props:{section:'reports'}},
+{id:'stock-inventory',label:'Inventário',icon:'boxes',component:ProductAnalysisView,module:'fiscal',group:'stock',routine:'fiscal.product_analysis',props:{section:'inventory'}},
+{id:'stock-movements',label:'Movimentações',icon:'reconcile',component:ProductAnalysisView,module:'fiscal',group:'stock',routine:'fiscal.product_analysis',props:{section:'movements'}},
+{id:'stock-curve',label:'Curva ABCD e giro',icon:'reports',component:ProductAnalysisView,module:'fiscal',group:'stock',routine:'fiscal.product_analysis',props:{section:'abcd'}},
+{id:'stock-reports',label:'Relatórios de estoque',icon:'print',component:ProductAnalysisView,module:'fiscal',group:'stock',routine:'fiscal.product_analysis',props:{section:'stock-reports'}},
 {id:'fiscal-reports',label:'Livros e relatórios fiscais',icon:'reports',component:ReportsView,module:'fiscal',routine:'fiscal.reports',props:{area:'fiscal'}},
 {id:'periods',label:'Competências fiscais',icon:'periods',component:PeriodsView,module:'fiscal',routine:'fiscal.periods',props:{module:'fiscal'}},
 {id:'accounting-sped',label:'SPED',icon:'book',component:SpedWorkspaceView,module:'accounting',routine:'accounting.journals',props:{area:'accounting'}},
@@ -86,6 +132,7 @@ const menus=[
 {id:'financial-periods',label:'Competências financeiras',icon:'periods',component:PeriodsView,module:'financial',routine:'financial.periods',props:{module:'financial'}},
 {id:'social-periods',label:'Competências sociais',icon:'periods',component:PeriodsView,module:'social',routine:'social.periods',props:{module:'social'}},
 {id:'installation-identity',label:'Registro do sistema',icon:'settings',component:InstallationIdentityView,module:'system',admin:true,props:{openSection:navigate,openMfa:()=>{accountMfaOpen.value=true;}}},
+{id:'assistant-settings',label:'Assistente · IA',icon:'assistant',component:AssistantSettingsView,module:'system',admin:true},
 {id:'users',label:'Usuários e acessos',icon:'shield',component:UsersView,module:'system',admin:true},
 {id:'postgres-manager',label:'Bases de dados',icon:'layers',component:PostgresManagerView,module:'tools',tool:'postgres'},
 {id:'sqlite-manager',label:'Banco SQLite',icon:'layers',component:SqliteManagerView,module:'tools',tool:'sqlite',admin:true},
@@ -101,7 +148,7 @@ const menus=[
 const permittedMenus=computed(()=>menus
   .filter(m=>(!m.admin||state.session?.user?.role==='admin')&&(!m.routine||can(m.routine))&&(!m.tool||state.session?.tools?.includes(m.tool)))
   .map(m=>m.tool==='postgres'&&state.session?.vendor_tools?.postgres?{...m,label:'pgAdmin 4',newTab:state.session.vendor_tools.postgres}:m));
-const navGroups=computed(()=>Object.entries({registrations:'Cadastros',...moduleNames,integrations:'Integrações',tools:'Ferramentas'}).map(([id,name])=>({id,name,items:permittedMenus.value.filter(m=>m.module===id)})).filter(g=>g.items.length));
+const navGroups=computed(()=>Object.entries({registrations:'Cadastros',fiscal:moduleNames.fiscal,pricing:'Precificação',stock:'Estoque',...moduleNames,federal:'Federal',integrations:'Integrações',tools:'Ferramentas'}).map(([id,name])=>({id,name,items:permittedMenus.value.filter(m=>(m.group||m.module)===id)})).filter(g=>g.items.length));
 
 const workspaceKey=ref(0);let navigationId=0;
 const certificateAlerts = ref(0);
@@ -148,7 +195,7 @@ watch(() => state.certificateRefresh, () => { if (certificateAdministrator.value
 onUnmounted(() => { clearInterval(certificateTimer); certificateWatch++; });
 const openTabs=ref([OVERVIEW_TAB_ID]),mobileMenu=ref(false),search=ref(''),searchOpen=ref(false),confirmInput=ref('');
 const groupIcons = {registrations:'building', fiscal:'receipt', accounting:'journal', financial:'finance',
-  social:'user', auditor:'checks', system:'gear', integrations:'link', tools:'layers'};
+  pricing:'tag', stock:'boxes', federal:'filecheck', social:'user', auditor:'checks', system:'gear', integrations:'link', tools:'layers'};
 const compactNav = ref(false), desktopNav = ref(false), railGroup = ref(''), railTop = ref(0);
 const isRail = computed(() => desktopNav.value && compactNav.value);
 const sidebar = ref(null);
@@ -198,7 +245,7 @@ onUnmounted(() => {
 });
 const visibleTabs=computed(()=>openTabs.value.map(id=>menus.find(m=>m.id===id)).filter(Boolean));
 const current=computed(()=>permittedMenus.value.find(x=>x.id===state.tab)||menus[0]);
-const viewsWithMenuTitle = new Set([MastersView, SettingsView, ReportsView, ModuleImportView]);
+const viewsWithMenuTitle = new Set([MastersView, SettingsView, ReportsView, ModuleImportView, ProductAnalysisView]);
 const currentProps = computed(() => {
   const {component, label, props} = current.value;
   return viewsWithMenuTitle.has(component) ? {...props, pageTitle: label} : props;
@@ -207,9 +254,16 @@ watch(permittedMenus,items=>{const ids=new Set(items.map(m=>m.id));openTabs.valu
 const login=ref({username:'',password:''}),loginError=ref(''),loginBusy=ref(false);
 const loginChallenge=ref(''),loginCode=ref(''),accountMfaOpen=ref(false);
 watch(()=>state.tab,id=>{if(!openTabs.value.includes(id))openTabs.value.push(id);mobileMenu.value=false;});watch(()=>state.confirm,()=>{confirmInput.value='';});
-async function initialize(){try{
+let awaitingFirstCompany = false;
+function openAssistedAtStartup() {
+  awaitingFirstCompany = !state.companyId;
+  if (awaitingFirstCompany || state.module !== 'fiscal' || !permittedMenus.value.some(menu => menu.id === 'assisted')) return;
+  if (!openTabs.value.includes('assisted')) openTabs.value.push('assisted');
+  prepareAssistedOverview();
+}
+async function initialize(){const initialNavigation=navigationId;try{
   await refreshSession();
-  if(!state.session?.authenticated)return;
+  if(!state.session?.authenticated || initialNavigation!==navigationId || state.editor)return;
   let saved;
   try {
     saved=JSON.parse(window.sessionStorage.getItem('escritura.console-return') || 'null');
@@ -221,7 +275,11 @@ async function initialize(){try{
     if(permitted.has(saved.active)) { state.tab=saved.active;return; }
   }
   if(!state.companyId)state.tab='companies';
+  openAssistedAtStartup();
 }catch(e){loginError.value=e.message;state.loading=false;}}
+watch(()=>state.contextBusy, busy=>{
+  if (!busy && awaitingFirstCompany && state.companyId) openAssistedAtStartup();
+});
 onMounted(()=>{void loadIdentity().catch(()=>{});void initialize();});
 async function navigate(id){if(state.confirm||state.contextBusy)return;if(state.editor){notify('Feche a janela em edição para navegar para outra guia.','warning');return;}const target=permittedMenus.value.find(m=>m.id===id);if(!target)return;
  if(target.newTab){
@@ -284,10 +342,10 @@ function confirmAction(){if(state.confirm.required&&!confirmInput.value.trim())r
     <button :class="{selected:state.tab==='dashboard'}" :aria-current="state.tab==='dashboard' ? 'page' : undefined"
       data-view="dashboard" aria-label="Visão geral" title="Visão geral" @click="dismissRail(true);mobileMenu=false;navigate('dashboard')"><Icon name="dashboard"/><span v-if="!isRail">Visão geral</span></button>
     <details v-for="group in navGroups" :key="group.id + (isRail ? '-rail' : '')"
-      :open="isRail ? railGroup===group.id : group.id===current.module||group.id===state.module">
+      :open="isRail ? railGroup===group.id : group.id===(current.group||current.module)||(!current.group&&group.id===state.module)">
       <summary :data-group="group.id" :title="group.name" :aria-label="group.name"
-        :class="{'rail-current':group.id===current.module}" @click="selectGroup($event,group.id)">
-        <Icon v-if="isRail" :name="groupIcons[group.id]"/><span v-else>{{group.name}}</span>
+        :class="{'rail-current':group.id===(current.group||current.module)}" @click="selectGroup($event,group.id)">
+        <Icon v-if="isRail" :name="groupIcons[group.id]" :size="18"/><span v-if="!isRail">{{group.name}}</span>
       </summary>
       <div class="nav-items" :style="isRail ? {top:railTop+'px','--rail-top':railTop+'px'} : undefined">
         <strong v-if="isRail" class="rail-heading">{{group.name}}</strong>
@@ -312,9 +370,15 @@ function confirmAction(){if(state.confirm.required&&!confirmInput.value.trim())r
     <div class="connection" :title="'Conectado · '+applicationVersion"><span class="dot green"></span><span :class="{'sr-only':isRail}">Conectado</span><small v-if="!isRail">{{applicationVersion}}</small></div>
   </div>
 </aside><div v-if="mobileMenu" class="sidebar-scrim" @click="mobileMenu=false"></div>
-<AccountMfa v-if="accountMfaOpen" @close="accountMfaOpen=false"/><div class="workspace"><header class="topbar"><button class="icon-button mobile-only" @click="mobileMenu=true" aria-label="Abrir navegação"><Icon name="menu"/></button><WorkspaceContext/><button class="global-search" @click="search='';searchOpen=true" aria-label="Buscar módulo ou empresa"><Icon name="search"/><span>Buscar no escritório</span><kbd>⌕</kbd></button><div class="user-menu"><span class="user-avatar">{{(state.session.user?.username||state.session.user?.name||'C').slice(0,1).toUpperCase()}}</span><span>{{state.session.user?.username||state.session.user?.name||'Operador'}}</span><button v-if="!state.session.demo" class="icon-button" @click="accountMfaOpen=true" aria-label="Verificação em duas etapas" title="Verificação em duas etapas"><Icon name="shield" :size="17"/></button><button class="icon-button" @click="signOut" aria-label="Sair da aplicação" title="Sair"><Icon name="logout" :size="17"/></button></div></header>
+<AssistantCorePanel v-if="assistantOpen && assistantAvailable" @close="assistantOpen=false"/>
+<BaseModal v-else-if="assistantOpen" title="Assistente integrado" narrow @close="assistantOpen=false">
+  <div class="assistant-welcome"><span class="assistant-avatar"><Icon name="assistant" :size="28"/></span><div><h3>Como podemos começar?</h3><p v-if="!state.companyId">Selecione uma empresa e confira a competência para conversar com o assistente. O atendimento fica vinculado ao seu usuário e ao contexto escolhido.</p><p v-else>O assistente desta versão tem operações nos módulos Fiscal, Contábil e Financeiro. Abra um desses módulos pelo menu para continuar.</p></div></div>
+  <template #footer><button class="button" @click="assistantOpen=false">Fechar</button><button v-if="!state.companyId" class="button primary" @click="chooseAssistantContext">Selecionar empresa e competência</button></template>
+</BaseModal>
+<AssistantLauncher :key="state.session.user.id" :user="state.session.user.id" :disabled="assistantLocked" :expanded="assistantOpen" @toggle="assistantOpen=!assistantOpen"/>
+<AccountMfa v-if="accountMfaOpen" @close="accountMfaOpen=false"/><div class="workspace"><header class="topbar"><button class="icon-button mobile-only" @click="mobileMenu=true" aria-label="Abrir navegação"><Icon name="menu"/></button><WorkspaceContext ref="workspaceContext"/><button class="global-search" @click="search='';searchOpen=true" aria-label="Buscar módulo ou empresa"><Icon name="search"/><span>Buscar no escritório</span><kbd>⌕</kbd></button><div class="user-menu"><span class="user-avatar">{{(state.session.user?.username||state.session.user?.name||'C').slice(0,1).toUpperCase()}}</span><span>{{state.session.user?.username||state.session.user?.name||'Operador'}}</span><button v-if="!state.session.demo" class="icon-button" @click="accountMfaOpen=true" aria-label="Verificação em duas etapas" title="Verificação em duas etapas"><Icon name="shield" :size="17"/></button><button class="icon-button" @click="signOut" aria-label="Sair da aplicação" title="Sair"><Icon name="logout" :size="17"/></button></div></header>
 <div v-if="state.session.demo" class="demo-banner"><Icon name="info" :size="14"/><span>Ambiente de demonstração · dados fictícios</span><span>Faça os testes sem usar documentos reais.</span></div>
-<WorkspaceTabs :tabs="visibleTabs" :active-id="state.tab" :locked="!!state.editor||!!state.confirm||state.contextBusy" @navigate="navigate" @close="closeTab" @close-others="closeOtherTabs"><div v-if="state.companyId" class="context-locks"><span>{{moduleNames[state.module]}} · {{state.period.slice(0,4)}}</span><span>{{state.contextPreferences.month?`Competência sugerida: ${state.contextPreferences.month}/${state.period.slice(0,4)}`:'Competência livre'}}{{state.contextPreferences.year?' · Ano fixado':''}}</span></div></WorkspaceTabs>
+<WorkspaceTabs :tabs="visibleTabs" :active-id="state.tab" :locked="!!state.editor||!!state.confirm||state.contextBusy" @navigate="navigate" @close="closeTab" @close-others="closeOtherTabs"><div v-if="state.companyId" class="context-locks"><span>{{current.group==='pricing'?'Precificação':current.group==='stock'?'Estoque':moduleNames[state.module]}} · {{state.period.slice(0,4)}}</span><span>{{state.contextPreferences.month?`Competência sugerida: ${state.contextPreferences.month}/${state.period.slice(0,4)}`:'Competência livre'}}{{state.contextPreferences.year?' · Ano fixado':''}}</span></div></WorkspaceTabs>
 <main id="workspace-panel" class="main-content" role="tabpanel" :aria-labelledby="`workspace-tab-${state.tab}`" tabindex="0"><EmptyState v-if="!state.companyId&&!current.tool&&!['companies','installation-identity','users','groups','docker-updates','backups','accounting-offices','downloads','certificates','nfstock'].includes(state.tab)" title="Escolha a empresa de trabalho" :text="['dfe','nfse-national'].includes(state.tab) ? 'Use F8 para selecionar uma empresa autorizada e conferir o exercício.' : 'Ative uma empresa para acessar seus documentos, lançamentos e relatórios.'" icon="building"><button class="button primary" @click="navigate('companies')">Abrir empresas<Icon name="arrow"/></button></EmptyState><KeepAlive v-else :key="workspaceKey"><component :is="current.component" :key="state.tab" v-bind="currentProps || {}"/></KeepAlive></main></div></div>
 <BaseModal v-if="state.confirm" :title="state.confirm.title" narrow @close="answer(false)"><p class="confirm-message">{{state.confirm.message}}</p><label v-if="state.confirm.inputLabel">{{state.confirm.inputLabel}}<textarea v-model="confirmInput" rows="3" :required="state.confirm.required" autofocus/></label><template #footer><button class="button" @click="answer(false)">Voltar</button><button class="button" :class="state.confirm.danger?'danger':'primary'" :disabled="state.confirm.required&&!confirmInput.trim()" @click="confirmAction">{{state.confirm.confirmLabel}}</button></template></BaseModal>
 <BaseModal v-if="searchOpen" title="Buscar no escritório" narrow @close="searchOpen=false"><div class="search-field"><Icon name="search"/><input v-model="search" placeholder="Módulo, empresa ou CNPJ" autofocus/></div><div class="search-results"><small>MÓDULOS</small><template v-for="m in filteredMenu" :key="m.id"><a v-if="m.newTab" class="console-link" :href="m.newTab" target="_blank" rel="noopener" :aria-label="m.label + ' (abre em nova guia)'" @click="searchOpen=false"><Icon :name="m.icon"/><span>{{m.label}}</span><Icon name="external" :size="15"/></a><button v-else @click="navigate(m.id)"><Icon :name="m.icon"/><span>{{m.label}}</span><Icon name="arrow" :size="15"/></button></template><small v-if="filteredCompanies.length">EMPRESAS</small><button v-for="c in filteredCompanies.slice(0,6)" :key="c.id" @click="chooseSearchCompany(c)"><Icon name="building"/><span>{{c.code}} · {{c.trade_name||c.name}}</span><span v-if="c.id===state.companyId" class="badge success">Ativa</span></button></div></BaseModal>
@@ -322,5 +386,13 @@ function confirmAction(){if(state.confirm.required&&!confirmInput.value.trim())r
 </template>
 
 <style scoped>
+.assistant-launcher{position:fixed;right:20px;bottom:20px;z-index:30;gap:9px;border-radius:24px;background:#f2f4f6;border-color:#cbd5df;color:#284756;min-height:46px;padding:7px 17px 7px 8px;box-shadow:0 3px 12px #20384824}
+.assistant-avatar{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;flex:none;border-radius:50%;background:#e1e8ed;color:#35586a}
+.assistant-welcome{display:flex;align-items:flex-start;gap:14px}
+.assistant-welcome .assistant-avatar{width:44px;height:44px}
+.assistant-welcome p{margin-top:10px;font-size:13px;line-height:1.6;color:var(--muted)}
+.main-content{padding-bottom:88px}
+@media(max-width:760px){.assistant-launcher{right:12px;bottom:calc(12px + env(safe-area-inset-bottom));min-height:44px}.main-content{padding-bottom:calc(84px + env(safe-area-inset-bottom))}}
+@media print{.assistant-launcher{display:none}.main-content{padding-bottom:0}}
 .certificate-alert-count{margin-left:auto;color:#774d0c;background:#fff0ca;border-radius:8px;padding:1px 5px;font-weight:700}
 </style>

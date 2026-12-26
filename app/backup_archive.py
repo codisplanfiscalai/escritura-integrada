@@ -78,6 +78,13 @@ def build(source, output, cancelled=lambda: False):
                     'scope': 'SQLite com originais canônicos; caches regeneráveis não incluídos',
                     'excluded': ['sessions', 'session_contexts', 'login_attempts', 'backup configuration', 'external credentials', 'filesystem caches']}
         progress()
+        assistant_archive = Path(work) / 'assistant-state.zip'
+        assistant_root = Path(source).parent / 'assistant'
+        if (assistant_root / 'assistant.sqlite').exists():
+            from ._assistant_vendor.argws_assistant.recovery import capture as capture_assistant
+            info = capture_assistant(assistant_root, assistant_archive)
+            manifest['files']['assistant-state.zip'] = {'sha256': info['sha256'], 'bytes': info['size']}
+            manifest['assistant'] = {'format': info['format'], 'application': 'escriture', 'tasks_require_review': True}
         class BoundedWriter:
             def __init__(self, raw): self.raw = raw
             def __getattr__(self, name): return getattr(self.raw, name)
@@ -92,6 +99,7 @@ def build(source, output, cancelled=lambda: False):
                 os.chmod(output, 0o600)
                 with zipfile.ZipFile(BoundedWriter(raw), 'w', zipfile.ZIP_DEFLATED) as archive:
                     archive.write(snapshot, 'escritura.sqlite3')
+                    if assistant_archive.exists(): archive.write(assistant_archive, 'assistant-state.zip')
                     archive.writestr('manifest.json', json.dumps(manifest))
                 raw.flush(); os.fsync(raw.fileno())
         except Exception:
@@ -109,14 +117,15 @@ def restore(archive_path, destination, expected_hash=None):
     try:
         with zipfile.ZipFile(archive_path) as archive:
             entries = archive.infolist()
-            if len(entries) != 2 or {e.filename for e in entries} != {'manifest.json', 'escritura.sqlite3'}:
+            names = {e.filename for e in entries}
+            if len(entries) != len(names) or names not in ({'manifest.json', 'escritura.sqlite3'}, {'manifest.json', 'escritura.sqlite3', 'assistant-state.zip'}):
                 raise ValueError('Inventário inválido.')
             if archive.getinfo('manifest.json').file_size > 16384 or archive.getinfo('escritura.sqlite3').file_size > MAX_DATABASE:
                 raise ValueError('Limite de extração excedido.')
             if shutil.disk_usage(destination.parent).free < archive.getinfo('escritura.sqlite3').file_size + 64*1024*1024:
                 raise ValueError('Espaço insuficiente para recuperação isolada.')
             manifest = json.loads(archive.read('manifest.json'))
-            if manifest['format'] != 1 or set(manifest['files']) != {'escritura.sqlite3'}:
+            if manifest['format'] != 1 or set(manifest['files']) != names - {'manifest.json'}:
                 raise ValueError('Formato não suportado.')
             path = destination / 'escritura.sqlite3'
             expected = manifest['files'][path.name]
@@ -135,12 +144,22 @@ def restore(archive_path, destination, expected_hash=None):
             info = integrity(path)
             if info['schema_version'] != manifest['schema_version']:
                 raise ValueError('Esquema divergente.')
+            if 'assistant-state.zip' in names:
+                extra = archive.getinfo('assistant-state.zip')
+                expected_assistant = manifest['files']['assistant-state.zip']
+                if extra.file_size > MAX_BYTES or extra.file_size != expected_assistant['bytes']:
+                    raise ValueError('Estado privado acima do limite.')
+                intermediate = destination / 'assistant-state.zip'
+                with archive.open('assistant-state.zip') as src, intermediate.open('xb') as dst:
+                    intermediate.chmod(0o600)
+                    shutil.copyfileobj(src, dst, 1024*1024)
+                from ._assistant_vendor.argws_assistant.recovery import restore as restore_assistant
+                restore_assistant(intermediate, destination/'assistant', 'escriture', expected_assistant['sha256'])
+                intermediate.unlink()
         return manifest
     except Exception:
         # Only files created by this call, never an existing destination.
-        for child in destination.iterdir():
-            child.unlink()
-        destination.rmdir()
+        shutil.rmtree(destination)
         raise
 
 

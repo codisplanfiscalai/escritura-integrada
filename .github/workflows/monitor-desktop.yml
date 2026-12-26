@@ -1,0 +1,103 @@
+name: Escriture Monitor multiplataforma
+on:
+  workflow_call:
+    inputs:
+      source_sha:
+        type: string
+        required: true
+      core_validated:
+        type: boolean
+        default: false
+      arm64_in_release:
+        description: O job macOS ARM64 da release completa já executa a distribuição do Monitor
+        type: boolean
+        default: false
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'monitor/**'
+      - '.github/actions/package-monitor-client/**'
+      - '.github/workflows/monitor-desktop.yml'
+      - '.github/workflows/release.yml'
+permissions:
+  contents: read
+jobs:
+  desktop-check:
+    name: Verificar interface Windows do Monitor
+    if: github.event_name == 'pull_request'
+    runs-on: windows-2022
+    timeout-minutes: 10
+    concurrency:
+      group: monitor-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet build monitor/Desktop --nologo
+      - name: Validar mTLS, formulário e XML em WebView2 no Windows
+        run: dotnet run --project monitor/BrowserTests -c Release
+
+  monitor:
+    name: Windows ${{ matrix.arch }} · serviço, fila e atualização
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(github.event_name == 'pull_request' && '["x64"]' || '["x64","x86"]') }}
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
+      - if: matrix.arch == 'x64' && !inputs.core_validated
+        run: dotnet run --project monitor/Tests
+      - run: dotnet publish monitor/Desktop/Escriture.Monitor.csproj -c Release -r win-${{ matrix.arch }} --self-contained true -o build/monitor
+      - name: Instalar e abrir o monitor
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $nsis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (!(Test-Path $nsis)) { choco install nsis -y }
+          python monitor/Installer/build.py build/monitor build/Escriture-Monitor-Windows-${{ matrix.arch }}.exe --arch ${{ matrix.arch }} --makensis "$nsis"
+          if ($LASTEXITCODE) { throw 'Erro ao empacotar.' }
+          $file = [IO.File]::ReadAllBytes((Resolve-Path build/monitor/Escriture.Monitor.exe))
+          $pe = [BitConverter]::ToInt32($file, 0x3c)
+          $expected = if ('${{ matrix.arch }}' -eq 'x86') { 0x014c } else { 0x8664 }
+          if ([BitConverter]::ToUInt16($file, $pe+4) -ne $expected) { throw 'Arquitetura incorreta do executável.' }
+          .\monitor\Tests\windows-service.ps1 -Platform windows-${{ matrix.arch }} -Installer (Resolve-Path build/Escriture-Monitor-Windows-${{ matrix.arch }}.exe)
+          (Get-FileHash build/Escriture-Monitor-Windows-${{ matrix.arch }}.exe).Hash | Set-Content build/SHA256.txt -Encoding ascii
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Escriture-Monitor-Windows-${{ matrix.arch }}
+          path: |
+            build/Escriture-Monitor-Windows-${{ matrix.arch }}.exe
+            build/SHA256.txt
+          if-no-files-found: error
+
+  cliente:
+    name: ${{ matrix.label }} · instalação e coleta
+    strategy:
+      fail-fast: false
+      matrix:
+        label: >-
+          ${{ fromJSON(github.event_name == 'pull_request' && '["macOS-arm64"]'
+          || inputs.arm64_in_release && '["Linux-amd64","macOS-x64"]'
+          || '["Linux-amd64","macOS-x64","macOS-arm64"]') }}
+    runs-on: ${{ fromJSON('{"Linux-amd64":"ubuntu-24.04","macOS-arm64":"macos-15","macOS-x64":"macos-15-intel"}')[matrix.label] }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/package-monitor-client
+        with:
+          target: ${{ matrix.label }}

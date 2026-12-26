@@ -70,9 +70,21 @@ jobs:
           python tests/test_postgres_operational.py
           python -m unittest discover -s tests -p test_integration_intake.py -v
           PYTHONPATH=.:tests python -m unittest tests.test_nfstock.PostgresNFStockTests tests.test_nfstock_global_assisted_preview.PostgresNFStockGlobalTests tests.test_nfstock_global_assisted_preview.PostgresAssistedPreviewTests -v
-          PYTHONPATH=.:tests python -m unittest -v tests.test_web_mfa.PostgresWebMfaTests
+          PYTHONPATH=.:tests python -m unittest -v tests.test_web_mfa.PostgresWebMfaTests tests.test_cbs_activation.PostgresActivationTests
+          PYTHONPATH=.:tests python -m unittest -v tests.test_assistant_operations.PostgresAssistantOperationTests tests.test_assistant_operator.PostgresOperatorTests tests.test_assistant_workflows.PostgresWorkflowTests
           python tests/test_postgres_manager.py
           python tests/test_dockge_bootstrap.py
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Exercitar a transição do Sync e a entrega HTTPS do Monitor
+        env:
+          PYTHONPATH: .:tests
+          ESCRITURA_POSTGRES_TEST_DSN: host=127.0.0.1 port=5432 dbname=escritura_backend_test user=fixture password=Fixture-only-postgres-test
+        run: |
+          python -m unittest -v tests.test_sync_agent tests.test_nfce_downloads.PostgresBatchTests
+          python -m scripts.probes.monitor_https
+          dotnet run --no-build --project monitor/Tests
       - name: Provar bloqueio de retorno SQLite e recuperação nativa acima de 512 MiB
         env:
           PYTHONPATH: .
@@ -226,6 +238,32 @@ jobs:
         run: |
           python -m pip install playwright==1.62.0
           python -m playwright install --with-deps chromium
+      - name: Obter Core aprovado para a integração real
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: wkarts/ARGWS-Assistant-CORE
+          ref: 38a447e4a7776c70652147b313e132a1a49ca470
+          path: ci-assistant-core
+          persist-credentials: false
+      - name: Validar consultas e escrituração confirmada com o Core real
+        env:
+          PYTHONPATH: .:tests
+          ASSISTANT_TEST_CORE_PYTHON: ${{ github.workspace }}/.core-venv/bin/python
+        run: |
+          python -m venv .core-venv
+          .core-venv/bin/python -m pip install -r ci-assistant-core/requirements.txt
+          export ESCRITURA_ASSISTANT_TEST_CHROMIUM="$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')"
+          python scripts/qa_assistant_core.py ci-assistant-core
+      - name: Validar agente integrado em desktop e celular
+        env:
+          PYTHONPATH: .:tests
+        run: python scripts/qa_assistant_embedded.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: assistant-embedded-${{ github.sha }}
+          path: qa-artifacts/assistant-embedded/
+          if-no-files-found: warn
       - name: Validar fluxos no Chromium e capturar resoluções
         run: python scripts/smoke_browser.py
       - name: Validar totais fiscais por competência e filtros no Chromium
@@ -287,6 +325,9 @@ jobs:
         run: |
           python scripts/browser_assisted_v2.py
           python scripts/probes/assisted_auxiliary_browser.py
+      - name: Validar lotes de NFC-e BA no Chromium
+        if: success() || failure()
+        run: python -m scripts.probes.nfce_batch_browser
       - name: Validar revisão e documentos auxiliares da importação
         if: success() || failure()
         run: python scripts/browser_import_review.py
@@ -362,6 +403,7 @@ jobs:
             artifacts/browser-master-evidence/
             artifacts/browser-workspace-tabs/
             artifacts/browser-assisted-v2/
+            artifacts/browser-nfce-batch/
             artifacts/browser-reports/
             artifacts/browser-import-review/
             artifacts/browser-fiscal-library/

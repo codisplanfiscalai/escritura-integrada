@@ -28,7 +28,11 @@ ASSISTED_TABLES = {name for name in _assisted_catalog['tables'] if name.startswi
 TABLE_INTRODUCED = {
     name: (3 if name in ASSISTED_TABLES else 5) for name in _assisted_catalog['tables']
 }
-TABLE_INTRODUCED.update(intake_bindings=6, sync_installations=7)
+TABLE_INTRODUCED.update(intake_bindings=6, sync_installations=7, monitor_settings=8, monitor_computers=8)
+TABLE_INTRODUCED['integration_credential_rates'] = 9
+MODEL['tables']['integration_credential_rates'] = {'columns': ['credential_id','per_minute'], 'identity': None}
+MODEL['tables']['monitor_computers'] = {'columns': ['credential', 'folders'], 'identity': None}
+MODEL['tables']['monitor_settings'] = {'columns': ['credential', 'version', 'policy'], 'identity': None}
 
 
 ACCOUNTING_RESPONSIBILITY_TABLES = {
@@ -39,8 +43,18 @@ for table, fields in ACCOUNTING_RESPONSIBILITY_TABLES.items():
     MODEL['tables'][table] = {'columns': fields.split(), 'identity': None}
     TABLE_INTRODUCED[table] = 4
 
+from .migration_nfce_downloads import TABLE_COLUMNS, DDL as NFCE_DOWNLOADS_DDL
+for index, table in (('nfce_batch_period','nfce_download_batches'),('nfce_claim_due','nfce_download_tasks'),
+                     ('nfce_pending_receipt','nfce_download_tasks'),('nfce_item_task','nfce_download_batch_items')):
+    MODEL['objects'].append({'name':index,'type':'index','tbl_name':table})
+for table, fields in TABLE_COLUMNS.items():
+    MODEL['tables'][table] = {'columns': fields.split(), 'identity': None}
+    TABLE_INTRODUCED[table] = 10
+_intake_v9 = dict(MODEL['tables']['intake_batches'])
+MODEL['tables']['intake_batches'] = dict(_intake_v9, columns=[*_intake_v9['columns'], 'channel'])
+
 def tables_at(version):
-    return {name: model for name, model in MODEL['tables'].items()
+    return {name: _intake_v9 if name == 'intake_batches' and version < 10 else model for name, model in MODEL['tables'].items()
             if TABLE_INTRODUCED.get(name, 1) <= version}
 
 
@@ -117,7 +131,10 @@ def migrations():
             Migration(4,'accounting_responsibility',((DATA/'005_accounting_responsibility.sql').read_text(),)),
             Migration(5,'intake_tables',((DATA/'006_intake_tables.sql').read_text(),)),
             Migration(6,'intake_bindings',((DATA/'004_intake_bindings.sql').read_text(),)),
-            Migration(7,'sync_installations',((DATA/'005_sync_installations.sql').read_text(),)))
+            Migration(7,'sync_installations',((DATA/'005_sync_installations.sql').read_text(),)),
+            Migration(8,'monitor_settings',((DATA/'008_monitor_settings.sql').read_text(),)),
+            Migration(9,'integration_credential_rates',((DATA/'009_integration_credential_rates.sql').read_text(),)),
+            Migration(10,'nfce_ba_downloads',((DATA/'010_nfce_downloads.sql').read_text(), NFCE_DOWNLOADS_DDL)))
 
 
 def reset_sequences(conn, reservations=None, version=None, *, tables=None):

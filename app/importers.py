@@ -627,6 +627,8 @@ def _xml_document(filename, data, company, result, digest, state=None):
     doc["declared_source"] = {k: deepcopy(doc[k]) for k in
         ("issuer", "recipient", "transport", "billing", "authorization", "taxes", "items") if k in doc}
     result["documents"].append(doc)
+    if company.get('_goods_original') and doc.get('authorization', {}).get('status') in ('100','150'):
+        company['_goods_original'](data, doc.get('environment'), company['tax_id'])
     return "nfe" if nfe else "cte"
 
 

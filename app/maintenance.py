@@ -115,7 +115,8 @@ def backup_before_schema(path):
     with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True)) as conn:
         missing_journal_party = 'participant_id' not in {r[1] for r in conn.execute('PRAGMA table_info(journal_lines)')}
         missing_shared_registry = not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='shared_registrations'").fetchone()
-    if info['schema_version']>=SCHEMA_VERSION and not missing_journal_party and not missing_shared_registry:return None
+        missing_channel = 'channel' not in {r[1] for r in conn.execute('PRAGMA table_info(intake_batches)')}
+    if info['schema_version']>=SCHEMA_VERSION and not missing_journal_party and not missing_shared_registry and not missing_channel:return None
     return sqlite_backup(path,path.parent/'backups'/('antes-schema-'+str(SCHEMA_VERSION)+'-'+stamp()+'.sqlite3'))
 
 

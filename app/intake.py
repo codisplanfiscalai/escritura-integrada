@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS intake_batches(
  credential TEXT NOT NULL, establishment TEXT NOT NULL, env TEXT NOT NULL, origin TEXT NOT NULL,
  created TEXT NOT NULL, sha TEXT NOT NULL, raw BLOB NOT NULL, filename TEXT NOT NULL,
  state TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',
- UNIQUE(company_id,credential,establishment,env,sha));
+ channel TEXT NOT NULL DEFAULT 'standard' CHECK(channel IN ('standard','nfce_ba_svrs')),
+ UNIQUE(company_id,credential,establishment,env,channel,sha));
 CREATE TABLE IF NOT EXISTS intake_files(
  protocol TEXT NOT NULL REFERENCES intake_batches(protocol) ON DELETE CASCADE, position INTEGER NOT NULL,
  filename TEXT NOT NULL, sha TEXT NOT NULL, raw BLOB NOT NULL, layout TEXT NOT NULL, version TEXT NOT NULL,
@@ -61,7 +62,7 @@ def receive(conn, cid, cred, establishment, env, origin, name, raw):
     return queue_original(conn, cid, cred, establishment, env, origin, name, raw)
 
 
-def queue_original(conn, cid, cred, establishment, env, origin, name, raw):
+def queue_original(conn, cid, cred, establishment, env, origin, name, raw, *, report_new=False, channel="standard"):
     """Queue bytes from callers that already verified the establishment and source."""
     if (
         not 1 <= len(name) <= 240
@@ -70,17 +71,17 @@ def queue_original(conn, cid, cred, establishment, env, origin, name, raw):
         raise DomainError("Origem ou nome de arquivo inválido.", 422)
     sha = digest(raw)
     key = secrets.token_hex(16)
-    conn.execute(
-        """INSERT INTO intake_batches(protocol,company_id,credential,establishment,env,origin,created,sha,raw,filename,state)
-        VALUES(?,?,?,?,?,?,?,?,?,?,'fila') ON CONFLICT(company_id,credential,establishment,env,sha) DO NOTHING""",
-        (key, cid, cred, establishment, env, origin, now(), sha, raw, name),
+    inserted = conn.execute(
+        """INSERT INTO intake_batches(protocol,company_id,credential,establishment,env,origin,created,sha,raw,filename,channel,state)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,'fila') ON CONFLICT(company_id,credential,establishment,env,channel,sha) DO NOTHING""",
+        (key, cid, cred, establishment, env, origin, now(), sha, raw, name, channel),
     )
     row = conn.execute(
         """SELECT protocol,sha AS sha256,establishment,company_id,env FROM intake_batches
-        WHERE company_id=? AND credential=? AND establishment=? AND env=? AND sha=?""",
-        (cid, cred, establishment, env, sha),
+        WHERE company_id=? AND credential=? AND establishment=? AND env=? AND channel=? AND sha=?""",
+        (cid, cred, establishment, env, channel, sha),
     ).fetchone()
-    return dict(row)
+    return dict(row) | ({'new': inserted.rowcount == 1} if report_new else {})
 
 
 VERSIONS = {
@@ -327,16 +328,16 @@ def process(db):
                 "INSERT INTO intake_files VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 (batch["protocol"], pos, name, digest(content), content, *info),
             )
-            if info[0] == "nfeProc" and info[2] == "disponivel" and batch["origin"] != "NF-Stock":
+            if batch["channel"] == "standard" and info[0] == "nfeProc" and info[2] == "disponivel":
                 from .reception_posting import enqueue_client
                 enqueue_client(conn, batch, pos, content)
             if info[0] == 'NFSe' and info[2] == 'disponivel':
                 from .service_register import capture_source
                 capture_source(db, conn, batch['company_id'], content, name, info[4], batch['credential'],
                                'client', f"{batch['protocol']}:{pos}", selected=batch['establishment'])
-                if batch['origin'] != 'NF-Stock' and xml_environment(_xml_tree(content)) == BETA:
+                if xml_environment(_xml_tree(content)) == BETA:
                     from .adn_posting import enqueue as enqueue_service
-                    enqueue_service(conn, batch['company_id'], batch['protocol'], pos, batch['establishment'], client=True)
+                    enqueue_service(conn, batch['company_id'], batch['protocol'], pos, batch['establishment'], client=True, nfstock=batch['origin']=='NF-Stock')
 
         summarize(conn, batch["protocol"])
         return True
@@ -374,7 +375,7 @@ def status(conn, cid, key, credential=None):
     return dict(row) | {"files": items}
 
 
-def preview(core, cid, uid, actor, key, positions, competence):
+def preview_source(core, cid, uid, key, positions, competence):
     competence = period(competence)
     if (
         not isinstance(positions, list)
@@ -405,19 +406,23 @@ def preview(core, cid, uid, actor, key, positions, competence):
                 or row["competence"] != competence
             ):
                 raise DomainError("Arquivo indisponível ou de outra competência.", 409)
+            raw, sha = bytes(row["raw"]), row["sha"]
             if row["doc"]:
-                evidence = conn.execute(
-                    """SELECT r.role,f.hash FROM rtc_rows r JOIN rtc_files f ON f.id=r.file_id
-                    WHERE f.kind='xml' AND f.company_id=? AND f.env=? AND r.doc=?""",
-                    (cid, BETA, row["doc"]),
-                ).fetchall()
-                if (
-                    any(r["role"] == "cancelamento" for r in evidence)
-                    or len({r["hash"] for r in evidence}) > 1
-                ):
-                    raise DomainError(
-                        "Cancelamento ou versões divergentes exigem revisão.", 409
-                    )
+                cancelled = conn.execute("""SELECT 1 FROM rtc_rows r JOIN rtc_files f ON f.id=r.file_id
+                    WHERE f.company_id=? AND f.env=? AND r.doc=? AND r.role='cancelamento' LIMIT 1""",
+                    (cid, BETA, row["doc"])).fetchone()
+                if cancelled:
+                    raise DomainError("Cancelamento recebido. Confira o documento.", 409)
+                if row["layout"] in ("nfeProc", "cteProc", "NFSe"):
+                    from .assisted_originals import reference_xml
+                    raw, sha = reference_xml(conn, cid, BETA, row["doc"])
+                else:
+                    versions = conn.execute("""SELECT COUNT(DISTINCT f.hash) FROM rtc_files f
+                        JOIN rtc_rows r ON r.file_id=f.id WHERE f.company_id=? AND f.env=?
+                        AND r.doc=? AND f.kind='xml' AND r.role IN ('emitido','recebido')""",
+                        (cid, BETA, row["doc"])).fetchone()[0]
+                    if versions > 1:
+                        raise DomainError("Versões diferentes deste leiaute exigem revisão.", 409)
             if row["layout"].startswith("TXT/"):
                 import json
 
@@ -431,31 +436,27 @@ def preview(core, cid, uid, actor, key, positions, competence):
                     "delimiter": fmt[1],
                 }
             unique[
-                row["sha"]
+                sha
                 + (
                     ".txt"
                     if (row["layout"] == "EFD" or row["layout"].startswith("TXT/"))
                     else ".xml"
                 )
-            ] = bytes(row["raw"])
+            ] = raw
     stream = io.BytesIO()
     with zipfile.ZipFile(stream, "w") as archive:
         for name, raw in sorted(unique.items()):
             archive.writestr(zipfile.ZipInfo(name), raw)
-    return core.preview_import(
-        cid,
-        {
-            "filename": "recepcao-" + key + ".zip",
-            "period": competence,
-            "content_base64": b64encode(stream.getvalue()).decode("ascii"),
-        },
-        actor,
-        intake_options={
-            "intake_protocol": key,
-            "intake_establishment": batch["establishment"],
-            "intake_layouts": layouts,
-        },
-    )
+    return {
+        'payload': {'filename': 'recepcao-' + key + '.zip', 'period': competence,
+                    'content_base64': b64encode(stream.getvalue()).decode('ascii')},
+        'intake_options': {'intake_protocol': key, 'intake_establishment': batch['establishment'], 'intake_layouts': layouts},
+    }
+
+
+def preview(core, cid, uid, actor, key, positions, competence):
+    source = preview_source(core, cid, uid, key, positions, competence)
+    return core.preview_import(cid, source['payload'], actor, intake_options=source['intake_options'])
 
 
 async def run(db):

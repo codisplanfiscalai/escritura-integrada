@@ -9,6 +9,7 @@ ACTIONS = {'read': 'Consultar', 'create': 'Incluir', 'edit': 'Editar', 'delete':
            'settle': 'Realizar baixas', 'reverse': 'Estornar', 'close': 'Fechar', 'reopen': 'Reabrir'}
 ROUTINES = {
     'system.integrations': ('Integrações por empresa', 'read create delete'),
+    'fiscal.product_analysis': ('Análise de produtos e margens', 'read create edit export print'),
     'fiscal.documents': ('Escrituração e documentos', 'read create edit delete book reverse export print'),
     'fiscal.imports': ('Importações fiscais', 'read import export delete manifest'),
     'fiscal.shared_parties': ('Catálogo global de terceiros', 'read create edit delete'),
@@ -132,7 +133,7 @@ def route_policy(path, method, query, payload, session):
         return None, None, True
     if not write and (path == '/api/downloads' or path.startswith('/api/downloads/')):
         return None, None, False
-    if path == '/api/system/installation-identity' or path.startswith('/api/system/installation-identity/assets/'):
+    if path in {'/api/system/assistant/settings', '/api/system/assistant/models', '/api/system/installation-identity'} or path.startswith('/api/system/installation-identity/assets/'):
         return None, None, True
     if path == '/api/sped/obligations' and method == 'GET':
         # Global metadata only; authentication remains enforced by middleware.
@@ -164,9 +165,15 @@ def route_policy(path, method, query, payload, session):
     if tail == '':
         return 'system.companies', action, False
     root = tail.strip('/').split('/')[0]
+    if root == 'product-analysis':
+        if '/exports/' in tail: return 'fiscal.product_analysis', 'print' if '/exports/pdf' in tail else 'export', False
+        if '/reports/' in tail: return 'fiscal.product_analysis', 'print' if tail.endswith('/pdf') else 'export', False
+        return 'fiscal.product_analysis', ('edit' if method=='PUT' else 'create' if method=='POST' else 'read'), False
     if root == 'accounting-responsibility-options':
         return 'system.companies', 'edit', False
     if root == 'integrations':
+        if method == 'POST' and re.fullmatch(r'/integrations/monitor/[^/]+/revoke', tail):
+            return 'system.integrations', 'delete', False
         return 'system.integrations', action, False
     if root in {'fiscal-sales-accounting', 'fiscal-purchases-accounting'}:
         if root == 'fiscal-sales-accounting' and tail.endswith('/payments'):
@@ -184,7 +191,11 @@ def route_policy(path, method, query, payload, session):
         return 'accounting.accounts', 'edit' if method == 'PUT' else 'read', False
     if root in {'certificate','reception-settings','reception-credential','reception-automation'}:
         return 'system.companies', 'edit' if write else 'read', False
-    if root == 'assisted' and tail.endswith(('/settings','/ibs/enable')):
+    if root == 'fiscal-sources':
+        if '/svrs-batches/' in tail and ('/exports' in tail or tail.endswith('/manifest')):
+            return 'fiscal.imports', 'export', False
+        return 'fiscal.imports', 'export' if tail.endswith(('/original','/originais')) else 'import' if write else 'read', False
+    if root == 'assisted' and tail.endswith(('/settings','/ibs/enable','/cbs/enable')):
         return 'system.companies', 'edit' if write else 'read', False
     if root == 'assisted' and '/parameters' in tail:
         return 'fiscal.parameters', 'edit' if write else 'read', False
@@ -192,12 +203,23 @@ def route_policy(path, method, query, payload, session):
         return 'fiscal.imports', 'export' if tail.endswith('/original') else 'import' if write else 'read', False
     if root == 'assisted':
         return 'fiscal.assessments', ('export' if tail.endswith(('/original','/document-auxiliary')) else 'create' if write else 'read'), False
+    if root == 'assistant' and method == 'GET' and re.fullmatch(r'/assistant/v1/(catalog|actions/(xml_pending|bookkeeping_preview)|knowledge/(xml_pending|bookkeeping))', tail):
+        return 'fiscal.imports', 'read', False
+    if root == 'assistant' and tail.startswith('/assistant/v2/'):
+        # Native session and CSRF remain mandatory; each typed operation performs
+        # its own live native permission check before preparation and execution.
+        return None, None, False
+    if root == 'assistant' and tail == '/assistant/v1/bookable-documents' and method == 'GET':
+        return 'fiscal.documents', 'read', False
+    if root == 'assistant' and method == 'POST' and re.fullmatch(r'/assistant/v1/operations/book-document/(preview|confirm|cancel)', tail):
+        return 'fiscal.documents', 'book', False
     if root == 'reception':
         if tail.startswith('/reception/nfe_distribution/manifestation/'):
             return 'fiscal.imports', 'manifest', False
         return 'fiscal.imports', 'export' if tail.endswith('/report') else 'import' if write else 'read', False
     if root == 'service-books':
         if '/manual' in tail: return 'fiscal.documents',action,False
+        if '/exports/' in tail: return 'fiscal.product_analysis', 'print' if '/exports/pdf' in tail else 'export', False
         if '/reports/' in tail: return 'fiscal.reports','export' if query.get('format','json')!='json' else 'read',False
         if '/journals/' in tail: return 'accounting.journals','read',False
         if '/sources/' in tail: return 'fiscal.documents','export',False

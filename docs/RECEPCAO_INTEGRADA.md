@@ -2,9 +2,9 @@
 
 ## Fluxo do escritório
 
-No **cadastro da empresa → Sincronizador**, identifique cada instalação do agente e selecione o estabelecimento autorizado. Emita um token e copie a URL da API. O servidor devolve a empresa e o CNPJ associados ao token. Nessa mesma aba, o escritório controla a apuração local, renova o token conservando os protocolos e revoga a instalação. O assistente no cliente pede a URL e o token após o login local.
+Em **Empresas → Editar empresa → Monitor Escriture**, configure cada instalação por estabelecimento. A aba oferece download para Windows, emissão, renovação e revogação de token, seleção dos serviços e UF, Ciência da Emissão e pastas de captura. A chave privada do certificado local pertence ao Windows da estação. Consulte [o guia do Monitor](../monitor/README.md).
 
-Para o **ERP que envia diretamente ao servidor**, mantenha uma credencial de recepção por origem e vincule-a à empresa ativa em Integrações. O Escritura verifica CNPJ, usuário delegante, permissões vigentes e validade. Para uma filial, informe `establishment_id` e o escopo `assisted:ingest` ao criar a credencial. A autoria auditável é o ID da credencial. Quando o ERP envia ao agente por API ou webhook local, use o token de origem emitido no próprio agente. Os endpoints e exemplos estão no [manual do agente](../agent/README.md).
+Para o **ERP que envia diretamente ao servidor**, mantenha uma credencial de recepção por origem e vincule-a à empresa ativa em Integrações. O Escritura verifica CNPJ, usuário delegante, permissões vigentes e validade. Para uma filial, informe `establishment_id` e o escopo `assisted:ingest` ao criar a credencial. A autoria auditável é o ID da credencial.
 
 Em **Fiscal → Apuração assistida → Recepção de integrações**, abra o protocolo. Confira cada arquivo, a versão do leiaute, o motivo de revisão e a competência. A publicação interna dá acesso ao acervo somente a usuários autorizados. Selecione arquivos disponíveis e gere a prévia. Em **Importações fiscais**, confira os itens, ajuste o CFOP e as datas e confirme a escrituração em lote. A confirmação revalida competência, cancelamentos e versões em transação. Documentos recebidos em ambiente de teste não são encaminhados por essa tela à escrituração.
 
@@ -39,7 +39,7 @@ A Receita descreve as consultas oficiais da CBS como assíncronas. A chegada do 
 
 ## Docker / Dockge
 
-Para uma **stack nova de homologação**, copie `deploy/recepcao-teste/compose.yaml` e `.env.example` para a pasta da stack. Salve a configuração como `.env` e defina uma senha exclusiva de pelo menos 16 caracteres para o PostgreSQL. O exemplo no repositório aponta para a etiqueta `sync-0.3.0-aceite` do GHCR. O pacote Dockge desta entrega fixa a imagem por digest e traz uma senha gerada para a nova stack.
+Para uma **stack nova de homologação**, copie `deploy/recepcao-teste/compose.yaml` e `.env.example` para a pasta da stack. Salve a configuração como `.env` e defina uma senha exclusiva de pelo menos 16 caracteres para o PostgreSQL. O exemplo usa a imagem de homologação `develop` do GHCR. O pacote Dockge desta entrega fixa a imagem por digest e traz uma senha gerada para a nova stack.
 
 Prepare `./data/app` (0750) e `./data/cofre` (0700) com UID e GID 10001 e crie `./data/postgres` para o banco. Na primeira instalação, execute na pasta da stack:
 
@@ -51,4 +51,4 @@ docker compose up -d app
 
 Configure HTTPS no proxy que alcança a porta privada da aplicação. O banco usa PostgreSQL 17 e somente a aplicação publica porta. Em uma instalação existente preserve o arquivo `.env`, os diretórios e as credenciais do banco. A migração de dados existentes segue o procedimento de [PostgreSQL operacional](POSTGRES_OPERACIONAL.md).
 
-Veja também o [guia de instalação do agente](../agent/README.md). A homologação dos retornos oficiais e a assinatura dos pacotes de distribuição pertencem aos respectivos ambientes e identidades de produção.
+A homologação dos retornos oficiais e a assinatura dos pacotes de distribuição pertencem aos respectivos ambientes e identidades de produção.

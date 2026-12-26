@@ -51,7 +51,35 @@ CREATE TABLE IF NOT EXISTS integration_limits (
  credential_id TEXT PRIMARY KEY REFERENCES integration_credentials(id),
  window INTEGER NOT NULL, requests INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS integration_credential_rates (
+    credential_id TEXT PRIMARY KEY REFERENCES integration_credentials(id) ON DELETE CASCADE,
+    per_minute BIGINT NOT NULL CHECK (per_minute > 0)
+);
 """
+
+
+# The existing NOT NULL column is shared with historical SQLite/Postgres backups.
+# Zero remains an expired Unix timestamp. Only this sentinel means no deadline.
+NO_EXPIRY = -1
+
+
+def deadline(seconds):
+    if seconds is None:
+        return NO_EXPIRY
+    issued = time.time()
+    if type(seconds) is not int or not 0 < seconds <= 253402300799 - int(issued):
+        raise DomainError('Informe uma validade futura em segundos ou deixe em branco.', 422, 'invalid_expiry')
+    return issued + seconds
+
+
+def store_rate(conn, ident, limit):
+    if limit is None:
+        conn.execute('DELETE FROM integration_credential_rates WHERE credential_id=?', (ident,))
+    elif type(limit) is int and 0 < limit <= 9223372036854775807:
+        conn.execute('INSERT INTO integration_credential_rates VALUES(?,?) ON CONFLICT(credential_id) '
+                     'DO UPDATE SET per_minute=excluded.per_minute', (ident, limit))
+    else:
+        raise DomainError('Informe um limite positivo de requisições por minuto ou deixe em branco.', 422)
 
 
 def envelope(row):
@@ -151,7 +179,8 @@ class Integrations:
                        strftime('%Y-%m-%dT%H:%M:%fZ','now')); END;""")
 
     def check(self, conn, credential, cid, scope):
-        if (not credential or credential['revoked'] or credential['expires'] <= time.time()
+        if (not credential or credential['revoked']
+                or (credential['expires'] != NO_EXPIRY and credential['expires'] <= time.time())
                 or credential['company_id'] != cid or scope not in json.loads(credential['scopes'])):
             raise DomainError('Credencial inválida para este recurso.', 401, 'integration_unauthorized')
         authorize_scope(conn,credential['user_id'],cid,scope)
@@ -162,33 +191,32 @@ class Integrations:
     def authenticate(self, conn, token, cid, scope, limited=False):
         if not isinstance(token, str) or len(token) > 256:
             raise DomainError('Credencial inválida.', 401, 'integration_unauthorized')
-        row = conn.execute('SELECT * FROM integration_credentials WHERE token_hash=?',
+        row = conn.execute('SELECT c.*, r.per_minute FROM integration_credentials c LEFT JOIN integration_credential_rates r ON r.credential_id=c.id WHERE c.token_hash=?',
                            (hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
         self.check(conn, row, cid, scope)
-        if limited:
+        if limited and row['per_minute'] is not None:
             window = int(time.time()) // 60
             conn.execute('''INSERT INTO integration_limits VALUES(?,?,1) ON CONFLICT(credential_id)
                 DO UPDATE SET "window"=excluded."window",requests=CASE WHEN integration_limits."window"=excluded."window"
                 THEN integration_limits.requests+1 ELSE 1 END''', (row['id'], window))
-            if conn.execute('SELECT requests FROM integration_limits WHERE credential_id=?', (row['id'],)).fetchone()[0] > 120:
+            if conn.execute('SELECT requests FROM integration_limits WHERE credential_id=?', (row['id'],)).fetchone()[0] > row['per_minute']:
                 raise DomainError('Limite de requisições atingido.', 429, 'integration_rate_limit')
         return row
 
-    def issue(self, cid, uid, scopes, expires_in, establishment_id=None, *, connection=None):
+    def issue(self, cid, uid, scopes, expires_in=None, establishment_id=None, *, connection=None, per_minute=None):
         from contextlib import nullcontext
         if not isinstance(scopes, list) or not scopes or len(scopes) > len(SCOPES) or any(not isinstance(s,str) or s not in SCOPES for s in scopes):
             raise DomainError('Escopos inválidos.', 422, 'invalid_scope')
-        if type(expires_in) is not int or not 60 <= expires_in <= 2592000:
-            raise DomainError('Validade deve ser de 60 segundos a 30 dias.', 422, 'invalid_expiry')
+        expires = deadline(expires_in)
         token, ident = secrets.token_urlsafe(32), secrets.token_hex(16)
         with (nullcontext(connection) if connection is not None else self.db.transaction()) as conn:
             require(conn, uid, cid, 'system.integrations', 'create')
             for scope in scopes:
                 authorize_scope(conn,uid,cid,scope)
-            if conn.execute('SELECT count(*) FROM integration_credentials WHERE company_id=? AND revoked=0 AND expires>?', (cid, time.time())).fetchone()[0] >= 50:
-                raise DomainError('Limite de credenciais ativas.', 409, 'credential_limit')
             conn.execute('INSERT INTO integration_credentials VALUES(?,?,?,?,?,?,0,?)',
-                         (ident, cid, uid, hashlib.sha256(token.encode()).hexdigest(), json.dumps(sorted(set(scopes))), time.time()+expires_in, time.time()))
+                         (ident, cid, uid, hashlib.sha256(token.encode()).hexdigest(), json.dumps(sorted(set(scopes))), expires, time.time()))
+            if per_minute is not None:
+                store_rate(conn, ident, per_minute)
             if establishment_id is not None:
                 if type(establishment_id)!=int or scopes!=['assisted:ingest']:
                     raise DomainError('Use uma credencial exclusiva de recepção para o estabelecimento.',422)
@@ -273,12 +301,34 @@ def register(application, database):
 
     @application.post('/api/companies/{cid}/integrations/credentials', status_code=201)
     def issue(cid: int, request: Request, payload: dict = Body(...)):
-        return service.issue(cid,request.state.session['user']['id'],payload.get('scopes'),payload.get('expires_in',86400),payload.get('establishment_id'))
+        return service.issue(cid,request.state.session['user']['id'],payload.get('scopes'),payload.get('expires_in'),payload.get('establishment_id'),per_minute=payload.get('requests_per_minute'))
 
     @application.get('/api/companies/{cid}/integrations/credentials')
-    def credentials(cid: int):
+    def credentials(cid: int, offset: int = Query(0, ge=0)):
         with database.read() as conn:
-            return [dict(r) for r in conn.execute('SELECT id,user_id,scopes,expires,revoked,created FROM integration_credentials WHERE company_id=? ORDER BY created DESC LIMIT 100', (cid,))]
+            return [dict(r) for r in conn.execute('SELECT c.id,user_id,scopes,NULLIF(expires,-1) expires,revoked,created,r.per_minute AS requests_per_minute FROM integration_credentials c LEFT JOIN integration_credential_rates r ON r.credential_id=c.id WHERE company_id=? ORDER BY created DESC,c.id LIMIT 100 OFFSET ?', (cid,offset))]
+
+    @application.post('/api/companies/{cid}/integrations/credentials/{ident}/policy')
+    def change_policy(cid: int, ident: str, request: Request, payload: dict = Body(...)):
+        if not payload or set(payload) - {'expires_in', 'requests_per_minute'}:
+            raise DomainError('Confira a validade e o limite da credencial.', 422)
+        with database.transaction() as conn:
+            uid = request.state.session['user']['id']
+            require(conn, uid, cid, 'system.integrations', 'create')
+            # Conditional UPDATE also serializes concurrent revocation and policy changes.
+            expires = deadline(payload['expires_in']) if 'expires_in' in payload else None
+            updated = conn.execute('UPDATE integration_credentials SET expires=COALESCE(?,expires) '
+                                   'WHERE id=? AND company_id=? AND revoked=0 AND (expires=-1 OR expires>?)',
+                                   (expires, ident, cid, time.time()))
+            if updated.rowcount != 1:
+                raise DomainError('Credencial indisponível, expirada ou revogada.', 409)
+            credential = conn.execute('SELECT scopes FROM integration_credentials WHERE id=?', (ident,)).fetchone()
+            for scope_name in json.loads(credential['scopes']):
+                authorize_scope(conn, uid, cid, scope_name)
+            if 'requests_per_minute' in payload:
+                store_rate(conn, ident, payload['requests_per_minute'])
+            audit(conn, cid, request.state.session['user']['username'], 'alterar-validade-limites', 'integration', ident, payload)
+        return {'id': ident}
 
     @application.delete('/api/companies/{cid}/integrations/credentials/{ident}')
     def revoke(cid: int, ident: str, request: Request):

@@ -68,6 +68,24 @@ class MovementExportTests(unittest.TestCase):
         self.assertEqual([], self.core.titles(self.a['id']))
         self.assertEqual([], self.core.journals(self.a['id']))
 
+    def test_goods_list_and_xlsx_agree_with_services_and_other_months(self):
+        self.context('fiscal')
+        for number, month in [('MERC-11', '11'), ('MERC-10', '10')]:
+            res = self.client.post(self.scope('/documents'), json=self.document(number) | {'posting_date': f'2026-{month}-30'})
+            self.assertEqual(201, res.status_code, res.text)
+        from test_manual_service import ManualServiceTests
+        res = self.client.post(self.scope('/service-books/manual'), json=ManualServiceTests.payload(self, 17, target=self.a['tax_id']))
+        self.assertEqual(201, res.status_code, res.text)
+        for month, expected, all_count in [('11', ['MERC-11'], 2), ('', ['MERC-11','MERC-10'], 3)]:
+            params = {'period': '2026-'+month} if month else {'year': 2026}
+            listed = self.client.get(self.scope('/documents'), params={**params, 'goods_only': True}).json()
+            self.assertEqual(expected, [row['number'] for row in listed])
+            sheet = self.export('documents', month=month, goods_only=True)['Dados']
+            self.assertEqual(len(listed)+1, sheet.max_row)
+            for i, doc in enumerate(listed, 2):
+                self.assertIn(doc['number'], [cell.value for cell in sheet[i]])
+            self.assertEqual(all_count+1, self.export('documents', month=month)['Dados'].max_row)
+
     def test_invalid_filters_are_rejected_without_mutation(self):
         self.context('fiscal')
         for params in ({'month': '00'}, {'month': '13'}, {'month': '1'},

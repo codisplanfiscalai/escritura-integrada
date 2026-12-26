@@ -16,8 +16,16 @@ function keyboard(e){
   else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
  }
  if(e.altKey&&e.key.toLowerCase()==='n'){e.preventDefault();el.value.querySelector('[data-save-new]')?.click();}
- if(e.ctrlKey&&e.key==='Enter'){e.preventDefault();el.value.querySelector('[data-add-line]')?.click();}
- if(e.altKey&&e.key.toLowerCase()==='s'){e.preventDefault();el.value.querySelector('form')?.requestSubmit();}
+ if(e.ctrlKey&&e.key==='Enter'){e.preventDefault();firstVisible('[data-add-line]')?.click();}
+ if(e.altKey&&e.key.toLowerCase()==='s'){
+  e.preventDefault();
+  const forms=[...el.value.querySelectorAll('form')];
+  const form=forms.find(f=>[...f.elements].some(focusable));
+  if(form){
+   const button=[...el.value.querySelectorAll('button')].find(b=>b.form===form && b.type==='submit' && b.getClientRects().length);
+   if(button)button.click();else form.requestSubmit();
+  }
+ }
 }
 onMounted(async()=>{before=document.activeElement;document.addEventListener('keydown',keyboard,true);await nextTick();(firstVisible('[autofocus]')||firstVisible('input,textarea')||firstVisible('select')||firstVisible('.modal-footer button')||firstVisible('.modal-body button')||firstVisible('button'))?.focus();});
 onUnmounted(()=>{document.removeEventListener('keydown',keyboard,true);if(before?.isConnected)before.focus();});

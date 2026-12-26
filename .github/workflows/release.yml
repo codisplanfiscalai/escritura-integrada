@@ -138,6 +138,8 @@ jobs:
         env:
           TESTED_TREE: ${{ steps.lookup.outputs.tree_sha }}
           TESTED_BASE: ${{ steps.lookup.outputs.base_sha }}
+          TESTED_HEAD: ${{ steps.lookup.outputs.head_sha }}
+          TESTED_PRERELEASE: ${{ steps.lookup.outputs.prerelease }}
           VALIDATION_RUN: ${{ steps.lookup.outputs.run_id }}
         run: |
           if python -m scripts.ci.validation_evidence verify; then
@@ -157,34 +159,44 @@ jobs:
   linux:
     name: Linux, testes e interface
     needs: [prepare, linux-tests, browser, pr-evidence]
-    if: ${{ !cancelled() && needs.prepare.outputs.needs_release == 'true' && needs.pr-evidence.outputs.run_id == '' }}
+    if: ${{ !cancelled() && needs.prepare.outputs.needs_release == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
       RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
       SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
+      VALIDATION_RUN: ${{ needs.pr-evidence.outputs.run_id }}
       TEST_RESULT: ${{ needs.linux-tests.result }}
       BROWSER_RESULT: ${{ needs.browser.result }}
     steps:
+      - name: Registrar a validação da PR usada pela release
+        if: env.VALIDATION_RUN != ''
+        run: echo "[CI da PR integrada]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$VALIDATION_RUN)" >> "$GITHUB_STEP_SUMMARY"
       - name: Exigir todos os testes Linux e Chromium
+        if: env.VALIDATION_RUN == ''
         run: test "$TEST_RESULT" = success && test "$BROWSER_RESULT" = success
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.VALIDATION_RUN == ''
         with:
           ref: ${{ needs.prepare.outputs.source_sha }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: env.VALIDATION_RUN == ''
         with:
           python-version: '3.12'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: env.VALIDATION_RUN == ''
         with:
           pattern: linux-shard-*
           path: artifacts/shards
           merge-multiple: true
       - name: Conferir a origem e reunir os três relatórios
+        if: env.VALIDATION_RUN == ''
         run: >-
           python -m scripts.ci.checks --version "$RELEASE_VERSION" --source-sha "$SOURCE_SHA"
           --shard-count 3 --collect artifacts/shards
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.VALIDATION_RUN == ''
         with:
           name: linux-report
           path: artifacts/linux-checks.*
@@ -350,7 +362,7 @@ jobs:
     name: macOS ${{ matrix.arch }} · instalação e interface nativas
     needs: [prepare, frontend]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 50
+    timeout-minutes: ${{ matrix.arch == 'arm64' && 75 || 50 }}
     strategy:
       fail-fast: false
       matrix:
@@ -398,18 +410,28 @@ jobs:
           retention-days: 14
           compression-level: 0
           overwrite: true
+      - name: Instalar e testar o Monitor no mesmo macOS ARM64
+        if: matrix.arch == 'arm64'
+        uses: ./.github/actions/package-monitor-client
+        with:
+          target: macOS-arm64
 
-  sync-installers:
-    name: Instaladores multiplataforma do Escritura Sync
-    needs: prepare
+  monitor-installer:
+    name: Distribuição do Escriture Monitor
+    needs: [prepare, pr-evidence]
     if: needs.prepare.outputs.needs_release == 'true'
-    uses: ./.github/workflows/agent-delivery.yml
+    uses: ./.github/workflows/monitor-desktop.yml
     with:
       source_sha: ${{ needs.prepare.outputs.source_sha }}
+      core_validated: ${{ needs.pr-evidence.outputs.run_id != '' }}
+      arm64_in_release: ${{ needs.prepare.outputs.delivery_mode == 'full' }}
 
   docker:
     name: Construção e smoke Docker sem publicação
-    needs: [prepare, sync-installers]
+    permissions:
+      contents: read
+      packages: read
+    needs: [prepare, monitor-installer]
     if: needs.prepare.outputs.needs_release == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -428,29 +450,33 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          pattern: Escritura-Sync-*
+          pattern: Escriture-Monitor-Windows-*
           path: build/distribution
-      - name: Incorporar os instaladores do Sync à imagem GHCR
+      - name: Preparar a imagem fixada do Core antes dos testes offline
+        env:
+          REGISTRY_TOKEN: ${{ secrets.CORE_PACKAGES_TOKEN || github.token }}
+          DOCKER_CONFIG: ${{ runner.temp }}/assistant-core-registry
+        run: |
+          trap 'docker logout ghcr.io >/dev/null 2>&1' EXIT
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          python scripts/assistant_distribution.py prepare-image
+      - name: Incorporar os instaladores à imagem GHCR
         run: |
           python -m scripts.ci.stage_downloads --source build/distribution --output app/data/downloads
           python scripts/build_images.py validate --version "$RELEASE_VERSION" --channel "$RELEASE_CHANNEL" --revision "$SOURCE_SHA" --output artifacts/images-validated.json --export-handoff artifacts/image-handoff
-      - name: Conferir as quatro plataformas do Sync e seus SHA-256
+      - name: Conferir o instalador do Monitor e seu SHA-256
         run: |
           image="$(python -c 'import json; print(json.load(open("artifacts/images-validated.json"))["images"]["app"]["reference"])')"
           docker run --rm --pull never --network none --entrypoint python "$image" -c '
           import hashlib
           from app.installers import BUNDLE, catalog
-          extensions = {"windows-x64": ".exe", "macos-arm64": ".dmg", "macos-x64": ".dmg", "linux-amd64": ".deb"}
-          files = catalog()
-          assert len(files) == len(extensions) and {item["platform"] for item in files} == set(extensions), files
-          names = {"index.json"}
-          for item in files:
-              name = "EscrituraSync-{}-{}{}".format(item["version"], item["platform"], extensions[item["platform"]])
-              assert item["product"] == "sync" and item["name"] == name, item
-              names.add(name)
-              with (BUNDLE / name).open("rb") as source:
-                  assert hashlib.file_digest(source, "sha256").hexdigest() == item["sha256"], name
-          assert {path.name for path in BUNDLE.iterdir()} == names
+          rows = catalog()
+          assert {r["platform"] for r in rows} == {"windows-x64", "windows-x86"}
+          for row in rows:
+              assert row["product"] == "monitor"
+              with (BUNDLE / row["name"]).open("rb") as binary:
+                  assert hashlib.file_digest(binary, "sha256").hexdigest() == row["sha256"]
+          assert {p.name for p in BUNDLE.iterdir()} == {"index.json", *(r["name"] for r in rows)}
           '
       - name: Testar recuperação do cofre A1 na imagem construída
         run: python scripts/probes/reception_vault_docker.py --image-manifest artifacts/images-validated.json
@@ -473,7 +499,7 @@ jobs:
   publish:
     name: GHCR, bundles conferidos e release
     needs: [prepare, pr-evidence, linux, windows, macos, docker]
-    if: always() && !cancelled() && needs.prepare.outputs.needs_release == 'true' && (needs.pr-evidence.outputs.run_id != '' || needs.linux.result == 'success') && ((needs.prepare.outputs.delivery_mode == 'full' && needs.windows.result == 'success' && needs.macos.result == 'success') || (github.ref == 'refs/heads/develop' && needs.prepare.outputs.delivery_mode == 'ghcr_only' && needs.windows.result == 'skipped' && needs.macos.result == 'skipped')) && needs.docker.result == 'success'
+    if: always() && !cancelled() && needs.prepare.outputs.needs_release == 'true' && needs.linux.result == 'success' && ((needs.prepare.outputs.delivery_mode == 'full' && needs.windows.result == 'success' && needs.macos.result == 'success') || (github.ref == 'refs/heads/develop' && needs.prepare.outputs.delivery_mode == 'ghcr_only' && needs.windows.result == 'skipped' && needs.macos.result == 'skipped')) && needs.docker.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
@@ -548,6 +574,15 @@ jobs:
         with:
           name: release-image-handoff
           path: artifacts/image-handoff
+      - name: Preparar a imagem fixada do Core para o arquivo offline
+        if: needs.prepare.outputs.delivery_mode == 'full'
+        env:
+          REGISTRY_TOKEN: ${{ secrets.CORE_PACKAGES_TOKEN || github.token }}
+          DOCKER_CONFIG: ${{ runner.temp }}/assistant-core-registry
+        run: |
+          trap 'docker logout ghcr.io >/dev/null 2>&1' EXIT
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          python scripts/assistant_distribution.py prepare-image
       - name: Reservar tag estável antes do primeiro push OCI
         env:
           GH_TOKEN: ${{ github.token }}
@@ -580,11 +615,11 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.prepare.outputs.delivery_mode == 'full'
         with:
-          pattern: Escritura-Sync-*
-          path: artifacts/sync
+          pattern: Escriture-Monitor-*
+          path: artifacts/distribution
       - name: Montar assets com inventário e SHA-256
         if: needs.prepare.outputs.delivery_mode == 'full'
-        run: python -m scripts.ci.artifacts --sync-dir artifacts/sync
+        run: python -m scripts.ci.artifacts --monitor-dir artifacts/distribution
       - name: Publicar tag e release do commit testado
         if: needs.prepare.outputs.delivery_mode == 'full'
         env:
@@ -607,7 +642,7 @@ jobs:
   promote-latest:
     name: Promover alias latest após publicação estável
     needs: [prepare, pr-evidence, linux, windows, macos, docker, publish]
-    if: always() && !cancelled() && github.ref == 'refs/heads/main' && needs.prepare.outputs.branch == 'main' && needs.prepare.outputs.needs_release == 'true' && needs.prepare.result == 'success' && (needs.pr-evidence.outputs.run_id != '' || needs.linux.result == 'success') && needs.windows.result == 'success' && needs.macos.result == 'success' && needs.docker.result == 'success' && needs.publish.result == 'success'
+    if: always() && !cancelled() && github.ref == 'refs/heads/main' && needs.prepare.outputs.branch == 'main' && needs.prepare.outputs.needs_release == 'true' && needs.prepare.result == 'success' && needs.linux.result == 'success' && needs.windows.result == 'success' && needs.macos.result == 'success' && needs.docker.result == 'success' && needs.publish.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -651,7 +686,7 @@ jobs:
   promote-develop:
     name: Promover alias develop após publicação
     needs: [prepare, pr-evidence, linux, windows, macos, docker, publish]
-    if: always() && !cancelled() && github.ref == 'refs/heads/develop' && needs.prepare.outputs.branch == 'develop' && needs.prepare.outputs.needs_release == 'true' && needs.prepare.result == 'success' && (needs.pr-evidence.outputs.run_id != '' || needs.linux.result == 'success') && ((needs.prepare.outputs.delivery_mode == 'full' && needs.windows.result == 'success' && needs.macos.result == 'success') || (github.ref == 'refs/heads/develop' && needs.prepare.outputs.delivery_mode == 'ghcr_only' && needs.windows.result == 'skipped' && needs.macos.result == 'skipped')) && needs.docker.result == 'success' && needs.publish.result == 'success'
+    if: always() && !cancelled() && github.ref == 'refs/heads/develop' && needs.prepare.outputs.branch == 'develop' && needs.prepare.outputs.needs_release == 'true' && needs.prepare.result == 'success' && needs.linux.result == 'success' && ((needs.prepare.outputs.delivery_mode == 'full' && needs.windows.result == 'success' && needs.macos.result == 'success') || (github.ref == 'refs/heads/develop' && needs.prepare.outputs.delivery_mode == 'ghcr_only' && needs.windows.result == 'skipped' && needs.macos.result == 'skipped')) && needs.docker.result == 'success' && needs.publish.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

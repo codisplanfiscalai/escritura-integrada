@@ -8,6 +8,7 @@ from pathlib import Path
 
 from image_tools import ROOT, OPTIONAL_NAMES, SERVICE_IMAGE_NAMES, image_plan
 from deploy_storage import TARGETS
+from assistant_distribution import DEFAULT_IMAGE as ASSISTANT_CORE_IMAGE, integrate
 
 
 def sync(root=ROOT, check=False):
@@ -62,6 +63,7 @@ def sync(root=ROOT, check=False):
                            "pgadmin_data": consoles["volumes"]["pgadmin_data"]}
         for name in OPTIONAL_NAMES:
             data["services"][name]["image"] = "${" + name.upper() + "_IMAGE:-" + plan["images"][name]["reference"] + "}"
+        integrate(data, root)
         wanted = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
         if path.read_text() != wanted:
             changed.append(str(path.relative_to(root)))
@@ -69,6 +71,13 @@ def sync(root=ROOT, check=False):
                 path.write_text(wanted)
         env_path = folder / ".env.example"
         lines = env_path.read_text().splitlines()
+        core_key = "ASSISTANT_CORE_IMAGE="
+        core_reference = core_key + ASSISTANT_CORE_IMAGE
+        if any(line.startswith(core_key) for line in lines):
+            lines = [core_reference if line.startswith(core_key) else line for line in lines]
+        else:
+            app_image = next(i for i, line in enumerate(lines) if line.startswith("ESCRITURA_IMAGE="))
+            lines.insert(app_image + 1, core_reference)
         for name in SERVICE_IMAGE_NAMES:
             key = name.upper() + "_IMAGE="
             reference = key + plan["images"][name]["repository"] + ":latest"

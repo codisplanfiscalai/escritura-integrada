@@ -1,7 +1,16 @@
 """Conferência da cadeia de entrega com instaladores sintéticos."""
 from hashlib import sha256
+import base64
+from io import BytesIO
+from zipfile import ZipFile
+from Cryptodome.Hash import SHA256
+from Cryptodome.PublicKey import ECC
+from Cryptodome.Signature import DSS
 import json
 import os
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -14,25 +23,16 @@ from app import installers
 from app.api import create_app
 from app.minio_manager import BucketAction, MinioManager, Object, Versioning
 from app.installer_retention import Copy, artifact, inventory, plan
-from scripts.ci.stage_downloads import prepare, SYNC
+from scripts.ci.stage_downloads import prepare
 
 
 def fixture(root):
     source = root / 'artifacts'
-    for label, (_, extension) in SYNC.items():
-        folder = source / ('Escritura-Sync-' + label)
+    for arch, payload in [('x64', b'instalador de teste'), ('x86', b'instalador de teste x86')]:
+        folder = source / f'Escriture-Monitor-Windows-{arch}'
         folder.mkdir(parents=True)
-        payload = label.encode()
-        name = 'Escritura Sync_0.5.0_x64-setup.exe' if label == 'Windows-x64' else 'setup' + extension
-        (folder / name).write_bytes(payload)
-        (folder / 'SHA256SUMS.txt').write_text(sha256(payload).hexdigest() + '  ' + name + '\n')
-    prefix = 'EscrituraIntegrada-0.9.1-dev.12'
-    for folder, suffix in (
-        ('windows-dist', '-windows-x64-setup.exe'), ('windows-dist', '-windows-x64.zip'),
-        ('macos-arm64-dist', '-macos-arm64.pkg'), ('macos-x64-dist', '-macos-x64.pkg'),
-    ):
-        (source / folder).mkdir(exist_ok=True)
-        (source / folder / (prefix + suffix)).write_bytes(suffix.encode())
+        (folder / (folder.name + '.exe')).write_bytes(payload)
+        (folder / 'SHA256.txt').write_text(sha256(payload).hexdigest())
     return source
 
 
@@ -47,14 +47,14 @@ class InstallerTests(unittest.TestCase):
         }))
 
     def test_packaged_catalog_and_authenticated_download(self):
-        prepare(self.source, self.bundle, '0.5.0')
+        prepare(self.source, self.bundle)
         with TestClient(create_app(str(self.root / 'data'))) as client:
             rows = installers.catalog()
-            expected = {f'EscrituraSync-0.5.0-{platform}{extension}' for platform, extension in SYNC.values()}
-            self.assertEqual({row['product'] for row in rows}, {'sync'})
-            self.assertEqual({row['name'] for row in rows}, expected)
-            self.assertEqual({file.name for file in self.bundle.iterdir()}, expected | {'index.json'})
-            row = next(row for row in rows if row['platform'] == 'windows-x64')
+            row = rows[0]
+            self.assertEqual([r['platform'] for r in rows], ['windows-x64', 'windows-x86'])
+            self.assertEqual(row['product'], 'monitor')
+            self.assertEqual(row['platform'], 'windows-x64')
+            self.assertEqual({file.name for file in self.bundle.iterdir()}, {'index.json', *(r['name'] for r in rows)})
             self.assertEqual(client.get('/api/downloads').status_code, 401)
             url = '/api/downloads/' + row['name']
             self.assertEqual(client.get(url).status_code, 401)
@@ -67,23 +67,74 @@ class InstallerTests(unittest.TestCase):
             self.assertIn('attachment;', response.headers['content-disposition'])
             self.assertEqual(client.get('/api/downloads/EscrituraIntegrada-0.9.1-dev.12-windows-x64.zip').status_code, 404)
 
-    def test_sync_windows_asset_from_a_different_version_aborts_staging(self):
-        with self.assertRaisesRegex(ValueError, 'não corresponde à versão 0.6.0'):
-            prepare(self.source, self.bundle, '0.6.0')
-        self.assertEqual(installers.catalog(), [])
+    def test_monitor_origin_package_and_signed_update(self):
+        raw = b'instalador de teste'
+        prepare(self.source, self.bundle)
+        origin = 'https://escriture.exemplo.test:9443'
+        with TestClient(create_app(str(self.root / 'data')), base_url=origin) as client:
+            url = '/api/downloads/monitor/package/windows-x64'
+            self.assertEqual(client.get(url, params={'origin': origin}).status_code, 401)
+            self.assertEqual(client.post('/api/setup', json={'username':'operador','password':'Acesso-Teste-123!'}).status_code, 200)
+            for invalid in ('https://outro.test', 'http://escriture.exemplo.test:9443', 'https://['):
+                self.assertEqual(client.get(url, params={'origin': invalid}).status_code, 422)
+            response = client.get(url, params={'origin': origin, 'sha256': sha256(raw).hexdigest()})
+            self.assertEqual(response.status_code, 200, response.text[:120] if response.status_code != 200 else '')
+            with ZipFile(BytesIO(response.content)) as archive:
+                self.assertEqual(archive.read('Escriture-Monitor-Setup.exe'), raw)
+                sidecar = json.loads(archive.read('escriture-monitor.json'))
+                self.assertEqual(sidecar['origin'], origin)
+            other = client.get(url.replace('x64', 'x86'), params={'origin': origin})
+            self.assertEqual(other.status_code, 200)
+            with ZipFile(BytesIO(other.content)) as archive:
+                self.assertEqual(archive.read('Escriture-Monitor-Setup.exe'), b'instalador de teste x86')
+                self.assertEqual(json.loads(archive.read('escriture-monitor.json')), sidecar)
+            self.assertEqual(client.get(url.replace('x64', 'x86'), params={'origin': origin, 'sha256': sha256(raw).hexdigest()}).status_code, 404)
+            other_feed = '/distribution/monitor/windows-x86/'
+            self.assertEqual(json.loads(client.get(other_feed+'manifest').json()['manifest'])['platform'], 'windows-x86')
+            self.assertEqual(client.get(other_feed+'packages/'+sha256(raw).hexdigest()).status_code, 404)
+            client.cookies.clear()
+            feed = '/distribution/monitor/windows-x64/'
+            envelope = client.get(feed + 'manifest').json()
+            self.assertEqual(sidecar['public_key'], envelope['public_key'])
+            key = ECC.import_key(base64.b64decode(envelope['public_key']))
+            DSS.new(key, 'fips-186-3', encoding='der').verify(SHA256.new(envelope['manifest'].encode()),
+                                                            base64.b64decode(envelope['signature']))
+            row = json.loads(envelope['manifest'])
+            self.assertEqual(row['sha256'], sha256(raw).hexdigest())
+            self.assertEqual(client.get(feed + 'packages/' + row['sha256']).content, raw)
+            self.assertEqual(client.get(feed + 'packages/' + '0' * 64).status_code, 404)
 
-    def test_sync_artifact_with_wrong_hash_aborts_staging(self):
-        installer = next((self.source / 'Escritura-Sync-Windows-x64').glob('*.exe'))
-        installer.write_bytes(b'arquivo alterado')
+    @unittest.skipUnless(sys.platform == 'linux' and shutil.which('docker'), 'Requer Docker Linux')
+    def test_docker_context_contains_catalog_and_verified_installers(self):
+        context = self.root / 'context'
+        downloads = context / 'app/data/downloads'
+        prepare(self.source, downloads)
+        (downloads / 'outro.exe').write_bytes(b'fora do pacote')
+        shutil.copyfile(Path(__file__).resolve().parents[1] / '.dockerignore', context / '.dockerignore')
+        exported = self.root / 'exported'
+        subprocess.run(
+            ['docker', 'buildx', 'build', '--network=none', '--file', '-',
+             '--output', f'type=local,dest={exported}', str(context)],
+            input='FROM scratch\nCOPY app/ /app/\n', text=True, check=True, timeout=120,
+        )
+        copied = exported / 'app/data/downloads'
+        rows = installers.catalog(copied)
+        self.assertEqual(rows, installers.catalog(downloads))
+        self.assertEqual({path.name for path in copied.iterdir()}, {'index.json', *(row['name'] for row in rows)})
+        for row in rows:
+            self.assertEqual(sha256((copied / row['name']).read_bytes()).hexdigest(), row['sha256'])
+
+    def test_monitor_artifact_with_wrong_hash_aborts_staging(self):
+        next(self.source.rglob('*.exe')).write_bytes(b'alterado')
         with self.assertRaisesRegex(ValueError, 'Checksum'):
-            prepare(self.source, self.bundle, '0.5.0')
+            prepare(self.source, self.bundle)
         self.assertEqual(installers.catalog(), [])
 
     def synthetic_bundle(self, version, raw):
-        name = f'EscrituraSync-{version}-windows-x64.exe'
+        name = f'EscritureMonitor-{version}-windows-x64.exe'
         self.bundle.mkdir(exist_ok=True)
         (self.bundle / name).write_bytes(raw)
-        row = dict(product='sync',name=name,version=version,platform='windows-x64',
+        row = dict(product='monitor',name=name,version=version,platform='windows-x64',
                    sha256=sha256(raw).hexdigest(),size=len(raw))
         (self.bundle / 'index.json').write_text(json.dumps([row]))
         return row
@@ -157,9 +208,9 @@ class InstallerTests(unittest.TestCase):
                 report=cleaned.json()
                 self.assertEqual(0,report['removable'])
                 self.assertEqual(2*len(raw),report['history'][0]['bytes'])
-                previous=client.get('/api/downloads/EscrituraSync-0.6.0-windows-x64.exe')
+                previous=client.get('/api/downloads/EscritureMonitor-0.6.0-windows-x64.exe')
                 self.assertEqual(b'0.6.0',previous.content)
-                self.assertEqual(b'0.7.0',client.get('/api/downloads/EscrituraSync-0.7.0-windows-x64.exe').content)
+                self.assertEqual(b'0.7.0',client.get('/api/downloads/EscritureMonitor-0.7.0-windows-x64.exe').content)
                 user=client.post('/api/users',json={'username':'reader','password':'Leitura-fixture-123!','role':'viewer'})
                 self.assertLess(user.status_code,300,user.text)
                 self.assertEqual(200,client.post('/api/logout').status_code)
@@ -187,13 +238,13 @@ class InstallerTests(unittest.TestCase):
         store = MinioManager.from_env(operational=True)
         store.bucket_action(BucketAction(bucket=bucket, action='create'))
         self.addCleanup(store.bucket_action, BucketAction(bucket=bucket, action='delete'))
-        prepare(self.source, self.bundle, '0.5.0')
+        prepare(self.source, self.bundle)
         rows = installers.catalog()
         for row in rows:
             self.addCleanup(store.delete, installers.target_for(store, row))
         installers.mirror()
         installers.mirror()
-        self.assertEqual(len(rows), 4)
+        self.assertEqual(len(rows), 2)
         for row in rows:
             target = installers.target_for(store, row)
             self.assertTrue(installers.verified(store, target, row))

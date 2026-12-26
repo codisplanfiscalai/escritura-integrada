@@ -65,6 +65,19 @@ class ReceptionAutomation:
                   'downloaded', 'last_error', 'last_receipt')
         return {key: row[key] for key in fields if key in row}
 
+    def monitor_status(self, conn, cid, establishment, company_tax_id):
+        """Expose scheduling state only to the installation bound to this unit."""
+        result = {}
+        for name, provider in (('NF-e', 'nfe_distribution'), ('NFS-e', 'nfse_adn')):
+            row = self._row(conn, cid, provider)
+            selected = row.get('target_tax_id', company_tax_id) == establishment
+            state = self.reception._state(conn, cid, provider + ':production:' + establishment)
+            result[name] = {
+                'enabled': selected and row['enabled'] and row.get('environment') == 'production',
+                'next_allowed_at': int(max(state['next_allowed_at'], state['lease_until'])),
+            }
+        return result
+
     def settings(self, cid, uid):
         with self.db.read() as conn:
             self._authorize(conn, cid, uid)

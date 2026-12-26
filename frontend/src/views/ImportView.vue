@@ -1,4 +1,5 @@
 <script setup>
+import FiscalImportSources from '../components/FiscalImportSources.vue';
 import DateInput from '../components/DateInput.vue';
 import ServiceBookValues from '../components/ServiceBookValues.vue';
 import ReportPdfPreview from '../components/ReportPdfPreview.vue';
@@ -8,6 +9,9 @@ import {ref,computed,watch,nextTick,onUnmounted} from 'vue';import Icon from '..
 import {state,company,api,scope,useResource,rows,notify,changed,ask} from '../lib/workspace';
 import {can,allowedApi,writable} from '../lib/workspace';
 import {navigate} from '../lib/workspace';import {money,date,dateTime,cents,uid} from '../lib/format';
+const importSource = ref('file');
+const fiscalSources = {file:'Arquivo', all:'Todo o acervo', dfe:'DF-e', adn:'NFS-e / ADN',
+  nfstock:'NF-Stock', monitor:'Monitor e ERP', svrs:'NFC-e BA / SVRS'};
 const operationalSettings=computed(()=>state.session?.operational_settings||{});
 const isFinancial=computed(()=>state.module==='financial');
 const fileAccept=computed(()=>isFinancial.value?'.ofx,.qfx,.qif,.ofc,.csv,.txt,.zip,.7z,.rar':'.xml,.txt,.sped,.efd,.csv,.zip,.7z,.rar');
@@ -206,11 +210,15 @@ function totalCents(d){if(d.total_cents!==undefined)return d.total_cents;return 
 <template>
 <div class="view import-view">
   <header class="view-heading">
-    <div><div class="eyebrow">ENTRADA DE DADOS</div><h1>{{isFinancial?'Importação de extratos':'Importações fiscais'}}</h1><p>Selecione o arquivo, confira os registros e confirme a importação.</p></div>
-    <div class="actions"><button class="button outline" :disabled="busy" :aria-expanded="showHistory" aria-controls="import-history" @click="showHistory=!showHistory"><Icon name="folder" :size="16"/>Histórico de arquivos ({{history.length}})</button><button v-if="preview&&file&&editablePreview" class="button outline" :disabled="busy||leavingPreview" @click="returnToFile">Voltar ao arquivo</button><button v-if="preview" class="button outline" :disabled="busy||leavingPreview" @click="newImport"><Icon name="import" :size="16"/>Nova importação</button></div>
+    <div><div class="eyebrow">ENTRADA DE DADOS</div><h1>{{isFinancial?'Importação de extratos':'Importações fiscais'}}</h1><p>{{isFinancial?'Selecione o arquivo, confira os registros e confirme a importação.':'Selecione a origem e confira os documentos antes de escriturar.'}}</p></div>
+    <div class="actions import-heading-actions">
+      <label v-if="!isFinancial && !preview" class="import-source">Origem da importação
+        <select v-model="importSource" :disabled="busy || leavingPreview"><option v-for="(name,id) in fiscalSources" :key="id" :value="id">{{name}}</option></select>
+      </label>
+      <button class="button outline" :disabled="busy" :aria-expanded="showHistory" aria-controls="import-history" @click="showHistory=!showHistory"><Icon name="folder" :size="16"/>Histórico de arquivos ({{history.length}})</button><button v-if="preview&&file&&editablePreview" class="button outline" :disabled="busy||leavingPreview" @click="returnToFile">Voltar ao arquivo</button><button v-if="preview" class="button outline" :disabled="busy||leavingPreview" @click="newImport"><Icon name="import" :size="16"/>Nova importação</button></div>
   </header>
   <ol class="import-steps" aria-label="Etapas da importação">
-    <li :class="{current:!preview,done:!!preview}" :aria-current="!preview?'step':undefined"><span>1</span>Selecionar arquivo</li>
+    <li :class="{current:!preview,done:!!preview}" :aria-current="!preview?'step':undefined"><span>1</span>{{isFinancial?'Selecionar arquivo':'Selecionar origem'}}</li>
     <li :class="{current:preview&&editablePreview,done:preview&&!editablePreview}" :aria-current="preview&&editablePreview?'step':undefined"><span>2</span>Conferir registros</li>
     <li :class="{current:preview&&!editablePreview}" :aria-current="preview&&!editablePreview?'step':undefined"><span>3</span>Concluir</li>
   </ol>
@@ -224,7 +232,8 @@ function totalCents(d){if(d.total_cents!==undefined)return d.total_cents;return 
     <EmptyState v-else :title="history.length?'Nenhum arquivo encontrado':'Nenhum arquivo processado'" text="Os arquivos analisados ficam disponíveis aqui para consulta." icon="folder"/>
     <ImportPackageControls v-if="!isFinancial&&can('fiscal.imports')" @cleaned="reload"/>
   </section>
-  <section v-if="!preview" ref="uploadPanel" tabindex="-1" class="panel upload-panel">
+  <FiscalImportSources v-if="!isFinancial && !preview && importSource!=='file'" :source="importSource" :label="fiscalSources[importSource]" @prepared="inspect"/>
+  <section v-if="!preview && (isFinancial || importSource==='file')" ref="uploadPanel" tabindex="-1" class="panel upload-panel">
     <div class="panel-heading"><div><h2>Selecionar arquivo</h2><p>{{company?.trade_name||company?.name}} · exercício {{state.period.slice(0,4)}} · competência ativa {{state.period.split('-').reverse().join('/')}}</p></div></div>
     <div class="dropzone" :class="{dragging}" @dragover.prevent="dragging=true" @dragleave.prevent="dragging=false" @drop.prevent="chooseFiles($event.dataTransfer.files)">
       <span class="upload-circle"><Icon :name="file?'filecheck':'import'" :size="24"/></span>
@@ -257,6 +266,9 @@ function totalCents(d){if(d.total_cents!==undefined)return d.total_cents;return 
 <section v-if="visualPreview" ref="visualPanel" tabindex="-1" class="panel panel-body"><h3>{{visualPreview.title}}</h3><p>Representação visual da origem, sem validação fiscal. Revise a classificação e a data de escrituração separadamente.</p><ReportPdfPreview :url="visualPreview.url" :title="visualPreview.title" @close="visualPreview=null"/></section></div></template>
 
 <style scoped>
+.import-heading-actions{align-items:flex-end;flex-wrap:wrap}
+.import-source{min-width:11rem}
+
 .import-progress>div{flex:1}.import-progress small{display:block;margin:6px 0}.import-progress progress{width:100%;height:6px;accent-color:var(--accent,#285b70)}.import-error p{margin:6px 0}.import-error .field-help{color:inherit}
 .preview-table td:has(.date-input){min-width:170px}.preview-table td:has(.cfop-input){min-width:210px}.diff-value{white-space:pre-wrap;word-break:break-word;max-width:460px}summary{cursor:pointer}.analytic-detail>td{background:var(--bg-soft,#f8fafc);padding:8px 16px}.analytic-detail summary{font-weight:600}.analytic-detail table{margin-top:12px}.analytic-detail .field-help{margin:8px 0}.inline-choice{white-space:normal}
 .import-view .view-heading{margin-bottom:16px}.import-view .view-heading>.actions{flex-wrap:wrap;justify-content:flex-end}.import-steps{list-style:none;display:flex;gap:24px;padding:0;margin:0 0 18px;font-size:13px;color:var(--muted)}.import-steps li{display:flex;align-items:center;gap:8px}.import-steps li>span{display:grid;place-items:center;width:25px;height:25px;border-radius:50%;background:#eaf0f3;font-weight:600}.import-steps .current{color:var(--accent,#285b70);font-weight:600}.import-steps .current>span{background:#dcecf0}.import-steps .done>span{background:#e5f1ee;color:#318067}.import-view .upload-panel,.import-view .import-history{margin-bottom:18px}.import-view .dropzone{flex-direction:row;text-align:left;gap:14px;padding:18px}.import-view .upload-circle{width:42px;height:42px;margin:0;flex-shrink:0}.file-choice{min-width:0;flex:1}.file-choice strong{display:block;overflow-wrap:anywhere;font-size:13px}.file-choice small{display:block;font-size:11px;color:var(--muted);margin-top:7px}.import-view .dropzone>.button{flex-shrink:0}.import-view .upload-options{padding-bottom:16px}.posting-option{max-width:460px}.import-view .upload-action{display:flex;align-items:center;justify-content:space-between;gap:16px}.import-view .advanced-reading{padding-top:14px;border-top:1px solid var(--line)}.advanced-reading>.text-button{margin-bottom:0}.advanced-reading .form-grid{margin-top:16px}.history-search{padding:0 20px 12px}.import-view .history-list{max-height:300px}.import-view .history-list strong{white-space:normal;overflow-wrap:anywhere}.import-optional{margin-top:12px;border:1px solid var(--line);border-radius:7px;padding:12px}.import-optional>summary{font-size:12px;font-weight:600}.import-optional>summary>span{font-weight:400;color:var(--muted);margin-left:12px}.import-optional[open]>summary{margin-bottom:14px}.import-optional>.panel{margin-bottom:12px}.import-review-settings>p{font-size:12px;margin-bottom:12px}.document-import-details>summary{font-size:12px;padding:3px 0}.document-import-details[open]>summary{margin-bottom:12px}.import-view .preview-table{max-height:55vh}.confirmation-status{display:flex;flex-direction:column;gap:5px;font-size:12px}.import-view .import-confirmation{position:sticky;bottom:0;z-index:2;background:white;border-top:1px solid var(--line);box-shadow:0 -3px 8px #23495709}.import-error{position:sticky;top:0;z-index:3}.import-view .preview-panel>.panel-heading{flex-wrap:wrap}.import-view .preview-panel>.panel-heading>div{min-width:0;flex:1}.import-view .preview-panel h2{overflow-wrap:anywhere}

@@ -85,9 +85,17 @@ def main():
                         def cards(documents, review, booked, total):
                             values = page.locator('.view:visible .summary-strip strong')
                             expect(values).to_have_text([str(documents), str(review), str(booked), total])
-                        context(a); nav('Escrituração e documentos')
+                        context(a)
+                        from urllib.parse import urlsplit, parse_qs
+                        requests = []
+                        page.on('request', lambda req: requests.append(urlsplit(req.url)) if req.method=='GET' else None)
+                        nav('Escrituração e documentos')
                         month = page.get_by_label('Competência da consulta', exact=True)
                         expect(month).to_have_value('09'); cards(52, 51, 1, 'R$ 530,00')
+                        lists = [parse_qs(u.query) for u in requests if u.path.endswith('/documents')]
+                        assert lists == [{'period':[year+'-09'], 'goods_only':['true']}], lists
+                        assert not any('/masters/' in u.path or u.path.endswith('/accounts') for u in requests)
+                        report['checks'].append('One monthly goods request without auxiliary account or registration requests')
                         expect(page.locator('.view:visible .table-scroll tbody tr')).to_have_count(50)
                         page.get_by_role('button', name='Próxima', exact=True).click(); expect(page.locator('.view:visible .table-scroll tbody tr')).to_have_count(2); cards(52, 51, 1, 'R$ 530,00')
                         month.select_option('08'); cards(1, 1, 0, 'R$ 10,00')
@@ -108,6 +116,12 @@ def main():
                         context(b); cards(0, 0, 0, 'R$ 0,00'); context(a); cards(52, 51, 1, 'R$ 530,00')
                         context(a, str(int(year) + 1)); cards(0, 0, 0, 'R$ 0,00'); context(a); cards(52, 51, 1, 'R$ 530,00')
                         report['checks'].append('Company B and next exercise empty; returning to A/current exercise restores September')
+                        nav('Guias e certidões')
+                        expect(page.get_by_role('heading', name='Guias e certidões')).to_be_visible()
+                        links=page.locator('.federal-view a[target="_blank"][rel*="noopener"]')
+                        expect(links).to_have_count(7)
+                        assert all(link.startswith('https://') for link in links.evaluate_all('(items)=>items.map(a=>a.href)'))
+                        report['checks'].append('Federal menu shows seven official guide/certificate services without transmitting')
                         assert before == snapshot(folder), 'Read-only UI checks changed documents, journals, titles or audit rows'
                         report['checks'].append('Documents, journals, journal lines, titles and audit hashes unchanged after UI filtering/navigation')
                         assert not report['console_errors'], report['console_errors']

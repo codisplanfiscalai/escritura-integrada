@@ -653,7 +653,7 @@ class Core:
         result["sources"] = [{"source_hash": r["source_hash"], "source": json.loads(r["source_json"])} for r in conn.execute("SELECT * FROM document_sources WHERE company_id=? AND document_id=? ORDER BY id", (cid, item_id))]
         return result
 
-    def documents(self, cid, competence=None, *, year=None):
+    def documents(self, cid, competence=None, *, year=None, goods_only=False):
         with self.db.read(snapshot=True) as conn:
             company_row(conn, cid)
             clause, params = (" AND d.period=?", (cid, period(competence))) if competence else ("", (cid,))
@@ -661,6 +661,9 @@ class Core:
                 year = integer(year, "Exercício", 1900)
                 if year > 2199: raise DomainError("Exercício inválido.")
                 clause, params = " AND d.period BETWEEN ? AND ?", (cid, f"{year:04d}-01", f"{year:04d}-12")
+            if goods_only:
+                clause += " AND d.model<>?"
+                params += ("NFSE",)
             digits = series_settings(conn,cid)["digits"]
             documents = [self._document_values(r,digits) | {"sources": []} for r in conn.execute(
                 "SELECT d.* FROM documents d WHERE d.company_id=?" + clause + " ORDER BY d.posting_date DESC,d.id DESC", params)]
@@ -1341,8 +1344,11 @@ class Core:
                 from .permissions import import_access
                 import_access(conn,cid,json.loads(existing["parsed_json"]),"import")
                 return classify(conn,cid,self._import_result(existing),competence[:4])
+        goods_originals = []
         parser_company = company | {"import_options": options, "service_targets": targets,
                                     "_service_sources": lambda name, data: sources.append((name, data))}
+        if service_origin == 'xml' and not intake_options:
+            parser_company['_goods_original'] = lambda raw, env, unit: goods_originals.append((raw,env,unit))
         unit = None
         if intake_options:
             tax_id = options["intake_establishment"]
@@ -1389,6 +1395,14 @@ class Core:
             from .file_store import store_file
             store_file(self.db,conn,cid,int(competence[:4]),'originals',filename,raw,actor)
             iid = insert_id(conn,"INSERT INTO imports(company_id,filename,sha256,identity_hash,preview_hash,period,company_tax_id,options_json,original,parsed_json,status,bank_account,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",(cid, filename, digest(raw), identity, preview_hash, competence, company["tax_id"], pack(options), raw, pack(parsed), status, bank_account, now(), actor))
+            if goods_originals:
+                from .assisted_store import xml_file, BETA, PILOT
+                for original, env, target in goods_originals:
+                    try:
+                        xml_file(conn,cid,BETA if env=='1' else PILOT,original,actor,'arquivo',establishment=target)
+                    except (ValueError,DomainError):
+                        # Preserve the normal import of older layouts without comparable RTC data.
+                        continue
             if service_origin:
                 for name, original in sources:
                     capture_source(self.db, conn, cid, original, name, competence, actor,

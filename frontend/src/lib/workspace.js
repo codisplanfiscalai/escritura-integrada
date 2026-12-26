@@ -15,7 +15,8 @@ export async function api(path, options = {}) {
   if(options.method && options.method!=='GET' && state.companyId){headers['X-Company-Id']=String(state.companyId);headers['X-Year']=state.period.slice(0,4);headers['X-Module']=state.module;}
   if (options.body && !rawBody) headers['Content-Type'] = 'application/json';
   if (state.session?.csrf_token) headers['X-CSRF-Token'] = state.session.csrf_token;
-  const response = await fetch(`/api${path}`, { credentials: 'same-origin', ...fetchOptions, headers, body: options.body && !rawBody ? JSON.stringify(options.body) : options.body });
+  const send = options.onUploadProgress && window.ARGWSOperator?.transfer ? window.ARGWSOperator.transfer : fetch;
+  const response = await send(`/api${path}`, { credentials: 'same-origin', ...fetchOptions, headers, body: options.body && !rawBody ? JSON.stringify(options.body) : options.body });
   if (!response.ok) {
     let data; try { data = await response.json(); } catch { data = {}; }
     const detail = data.detail || data.message || `Não foi possível concluir a operação (${response.status}).`;
@@ -91,7 +92,7 @@ export async function applyWorkspaceContext({ companyId, year = '', month = '' }
 export function changed() { state.refresh++; refreshLocks(); }
 export const ask = options => new Promise(resolve => { state.confirm = { title: 'Confirmar ação', confirmLabel: 'Confirmar', ...options, resolve }; });
 export function answer(value) { const c = state.confirm; state.confirm = null; c?.resolve(value); }
-export function useResource(load, initial = []) {
+export function useResource(load, initial = [], dependencies = () => []) {
   const data = ref(initial), loading = ref(false), error = ref(''); let seq = 0, alive = true, active = true, timer = null;
   async function reload() {
     clearTimeout(timer);timer=null;
@@ -103,9 +104,9 @@ export function useResource(load, initial = []) {
   }
   // Defer automatic loads until the outgoing KeepAlive screen has deactivated.
   function scheduleReload(){clearTimeout(timer);if(!active||!alive)return;loading.value=true;if(state.contextBusy)return;timer=setTimeout(()=>{timer=null;reload();},0);}
-  watch(() => [state.companyId, state.period, state.refresh, state.module, state.contextBusy], (next, previous) => {
+  watch(() => [state.companyId, state.period, state.refresh, state.module, state.contextBusy, ...dependencies()], (next, previous) => {
     seq++;
-    if (!previous || next[0] !== previous[0] || next[1] !== previous[1]) data.value = JSON.parse(JSON.stringify(initial));
+    if (!previous || next[0] !== previous[0] || next[1] !== previous[1] || next.slice(5).some((v,i) => v !== previous[i+5])) data.value = JSON.parse(JSON.stringify(initial));
     scheduleReload();
   }, { immediate: true });
   onActivated(()=>{active=true;scheduleReload();});

@@ -120,13 +120,18 @@ class FullDeliveryTests(unittest.TestCase):
         self.assertEqual(delivery_mode('develop'), 'full')
         self.assertEqual(delivery_mode('main'), 'full')
 
-    def test_sync_delivery_uses_complete_action_commits(self):
-        workflow = ROOT / '.github/workflows/agent-delivery.yml'
-        actions = re.findall(r'^\s*(?:-\s+)?uses:\s*(\S+)', workflow.read_text(encoding='utf-8'), re.M)
-        self.assertTrue(actions)
-        for action in actions:
-            with self.subTest(action=action):
-                self.assertRegex(action, r'^[^@]+@[0-9a-f]{40}$')
+    def test_monitor_delivery_uses_complete_action_commits(self):
+        local_action = './.github/actions/package-monitor-client'
+        workflow = ROOT / '.github/workflows/monitor-desktop.yml'
+        for path in (workflow, ROOT / local_action / 'action.yml'):
+            actions = re.findall(r'^\s*(?:-\s+)?uses:\s*(\S+)', path.read_text(encoding='utf-8'), re.M)
+            self.assertTrue(actions)
+            if path == workflow:
+                self.assertIn(local_action, actions)
+                actions.remove(local_action)
+            for action in actions:
+                with self.subTest(path=path.name, action=action):
+                    self.assertRegex(action, r'^[^@]+@[0-9a-f]{40}$')
 
 
 class DeliveryTests(unittest.TestCase):
@@ -294,6 +299,8 @@ class ImmutableReuseTests(unittest.TestCase):
             for path in ('docker', 'app', 'frontend', 'scripts'):
                 shutil.copytree(ROOT / path, root / path, ignore=shutil.ignore_patterns('__pycache__','node_modules','dist'))
             for path in ('Dockerfile', '.dockerignore', 'VERSION', 'requirements.txt'): shutil.copy2(ROOT / path, root / path)
+            (root/'deploy').mkdir()
+            shutil.copy2(ROOT/'deploy/assistant-image.lock.json', root/'deploy/assistant-image.lock.json')
             def plan(): return image_plan((root/'VERSION').read_text().strip(), 'develop', 'a'*40, root=root)['images']
             before = plan()
             data = root/'app/data/account-plan-default.json'; data.write_bytes(data.read_bytes()+b'\n')
@@ -303,6 +310,12 @@ class ImmutableReuseTests(unittest.TestCase):
             source = root/'app/sped_generator/api.py'; source.write_bytes(source.read_bytes()+b'\n# input fixture\n')
             after = plan(); self.assertNotEqual(before['app']['content_id'], after['app']['content_id'])
             before = after
+            core = root/'deploy/assistant-image.lock.json'
+            dependency = json.loads(core.read_text()); dependency['image'] = 'ghcr.io/wkarts/argws-assistant-core@sha256:'+'f'*64
+            core.write_text(json.dumps(dependency))
+            after = plan(); self.assertNotEqual(before['app']['content_id'], after['app']['content_id'])
+            for name in ('base','redis','postgres','mysql','minio','pgadmin'): self.assertEqual(before[name]['content_id'], after[name]['content_id'])
+            before = after
             lock = root/'docker/runtime.lock'; lock.write_bytes(lock.read_bytes()+b'\n# cache-invalidation fixture\n')
             after = plan()
             for name in ('base','app','minio'): self.assertNotEqual(before[name]['content_id'], after[name]['content_id'])
@@ -310,50 +323,83 @@ class ImmutableReuseTests(unittest.TestCase):
 
 
 class BuildCompositionTests(unittest.TestCase):
-    def run_build(self, *, warm=False, handoff=False, invalid_handoff=False, changed_remote=False):
+    def run_build(self, *, warm=False, handoff=False, invalid_handoff=False, changed_remote=False,
+                  existing_app=False, changed_app_tag=False, changed_after_push=False, minio_error=None,
+                  redis_pull_failures=0):
         temporary = tempfile.TemporaryDirectory(); self.addCleanup(temporary.cleanup)
         root = Path(temporary.name); version = (ROOT/'VERSION').read_text().strip()
         (root/'VERSION').write_text(version)
         plan = image_plan(version, 'develop', 'a'*40)
         handed = copy.deepcopy(plan)
+        handed['smoke'] = {'status': 'passed', 'checks': ['validated in Docker job']}
         for index, image in enumerate(handed['images'].values(),1): image['image_id'] = 'sha256:' + str(index)*64
         if handoff and warm:
             for name,item in handed['images'].items():
                 if name != 'app': item['digest']='sha256:'+'e'*64
         calls = []
+        redis_failures_left = redis_pull_failures
         def run(command, **kwargs):
+            nonlocal redis_failures_left
             command = [str(x) for x in command]; calls.append(command)
             result = subprocess.CompletedProcess(command, 0, '', '')
             if command[:3] == ['git','rev-parse','HEAD']: result.stdout = 'a'*40
             elif command[:3] == ['docker','buildx','inspect']: result.stdout = 'Driver: docker'
+            elif command[:4] == ['docker', 'buildx', 'imagetools', 'inspect'] and minio_error:
+                return subprocess.CompletedProcess(command, 1, '', minio_error)
+            elif (command[:2] == ['docker', 'pull'] and redis_failures_left
+                  and command[-1].startswith(handed['images']['redis']['repository'] + '@')):
+                redis_failures_left -= 1
+                return subprocess.CompletedProcess(command, 1, '', 'Error response from daemon: Get "...": EOF')
             elif len(command) > 1 and command[1] == 'scripts/smoke_images.py':
                 write_json(command[-1], {'status':'passed'})
             return result
         def inspect(reference):
-            image = next(x for x in handed['images'].values() if x['reference'] == reference)
-            return {'platform':'linux/amd64','image_id':('sha256:'+'f'*64 if changed_remote and image['reference']==handed['images']['base']['reference'] else image['image_id']), 'digest':'sha256:'+'e'*64,
+            image = next(x for x in handed['images'].values()
+                         if x['reference'] == reference or reference.startswith(x['repository']+'@'))
+            is_app = image == handed['images']['app']
+            wrong_id = (changed_remote and image == handed['images']['base']
+                        or changed_app_tag and is_app and calls[-1][:2] == ['docker','tag']
+                        or changed_after_push and is_app and '@' in reference)
+            return {'platform':'linux/amd64','image_id':('sha256:'+'f'*64 if wrong_id else image['image_id']), 'digest':'sha256:'+'e'*64,
                     'labels':{'io.escritura.content-id':image['content_id'],
                               'org.opencontainers.image.revision':'a'*40,
                               'org.opencontainers.image.version':version}}
+        resolve_tag = builds.pinned_remote
+        def registry_digest(reference, *, publish, optional):
+            if minio_error and reference == handed['images']['minio']['reference']:
+                return resolve_tag(reference, publish=publish, optional=optional)
+            if warm and (not publish or existing_app or reference != handed['images']['app']['reference']):
+                return 'sha256:' + 'e' * 64
+            return None
         argv = ['build_images.py','publish' if handoff else 'validate','--version',version,'--channel','develop',
                 '--revision','a'*40,'--output',str(root/'out.json')]
         if handoff: argv += ['--handoff',str(root/'handoff')]
         with patch.object(sys,'argv',argv), patch.object(builds,'ROOT',root), patch.object(builds,'image_plan',return_value=copy.deepcopy(plan)), \
              patch.object(builds,'run',side_effect=run), patch.object(builds,'inspect_image',side_effect=inspect), \
-             patch.object(builds,'pinned_remote',return_value='sha256:'+'e'*64 if warm else None), \
-             patch.object(builds,'remote_exists',side_effect=lambda ref: bool(warm and handoff and ref != handed['images']['app']['reference'])), \
+             patch.object(builds,'pinned_remote',side_effect=registry_digest), patch.object(builds.time,'sleep'), \
              patch.object(builds,'verify_handoff',side_effect=ValueError('stale') if invalid_handoff else None, return_value=(handed,root/'images.tar.gz')), \
              patch.object(builds,'public_pull_probe',return_value={'public_pullable':True}):
-            if invalid_handoff or changed_remote:
+            if redis_pull_failures >= 3:
+                with self.assertRaisesRegex(RuntimeError, 'pull-by-digest'): builds.main()
+            elif minio_error:
+                with self.assertRaises((ValueError, RuntimeError)): builds.main()
+            elif invalid_handoff or changed_remote or changed_app_tag:
                 with self.assertRaises(ValueError): builds.main()
-            else: self.assertEqual(builds.main(),0)
+            elif changed_after_push:
+                with self.assertRaisesRegex(RuntimeError, 'ID mudou após o pull'): builds.main()
+            else:
+                self.assertEqual(builds.main(),0)
+                if handoff:
+                    self.assertEqual(json.loads((root/'out.smoke.json').read_text()), handed['smoke'])
+                    self.assertEqual(json.loads((root/'out.json').read_text())['smoke_source'], 'same_run_handoff')
         return calls
 
     def test_cold_validate_builds_catalog_warm_validate_one_and_handoff_publish_zero(self):
         for options, expected in (({},len(IMAGE_NAMES)), ({'warm':True},1), ({'handoff':True},0), ({'handoff':True,'warm':True},0)):
             calls = self.run_build(**options)
             self.assertEqual(sum(c[:3] == ['docker','buildx','build'] for c in calls), expected)
-            self.assertEqual(sum(len(c)>1 and c[1]=='scripts/smoke_images.py' for c in calls), 1)
+            self.assertEqual(sum(len(c)>1 and c[1]=='scripts/smoke_images.py' for c in calls),
+                             0 if options.get('handoff') else 1)
             if not options:
                 pgadmin, = [c for c in calls if 'docker/mirrors/pgadmin.Dockerfile' in c]
                 self.assertTrue(any(arg.startswith('UPSTREAM_IMAGE=docker.io/dpage/pgadmin4:9.19@sha256:') for arg in pgadmin))
@@ -367,5 +413,38 @@ class BuildCompositionTests(unittest.TestCase):
         self.assertFalse(any(c[:3] in (['docker','image','load'],['docker','buildx','build']) or c[:2]==['docker','push'] for c in calls))
 
     def test_changed_remote_image_after_validate_blocks_publication(self):
-        calls = self.run_build(handoff=True,warm=True,changed_remote=True)
-        self.assertFalse(any(c[:2]==['docker','push'] for c in calls))
+        for option in ('changed_remote', 'changed_app_tag'):
+            with self.subTest(option=option):
+                calls = self.run_build(handoff=True, warm=True, existing_app=True, **{option:True})
+                self.assertFalse(any(c[:2]==['docker','push'] for c in calls))
+
+    def test_retry_with_existing_identical_app_verifies_digests_without_pushing(self):
+        calls = self.run_build(handoff=True, warm=True, existing_app=True)
+        self.assertFalse(any(c[:2] == ['docker','push'] for c in calls))
+        self.assertTrue(any(c[:2] == ['docker','pull'] and '@sha256:' in c[-1] for c in calls))
+
+    def test_missing_or_unreadable_prevalidated_minio_blocks_every_push(self):
+        for error, reads in [('manifest unknown', 1), ('unknown registry failure', 3)]:
+            with self.subTest(error=error):
+                calls = self.run_build(handoff=True, warm=True, minio_error=error)
+                self.assertEqual(reads, sum(c[:5] == ['docker', 'buildx', 'imagetools', 'inspect', '--raw'] for c in calls))
+                self.assertFalse(any(c[:2] == ['docker', 'push'] for c in calls))
+
+    def test_redis_eof_recovers_before_or_after_push_without_republishing(self):
+        for warm in (True, False):
+            with self.subTest(warm=warm):
+                calls = self.run_build(handoff=True, warm=warm, redis_pull_failures=1)
+                redis_pulls = [c for c in calls if c[:2] == ['docker', 'pull'] and '-redis@sha256:' in c[-1]]
+                self.assertEqual(3 if warm else 2, len(redis_pulls))
+                self.assertEqual(1, len({c[-1] for c in redis_pulls}))
+                pushes = [c[-1] for c in calls if c[:2] == ['docker', 'push']]
+                self.assertEqual(1 if warm else len(IMAGE_NAMES), len(pushes))
+                self.assertEqual(len(set(pushes)), len(pushes))
+
+    def test_persistent_redis_eof_before_publication_blocks_every_push(self):
+        calls = self.run_build(handoff=True, warm=True, redis_pull_failures=3)
+        self.assertEqual(3, sum(c[:2] == ['docker', 'pull'] and '-redis@sha256:' in c[-1] for c in calls))
+        self.assertFalse(any(c[:2] == ['docker', 'push'] for c in calls))
+
+    def test_published_digest_is_compared_to_validated_id(self):
+        self.run_build(handoff=True, warm=True, changed_after_push=True)

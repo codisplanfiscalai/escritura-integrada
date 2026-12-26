@@ -41,7 +41,8 @@ class SQLiteBackend:
     def verify(self, path, checksum, secret, cancelled, work, record):
         target=work/'verified'
         crypto.restore(path,target,checksum,secret=secret,work_dir=work)
-        (target/'escritura.sqlite3').unlink();target.rmdir()
+        import shutil
+        shutil.rmtree(target)  # isolated verification target may contain private assistant state
         record({'backend':self.kind,'status':'verified','activated':False})
 
     def restore(self, path, target, checksum, key_loader, work, *, legacy=False):
@@ -168,6 +169,10 @@ class PostgresOperationalBackend:
             crypto.restore(path,folder,checksum,key_loader=key_loader,work_dir=work)
         migrated = migrate_sqlite(self.db.settings, folder / 'escritura.sqlite3', isolated=True)
         result = {'backend':'postgresql','schema':migrated['schema'],'status':'restored','activated':False}
+        if (folder/'assistant').exists():
+            import shutil
+            shutil.copytree(folder/'assistant', target/'assistant')
+            result['assistant_state_directory'] = str(target/'assistant')
         receipt.write_text(json.dumps(result))
         return result
 

@@ -46,12 +46,20 @@ def create_app(data_dir=None, demo=False):
         reception_task = None if demo else asyncio.create_task(application.state.reception_automation.run())
         from .assisted_sync import run as run_assisted
         from .intake import run as run_intake
+        from .nfce_download_monitor import run as run_nfce_downloads
+        nfce_download_task = asyncio.create_task(run_nfce_downloads(database))
         inbox_task = asyncio.create_task(run_intake(database))
         assisted_task = None if demo else asyncio.create_task(run_assisted(database))
+        from .product_analysis_exports import run as run_product_exports
+        export_task = asyncio.create_task(run_product_exports(core))
+        operator_task = asyncio.create_task(application.state.assistant_operator_worker())
         try: yield
         finally:
+            export_task.cancel()
+            operator_task.cancel()
             if installer_task:
                 installer_task.cancel()
+            nfce_download_task.cancel()
             inbox_task.cancel()
             if reception_task: reception_task.cancel()
             if assisted_task: assisted_task.cancel()
@@ -59,7 +67,9 @@ def create_app(data_dir=None, demo=False):
             integration_task.cancel()
             if nfstock_task: nfstock_task.cancel()
             import contextlib
+            with contextlib.suppress(asyncio.CancelledError): await nfce_download_task
             with contextlib.suppress(asyncio.CancelledError): await inbox_task
+            with contextlib.suppress(asyncio.CancelledError): await export_task
             if assisted_task:
                 with contextlib.suppress(asyncio.CancelledError): await assisted_task
             if reception_task:
@@ -76,12 +86,16 @@ def create_app(data_dir=None, demo=False):
     application.state.auditor = worker
     application.state.demo = demo
     installers.register(application)
+    from . import monitor_distribution
+    monitor_distribution.register(application)
     from .import_package_cleanup import register as register_package_cleanup
     register_package_cleanup(application, core, actor=lambda request: request.state.session['user']['username'])
     from .operational_settings import register as register_operational_settings
     register_operational_settings(application, core, actor=lambda request: request.state.session['user']['username'])
     from .fiscal_library_api import register_fiscal_library_routes
     register_fiscal_library_routes(application, core, actor=lambda request: request.state.session['user']['username'])
+    from .product_analysis_api import register as register_product_analysis
+    register_product_analysis(application, core, lambda request: request.state.session['user']['username'])
     from .fiscal_api import register_fiscal_routes
     register_fiscal_routes(application, core, actor=lambda request: request.state.session['user']['username'])
     from .document_preview import register as register_document_preview
@@ -229,6 +243,8 @@ def create_app(data_dir=None, demo=False):
                     await run_in_threadpool(core.authorize, session['user'], permission_cid, writing, privileged, routine, action or 'read')
                 except DomainError as exc:
                     return JSONResponse({'detail': exc.detail, 'code': exc.code}, exc.status)
+                if re.match(r'^/api/companies/\d+/product-analysis(?:/|$)',path) and permission_cid!=session['active_company_id']:
+                    return JSONResponse({'detail':'Ative a empresa desta análise antes de consultar seus dados.','code':'stale_context'},409)
                 if mutating:
                     csrf = request.headers.get("x-csrf-token", "")
                     if not csrf or not hmac.compare_digest(csrf, session["csrf_token"]):
@@ -237,7 +253,7 @@ def create_app(data_dir=None, demo=False):
                     match = re.match(r"^/api/companies/(\d+)/", path)
                     # Company administration targets the opened registration, not movements.
                     # Permissions are still revalidated for that exact company in the transaction.
-                    if match and not re.fullmatch(r"/api/companies/\d+/(?:reception-settings|reception-credential|operational-settings(?:/(?:templates|apply-template))?|accounting-settings(?:/(?:plans/\d+/preview|previews/\d+/confirm|detach|plan-manager(?:/drafts(?:/[a-f0-9]{32}(?:/accounts(?:/[^/]+)?|/publish)?)?)?))?)", path):
+                    if match and not re.fullmatch(r"/api/companies/\d+/(?:assisted/(?:settings|ibs/settings|cbs/enable)|reception-settings|reception-credential|operational-settings(?:/(?:templates|apply-template))?|accounting-settings(?:/(?:plans/\d+/preview|previews/\d+/confirm|detach|plan-manager(?:/drafts(?:/[a-f0-9]{32}(?:/accounts(?:/[^/]+)?|/publish)?)?)?))?)", path):
                         cid = int(match.group(1))
                         if session["active_company_id"] != cid:
                             return JSONResponse({"detail": "A empresa ativa mudou. Reabra o lançamento no contexto correto.", "code": "stale_context"}, 409)
@@ -284,6 +300,17 @@ def create_app(data_dir=None, demo=False):
     register_services(application,core,actor,check_period)
     from .reception_api import register as register_reception
     register_reception(application,core,actor,check_period)
+    from .assistant_core import register as register_assistant
+    register_assistant(application, core)
+    async def unavailable_operator():
+        return None
+    application.state.assistant_operator_worker = unavailable_operator
+    try:
+        from .assistant_operator import register as register_operator
+        register_operator(application, core)
+    except Exception:
+        # A missing/incompatible optional operator package must not disable the ERP.
+        application.state.assistant_operator_error = 'package_unavailable'
     from .assisted_api import register as register_assisted
     register_assisted(application,core,actor,check_period)
 
@@ -302,7 +329,7 @@ def create_app(data_dir=None, demo=False):
         return session_cookie(request, token, core.session(token))
 
     def session_cookie(request, token, data):
-        response = JSONResponse(data)
+        response = JSONResponse(data | {"assistant_enabled": application.state.assistant_enabled})
         response.set_cookie(COOKIE, token, max_age=43200, httponly=True, secure=request.url.scheme == "https" or os.environ.get("ESCRITURA_COOKIE_SECURE") == "1", samesite="strict", path="/")
         return response
 
@@ -314,7 +341,7 @@ def create_app(data_dir=None, demo=False):
 
     @application.get("/api/session")
     def session(request: Request):
-        return request.state.session
+        return request.state.session | {"assistant_enabled": application.state.assistant_enabled}
 
     @application.post("/api/setup")
     def setup(request: Request, payload: dict[str, Any] = Body(...)):
@@ -432,11 +459,11 @@ def create_app(data_dir=None, demo=False):
         return core.reverse_journal(cid, item_id, payload, actor(request))
 
     @application.get("/api/companies/{cid}/documents")
-    def documents(cid: int, request: Request, period: str | None = None, year: int | None = None):
+    def documents(cid: int, request: Request, period: str | None = None, year: int | None = None, goods_only: bool = False):
         if year:
             check_period(request,f'{year:04d}-01')
-            return core.documents(cid, year=year)
-        return core.documents(cid, active_period(request, period))
+            return core.documents(cid, year=year, goods_only=goods_only)
+        return core.documents(cid, active_period(request, period), goods_only=goods_only)
 
     @application.post("/api/companies/{cid}/documents", status_code=201)
     def create_document(cid: int, request: Request, payload: dict[str, Any] = Body(...)):

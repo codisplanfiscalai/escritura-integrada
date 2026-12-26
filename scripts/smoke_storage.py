@@ -61,6 +61,14 @@ def legacy_sqlite_layout(config):
     config['services'].pop('minio-data-init', None)
     config['services'].pop('pgadmin', None)
     config['services'].pop('opens3', None)
+    # This fixture represents the historical five-service SQLite installation.
+    # The current Compose + Core is exercised separately by smoke_fresh_minio.
+    config['services'].pop('assistant-core', None)
+    app['volumes'] = [mount for mount in app['volumes']
+                      if not (isinstance(mount, dict) and mount.get('target') == '/run/assistant')]
+    app['networks'] = [name for name in app.get('networks', []) if name != 'assistant']
+    config.get('networks', {}).pop('assistant', None)
+    config.get('networks', {}).pop('assistant_inference', None)
     config['services']['minio'].pop('depends_on', None)
     for name in ('redis', 'mysql', 'minio'):
         config['services'][name]['volumes'][0]['bind']['create_host_path'] = False

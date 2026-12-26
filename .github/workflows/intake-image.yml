@@ -55,11 +55,5 @@ jobs:
           destination="ghcr.io/${GITHUB_REPOSITORY,,}:recepcao-teste-${GITHUB_SHA}"
           docker tag "$image" "$destination"
           docker push "$destination"
-          agent_version=$(cat agent/VERSION)
-          if [ "$GITHUB_REF_NAME" = "entregas/recepcao-servidor/$agent_version" ]; then
-            version="ghcr.io/${GITHUB_REPOSITORY,,}:sync-${agent_version}-aceite"
-            docker tag "$image" "$version"
-            docker push "$version"
-          fi
           docker pull "$destination"
           docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$destination" >> "$GITHUB_STEP_SUMMARY"

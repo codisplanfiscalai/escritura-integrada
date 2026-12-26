@@ -1,6 +1,8 @@
 """Configuração de CBS por matriz e ambiente, com segredo criptografado."""
 
 import json
+import os
+from pathlib import Path
 import re
 import secrets
 import uuid
@@ -9,16 +11,21 @@ from urllib.parse import urlsplit
 from Cryptodome.Cipher import AES
 from .core import DomainError, audit, company_row, pack
 from .reception_vault import CompanyA1Vault
-from .assisted_store import BETA, environment
+from .assisted_store import BETA, PILOT, environment
+
+TOKEN_URL = "https://api.receitafederal.gov.br/token"
+API_URLS = {
+    BETA: "https://api.receitafederal.gov.br/apuracao-cbs/v2",
+    PILOT: "https://api.receitafederal.gov.br/apuracao-cbs-prr/v2",
+}
 
 
 def validate(p, env):
     if not isinstance(p, dict):
         raise ValueError()
     p = dict(p)
-    if env == BETA:
-        p.setdefault("api_url", "https://api.receitafederal.gov.br/apuracao-cbs/v2")
-    p.setdefault("token_url", "https://api.receitafederal.gov.br/token")
+    p.setdefault("api_url", API_URLS[environment(env)])
+    p.setdefault("token_url", TOKEN_URL)
     for field in ("token_url", "api_url"):
         u = urlsplit(p[field])
         if (
@@ -31,11 +38,10 @@ def validate(p, env):
             or u.port not in (None, 443)
         ):
             raise ValueError()
-    if (
-        env != BETA
-        and p["api_url"].rstrip("/")
-        == "https://api.receitafederal.gov.br/apuracao-cbs/v2"
-    ):
+    other_env = PILOT if env == BETA else BETA
+    api = urlsplit(p["api_url"])
+    opposite = urlsplit(API_URLS[other_env])
+    if api.hostname == opposite.hostname and api.path.rstrip("/") == opposite.path:
         raise ValueError()
     if not all(
         isinstance(p[k], str) and 0 < len(p[k]) <= 2048
@@ -45,9 +51,11 @@ def validate(p, env):
     if not re.fullmatch(r"(?:[0-9]{11}|[0-9]{14})", p["consumer"]):
         raise ValueError()
     hosts = p["download_hosts"]
+    mode = p.get("download_mode", "hosts")
     if (
         not isinstance(hosts, list)
-        or not hosts
+        or mode not in ("hosts", "receita")
+        or (not hosts and mode != "receita")
         or len(hosts) > 12
         or any(
             not isinstance(h, str) or not re.fullmatch(r"[a-z0-9.-]+\.[a-z]{2,}", h)
@@ -70,7 +78,7 @@ def row(conn, cid, env):
     ).fetchone()
 
 
-def cipher(db, conn, cid, base, env, version, nonce, create):
+def cipher(db, conn, cid, base, env, version, nonce, create, *, purpose="apuracao-cbs"):
     result = conn.execute("SELECT value FROM meta WHERE key='rtc_vault_id'").fetchone()
     if not result:
         if not create:
@@ -81,7 +89,7 @@ def cipher(db, conn, cid, base, env, version, nonce, create):
         key_id = result[0]
     key = CompanyA1Vault(db).key(key_id, create=not result and create)
     aes = AES.new(key, AES.MODE_GCM, nonce=nonce)
-    aes.update(pack(["apuracao-cbs", cid, base, env, version]).encode())
+    aes.update(pack([purpose, cid, base, env, version]).encode())
     return aes
 
 
@@ -105,16 +113,30 @@ def read_secret(db, conn, r):
         ) from None
 
 
+def file_profile(base, env):
+    root = os.environ.get("ESCRITURA_CBS_CREDENTIALS")
+    if root and (Path(root) / (base + "-" + environment(env) + ".json")).is_file():
+        from .assisted_sync import profile
+        return profile(base, env)
+    return {}
+
+
+def saved_profile(db, conn, r, tax_id, env):
+    if r:
+        return read_secret(db, conn, r) if r["base"] == tax_id[:8] else {}
+    return file_profile(tax_id[:8], env)
+
+
 def public(db, conn, cid, env):
     r = row(conn, cid, env)
-    if not r:
-        return {"version": 0, "configured": False, "interval": 0}
-    if company_row(conn, cid)["tax_id"][:8] != r["base"]:
-        return {"version": r["version"], "configured": False, "interval": 0}
-    p = read_secret(db, conn, r)
-    return {
-        k: v for k, v in p.items() if k not in ("client_id", "client_secret")
-    } | dict(version=r["version"], configured=True, interval=r["hours"])
+    tax_id = company_row(conn, cid)["tax_id"]
+    p = saved_profile(db, conn, r, tax_id, env)
+    fields = {k:p[k] for k in ("consumer","api_url","token_url","download_mode","download_hosts","services") if k in p}
+    if not p:
+        fields.update(consumer=tax_id, api_url=API_URLS[env], token_url=TOKEN_URL,
+                      download_hosts=[], download_mode="receita")
+    return fields | dict(version=r["version"] if r else 0, configured=bool(p),
+                         interval=r["hours"] if r and p else 0)
 
 
 def save(db, conn, cid, env, payload, actor, uid):
@@ -122,7 +144,8 @@ def save(db, conn, cid, env, payload, actor, uid):
     version = r["version"] if r else 0
     if payload.get("version") != version:
         raise DomainError("Configuração alterada. Reabra os parâmetros.", 409)
-    base = company_row(conn, cid)["tax_id"][:8]
+    tax_id = company_row(conn, cid)["tax_id"]
+    base = tax_id[:8]
     hours = payload.get("interval", 0)
     if hours not in (0, 8, 12, 24):
         raise DomainError("Intervalo de sincronização inválido.")
@@ -133,11 +156,12 @@ def save(db, conn, cid, env, payload, actor, uid):
         "client_secret",
         "consumer",
         "download_hosts",
+        "download_mode",
         "services",
     )
     p = {k: payload[k] for k in keys if k in payload and payload[k] != ""}
-    if r and r["base"] == base:
-        old = read_secret(db, conn, r)
+    old = saved_profile(db, conn, r, tax_id, env)
+    if old:
         for k in ("client_id", "client_secret"):
             if k not in p:
                 p[k] = old[k]
